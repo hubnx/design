@@ -1,0 +1,36 @@
+{
+  "name": "design",
+  "private": true,
+  "type": "module",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^24.0.0",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "dev": "vite --port 4170 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --port 4171 --strictPort"
+  },
+  "dependencies": {
+    "@hubnx/web-parts": "link:../shared/web-parts",
+    "@open-pencil/canvaskit": "0.17.0",
+    "@open-pencil/core": "0.17.0",
+    "@open-pencil/scene-graph": "0.17.0",
+    "@open-pencil/vue": "0.17.0",
+    "vue": "3.5.41"
+  },
+  "devDependencies": {
+    "@open-pencil/cli": "0.17.0",
+    "@types/node": "^24.19.2",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "pixelmatch": "7.1.0",
+    "playwright-core": "1.64.1",
+    "pngjs": "7.0.0",
+    "typescript": "^7.0.2",
+    "vite": "8.1.4",
+    "vitest": "^5.0.5"
+  }
+}

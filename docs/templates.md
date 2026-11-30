@@ -1,0 +1,49 @@
+# Templates and their building blocks
+
+Release 1 ships about 10 templates per job, 80 in all (plan › 1.1.3). This file is the list and the rules each one
+follows. A template is a JSX text file in `templates/`, built on auto layout so it resizes.
+
+## Rules every template follows
+
+- **Auto layout all the way down.** Frames use `flex`, `w`/`h` as `fill` or `hug`, and `gap`/padding, never loose
+  `x`/`y`, except for decoration that's meant to overlap. A frame whose children should sit side by side when wide
+  and stacked when tall ends its name in `⇄`. Gate 0's resize prototype re-flows these (docs/gate0.md › Check 5).
+- **Fonts: OFL only, served from design.hubnx.com.** The set is below. No font from an outside server at run time.
+- **Pictures: our own, or CC0, each credited on `/licenses/`.** Picture slots ship as a shape with a soft gradient,
+  which says "put your photo here" without a stock photo. Not Pexels or Unsplash: their licences forbid redistribution
+  as part of another service (plan › Not doing).
+- **Words a real person would write**, in plain English, with a real-looking date, place and price, never lorem ipsum.
+- **Checked at every size before it ships**: one render per platform size from hubnx Photo's `shared/platform-sizes`
+  module, and no text may spill out of its frame (Gate 0's spill check).
+
+## The fonts (all OFL, from Google Fonts' repository, self-hosted as woff2)
+
+| Family | For | Why |
+|---|---|---|
+| Inter | body text, UI-like layouts | Bundled with the engine already |
+| Caveat | handwritten accents | Bundled with the engine already |
+| Poppins | friendly headlines | Common in `.fig` files (substituted in Gate 0's round trip) |
+| Space Grotesk | modern headlines | Common in `.fig` files; its absence made a title overlap in Gate 0 |
+| Montserrat | bold posters | Most used display sans on posters and flyers |
+| DM Sans | clean body text | Pairs with any display face |
+| Playfair Display | elegant invitations | Serif for weddings, menus, invitations |
+| Bebas Neue | tall thumbnail text | The YouTube-thumbnail look |
+| Lora | serif body | Invitations and letters |
+| Titillium Web | tech posts | Common in `.fig` files (substituted in Gate 0) |
+
+The same files also stand in for these families when an opened `.fig` asks for them, so imports keep their layout.
+
+## The list, about 10 per job
+
+| Job (page) | Templates |
+|---|---|
+| Instagram post (`/instagram-post`) | sale announcement · new product · quote · event date · before and after · tip list · giveaway · testimonial · "we're hiring" · opening hours |
+| YouTube thumbnail (`/youtube-thumbnail`) | review ("I tried it for 30 days") · how-to · versus · reaction · top 10 · tutorial step · vlog day · podcast episode · gaming · news explainer |
+| Flyer (`/flyer`) | bake sale · yard sale · lost pet · class or workshop · church event · tutoring · cleaning service · grand opening · fundraiser · open house |
+| Poster (`/poster`) | concert · school event · movie night · safety notice · science fair · conference · art show · farmers market · sports tryouts · motivational quote |
+| Banner (`/banner`) | website hero · LinkedIn cover · X header · YouTube channel art · Facebook cover · Etsy shop banner · email header · Twitch banner · event banner · sale banner |
+| Invitation (`/invitation`) | birthday · wedding · baby shower · graduation · dinner party · housewarming · retirement · bridal shower · kids' party · holiday party |
+| Logo (`/logo`) | monogram · wordmark · badge · bakery · coffee shop · fitness · real estate · photography · consulting · podcast |
+| Slide (`/slide`) | title · section · three points · quote · big number · timeline · team · comparison · picture and caption · thank you (each also exports as a theme for Write's slides: plan › 1.12) |
+
+Made first, for Gate 0: bake-sale flyer, webinar post, video thumbnail (`templates/`).

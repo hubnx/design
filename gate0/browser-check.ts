@@ -1,0 +1,92 @@
+// Gate 0, checks 2, 3 and 7 (plans/2026-11-20 hubnx Design.md › The engine), in a headless browser that
+// never takes the screen: the first load on a throttled connection, touch editing on a phone, and every
+// network call the page makes (any call off our own origin fails check 7).
+// Run: pnpm exec node gate0/browser-check.ts <origin> <output folder>
+import { chromium, type CDPSession, type Page } from 'playwright-core'
+import { writeFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+const [origin = 'http://127.0.0.1:4172', outputFolder = '../local/design-gate0/browser'] = process.argv.slice(2)
+mkdirSync(outputFolder, { recursive: true })
+const browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--mute-audio'] })
+const report: Record<string, unknown> = {}
+const cleanUp = async () => { await browser.close().catch(() => {}) }
+process.on('SIGINT', () => { void cleanUp().then(() => process.exit(130)) })
+
+type Request = { url: string; type: string; bytes: number }
+async function load(page: Page, client: CDPSession, network: { label: string; down: number; up: number; latency: number } | null) {
+  const requests: Request[] = []
+  const pending = new Map<string, { url: string; type: string }>()
+  await client.send('Network.enable')
+  await client.send('Network.setCacheDisabled', { cacheDisabled: true })
+  if (network) await client.send('Network.emulateNetworkConditions', { offline: false, latency: network.latency, downloadThroughput: (network.down * 1e6) / 8, uploadThroughput: (network.up * 1e6) / 8 })
+  client.on('Network.requestWillBeSent', (event) => pending.set(event.requestId, { url: event.request.url, type: event.type ?? '' }))
+  client.on('Network.loadingFinished', (event) => { const known = pending.get(event.requestId); if (known) requests.push({ ...known, bytes: event.encodedDataLength }) })
+  const started = Date.now()
+  await page.goto(origin)
+  await page.waitForFunction(() => (window as any).gate0?.loaded || (window as any).gate0?.failed, null, { timeout: 180_000 })
+  const failed = await page.evaluate(() => (window as any).gate0.failed)
+  const readyMs = Date.now() - started
+  await page.waitForTimeout(1500)
+  const isolated = await page.evaluate(() => (window as any).crossOriginIsolated === true)
+  return { readyMs, failed, isolated, requests: [...requests] }
+}
+
+const summarize = (requests: Request[]) => ({
+  count: requests.length,
+  kilobytes: Math.round(requests.reduce((sum, request) => sum + request.bytes, 0) / 1024),
+  biggest: [...requests].sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((request) => `${Math.round(request.bytes / 1024)} KB ${new URL(request.url).pathname}`),
+  offOrigin: requests.filter((request) => !request.url.startsWith(origin) && !request.url.startsWith('data:') && !request.url.startsWith('blob:')).map((request) => request.url),
+})
+
+try {
+  for (const network of [null, { label: 'cable', down: 40, up: 10, latency: 20 }, { label: 'fast 4G', down: 9, up: 1.5, latency: 85 }]) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const page = await context.newPage()
+    const client = await context.newCDPSession(page)
+    const result = await load(page, client, network)
+    report[`desktop ${network?.label ?? 'unthrottled'}`] = { readyMs: result.readyMs, failed: result.failed, isolated: result.isolated, ...summarize(result.requests) }
+    if (!network) await page.screenshot({ path: join(outputFolder, 'desktop.png') })
+    await context.close()
+  }
+
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
+  const page = await phone.newPage()
+  const client = await phone.newCDPSession(page)
+  const loaded = await load(page, client, null)
+  const state = () => page.evaluate(() => { const s = (window as any).gate0.editor.state; return { selected: [...s.selectedIds], zoom: s.zoom, panX: s.panX, panY: s.panY } })
+  const touch = (type: string, points: { x: number; y: number }[]) => client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((point, id) => ({ ...point, id })) })
+  const before = await state()
+  // Tap the middle of the screen, where the flyer's picture sits after zoom to fit.
+  await touch('touchStart', [{ x: 195, y: 430 }]); await touch('touchEnd', [])
+  await page.waitForTimeout(300)
+  const afterTap = await state()
+  // A drag inside the flyer reorders auto-layout children instead of moving them, so drag a free shape placed
+  // below the flyer, outside any auto layout, and compare with the same drag by mouse (both moved it alike).
+  const sticker = await page.evaluate(async () => {
+    const [placed] = await (window as any).gate0.render('<Rectangle name="Sticker" w={400} h={300} bg="#2563EB" />', { x: 0, y: 1150 })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const editor = (window as any).gate0.editor, node = editor.graph.getNode(placed.id), { zoom, panX, panY } = editor.state
+    return { id: placed.id, x: node.x, y: node.y, screenX: Math.round((node.x + 200) * zoom + panX), screenY: Math.round((node.y + 150) * zoom + panY) }
+  })
+  await touch('touchStart', [{ x: sticker.screenX, y: sticker.screenY }])
+  for (let step = 1; step <= 8; step++) { await touch('touchMove', [{ x: sticker.screenX + step * 8, y: sticker.screenY - step * 4 }]); await page.waitForTimeout(16) }
+  await touch('touchEnd', [])
+  await page.waitForTimeout(300)
+  const beforeDrag = { x: sticker.x, y: sticker.y }
+  const afterDrag = await page.evaluate((id: string) => { const node = (window as any).gate0.editor.graph.getNode(id); return { x: node.x, y: node.y } }, sticker.id)
+  // Pinch outwards with two fingers.
+  await touch('touchStart', [{ x: 160, y: 400 }, { x: 230, y: 460 }])
+  for (let step = 1; step <= 6; step++) await touch('touchMove', [{ x: 160 - step * 12, y: 400 - step * 12 }, { x: 230 + step * 12, y: 460 + step * 12 }])
+  await touch('touchEnd', [])
+  await page.waitForTimeout(300)
+  const afterPinch = await state()
+  await page.screenshot({ path: join(outputFolder, 'phone.png') })
+  report.phone = { readyMs: loaded.readyMs, failed: loaded.failed, before, afterTap, beforeDrag, afterDrag, afterPinch,
+    tapSelects: afterTap.selected.length > 0, dragMoves: JSON.stringify(beforeDrag) !== JSON.stringify(afterDrag), pinchZooms: afterPinch.zoom !== afterTap.zoom }
+  await phone.close()
+} finally {
+  writeFileSync(join(outputFolder, 'report.json'), JSON.stringify(report, null, 2))
+  console.log(JSON.stringify(report, null, 2))
+  await cleanUp()
+}
