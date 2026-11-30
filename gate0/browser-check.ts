@@ -107,9 +107,10 @@ try {
   await touch('touchEnd', [])
   await page.waitForTimeout(300)
   const afterPinch = await state()
-  // A double tap goes through Chromium's own gesture recogniser, as a finger's would.
+  // Touch events, not Chromium's gesture double-tap: that one arrives as mouse double-clicks, which a finger never sends.
   await page.evaluate(() => (window as any).gate0.editor.zoomToFit?.())
-  const typing = await typeLikeAPhone(page, async (x, y) => { await client.send('Input.synthesizeTapGesture', { x, y, tapCount: 2, gestureSourceType: 'touch' }) })
+  const tapAt = async (x: number, y: number) => { await touch('touchStart', [{ x, y }]); await touch('touchEnd', []) }
+  const typing = await typeLikeAPhone(page, async (x, y) => { await tapAt(x, y); await page.waitForTimeout(90); await tapAt(x, y) })
   await page.screenshot({ path: join(outputFolder, 'phone.png') })
   report.phone = { readyMs: loaded.readyMs, failed: loaded.failed, before, afterTap, beforeDrag, afterDrag, afterPinch, typing,
     tapSelects: afterTap.selected.length > 0, dragMoves: JSON.stringify(beforeDrag) !== JSON.stringify(afterDrag), pinchZooms: afterPinch.zoom !== afterTap.zoom }

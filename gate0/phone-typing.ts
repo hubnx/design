@@ -1,7 +1,10 @@
 // Gate 0, typing on a phone's keyboard: double-tap the flyer's headline until it is being edited (the engine goes one
 // level deeper per double-tap, as Figma does, so a nested text takes several), then type the way a phone's on-screen
 // keyboard does, as text inserted into the focused field with no key presses (Page.keyboard.insertText). Shared by
-// the Chromium and the Safari-engine checks, which differ only in how they tap.
+// the Chromium and the Safari-engine checks; both tap with touch events, as a finger does.
+//
+// Trap: the engine counts touch presses less than 500 ms apart as one run, and from the third press on a run only
+// selects. Double-taps sent closer together than that never start editing, so the check pauses as a person would.
 import type { Page } from 'playwright-core'
 
 export async function headlineOnScreen(page: Page) {
@@ -20,7 +23,7 @@ export async function typeLikeAPhone(page: Page, doubleTap: (x: number, y: numbe
   let editing = { editingId: null as string | null, focusedField: false }
   for (let attempt = 1; attempt <= 4 && editing.editingId !== headline.id; attempt++) {
     await doubleTap(headline.x, headline.y)
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(700)
     editing = await page.evaluate(() => ({
       editingId: (window as any).gate0.editor.state.editingTextId as string | null,
       focusedField: document.activeElement?.hasAttribute('data-canvas-text-input') ?? false,
