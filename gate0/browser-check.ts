@@ -1,10 +1,11 @@
 // Gate 0, checks 2, 3 and 7 (plans/2026-11-20 hubnx Design.md › The engine), in a headless browser that
-// never takes the screen: the first load on a throttled connection, touch editing on a phone, and every
-// network call the page makes (any call off our own origin fails check 7).
+// never takes the screen: the first load on a throttled connection, touch editing and typing on a phone, and
+// every network call the page makes (any call off our own origin fails check 7).
 // Run: pnpm exec node gate0/browser-check.ts <origin> <output folder>
 import { chromium, type CDPSession, type Page } from 'playwright-core'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { typeLikeAPhone } from './phone-typing.ts'
 
 const [origin = 'http://127.0.0.1:4172', outputFolder = '../local/design-gate0/browser'] = process.argv.slice(2)
 mkdirSync(outputFolder, { recursive: true })
@@ -106,8 +107,11 @@ try {
   await touch('touchEnd', [])
   await page.waitForTimeout(300)
   const afterPinch = await state()
+  // A double tap goes through Chromium's own gesture recogniser, as a finger's would.
+  await page.evaluate(() => (window as any).gate0.editor.zoomToFit?.())
+  const typing = await typeLikeAPhone(page, async (x, y) => { await client.send('Input.synthesizeTapGesture', { x, y, tapCount: 2, gestureSourceType: 'touch' }) })
   await page.screenshot({ path: join(outputFolder, 'phone.png') })
-  report.phone = { readyMs: loaded.readyMs, failed: loaded.failed, before, afterTap, beforeDrag, afterDrag, afterPinch,
+  report.phone = { readyMs: loaded.readyMs, failed: loaded.failed, before, afterTap, beforeDrag, afterDrag, afterPinch, typing,
     tapSelects: afterTap.selected.length > 0, dragMoves: JSON.stringify(beforeDrag) !== JSON.stringify(afterDrag), pinchZooms: afterPinch.zoom !== afterTap.zoom }
   await phone.close()
 } finally {
