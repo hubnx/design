@@ -3,7 +3,7 @@
 // re-flowed by three rules: (1) text, padding, gaps, corners and fixed-size shapes scale with the square root
 // of the area ratio; (2) a frame whose name ends in ⇄ lays its children in a row when it is wider than tall
 // (by 1.15) and in a column otherwise, its children then sharing the space equally; (3) while anything spills out of its parent, all text shrinks by 10%
-// (at most 6 times). The sizes are a stand-in until hubnx Photo's shared/platform-sizes module exists.
+// (at most 6 times). The sizes are a stand-in until hubnx Photo's platform-sizes.ts in hubnx/web-parts exists.
 const SIZES = [
   ['instagram-post', 1080, 1080], ['instagram-portrait', 1080, 1350], ['story', 1080, 1920],
   ['youtube-thumbnail', 1280, 720], ['link-preview', 1200, 628], ['x-post', 1600, 900], ['pinterest-pin', 1000, 1500],

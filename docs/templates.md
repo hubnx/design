@@ -13,8 +13,8 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
   which says "put your photo here" without a stock photo. Not Pexels or Unsplash: their licences forbid redistribution
   as part of another service (plan › Not doing).
 - **Words a real person would write**, in plain English, with a real-looking date, place and price, never lorem ipsum.
-- **Checked at every size before it ships**: one render per platform size from hubnx Photo's `shared/platform-sizes`
-  module, and no text may spill out of its frame (Gate 0's spill check).
+- **Checked at every size before it ships**: one render per platform size from hubnx Photo's `platform-sizes.ts`
+  in `hubnx/web-parts`, and no text may spill out of its frame (Gate 0's spill check).
 
 ## The fonts (all OFL, from Google Fonts' repository, self-hosted as woff2)
 
