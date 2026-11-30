@@ -46,7 +46,32 @@ try {
     const client = await context.newCDPSession(page)
     const result = await load(page, client, network)
     report[`desktop ${network?.label ?? 'unthrottled'}`] = { readyMs: result.readyMs, failed: result.failed, isolated: result.isolated, ...summarize(result.requests) }
-    if (!network) await page.screenshot({ path: join(outputFolder, 'desktop.png') })
+    if (!network) {
+      // Check 7's hard case: a document asking for our fonts, a font we don't have, and an icon. Every request must
+      // still stay on our site, and Poppins must come from /fonts/.
+      const before = result.requests.length
+      await page.evaluate(async () => {
+        await (window as any).gate0.render(`<Frame name="Fonts and icon" flex="col" gap={12} p={24} bg="#FFFFFF" w={560} h="hug">
+          <Text font="Poppins" weight={600} size={40} color="#111827">Poppins SemiBold</Text>
+          <Text font="Montserrat" weight={800} size={40} color="#111827">Montserrat ExtraBold</Text>
+          <Text font="Montserrat" weight={300} size={40} color="#111827">Montserrat Light</Text>
+          <Text font="Whyte Inktrap" weight={700} size={40} color="#111827">A font we don't have</Text>
+          <Icon name="lucide:heart" size={48} color="#E11D48" />
+        </Frame>`, { x: 900, y: 0 })
+        ;(window as any).gate0.editor.zoomToFit?.()
+      })
+      await page.waitForTimeout(4000)
+      const later = await client.send('Runtime.evaluate', { expression: 'performance.getEntriesByType("resource").map((entry) => entry.name)', returnByValue: true })
+      const names = (later.result.value as string[])
+      report.fontsAndIcon = {
+        requestsAfterLoad: names.length,
+        offOrigin: names.filter((name) => !name.startsWith(origin)),
+        ourFonts: names.filter((name) => name.includes('/fonts/')).map((name) => new URL(name).pathname),
+        iconsFromBundle: names.filter((name) => /icons|lucide/i.test(name)).map((name) => new URL(name).pathname),
+        requestsBeforeIt: before,
+      }
+      await page.screenshot({ path: join(outputFolder, 'desktop.png') })
+    }
     await context.close()
   }
 

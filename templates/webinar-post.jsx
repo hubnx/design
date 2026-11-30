@@ -5,13 +5,13 @@
   <Frame name="Body ⇄" w="fill" h="fill" flex="col" gap={48}>
     <Frame name="Words" w="fill" h="fill" flex="col" gap={24} justify="center">
       <Text name="Headline" w="fill" size={88} font="Inter" weight={800} lineHeight="100%" color="#F8FAFC">Price your first product</Text>
-      <Text name="Subhead" w="fill" size={34} font="Inter" weight={400} color="#CBD5E1">A live hour on finding the number people will pay</Text>
+      <Text name="Subhead?" w="fill" size={34} font="Inter" weight={400} color="#CBD5E1">A live hour on finding the number people will pay</Text>
     </Frame>
     <Frame name="Speaker" w="fill" h="hug" flex="row" gap={24} items="center">
       <Ellipse name="Photo" w={120} h={120} bg="#64748B" />
       <Frame name="Speaker words" w="fill" h="hug" flex="col" gap={6}>
         <Text name="Speaker name" w="fill" size={32} font="Inter" weight={700} color="#F8FAFC">Sam Rivera</Text>
-        <Text name="Speaker role" w="fill" size={24} font="Inter" weight={400} color="#94A3B8">Founder, two products sold</Text>
+        <Text name="Speaker role?" w="fill" size={24} font="Inter" weight={400} color="#94A3B8">Founder, two products sold</Text>
       </Frame>
     </Frame>
   </Frame>

@@ -11,6 +11,9 @@ importers:
       '@hubnx/web-parts':
         specifier: link:../shared/web-parts
         version: link:../shared/web-parts
+      '@iconify-json/lucide':
+        specifier: ^1.2.161
+        version: 1.2.161
       '@open-pencil/canvaskit':
         specifier: 0.17.0
         version: 0.17.0
@@ -133,6 +136,9 @@ packages:
 
   '@hpcc-js/wasm-zstd@1.17.0':
     resolution: {integrity: sha512-Kcj7hD+WKj48iVApd4Oswk8GmAz5HWU43HYaAW1OwqyTHtgXPs76RRmekqwSwGLZk7e137syTJdzuoTiYgLV/g==}
+
+  '@iconify-json/lucide@1.2.161':
+    resolution: {integrity: sha512-vqnIm6PfUnSnfD1boZSS74iJbYOL+ckFczHNIGFKUQTIynz7E4RH8szrehBPjGIUe1SioCaXsRNgnamDeSAmDg==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -1712,6 +1718,10 @@ snapshots:
       hono: 4.13.23
 
   '@hpcc-js/wasm-zstd@1.17.0': {}
+
+  '@iconify-json/lucide@1.2.161':
+    dependencies:
+      '@iconify/types': 2.0.0
 
   '@iconify/types@2.0.0': {}
 

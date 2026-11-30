@@ -6,6 +6,17 @@ import { openPencil } from '@open-pencil/core/node/vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+// The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
+// OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
+const fontNotices = () => {
+  const folder = page('./public/fonts/')
+  return readdirSync(folder).filter((name) => !name.includes('.')).map((family) => ({
+    name: `Font: ${family}`,
+    license: 'OFL-1.1',
+    source: `https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/${family}`,
+    text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
+  }))
+}
 const noticesAtSource = () => {
   const folder = page('./licenses/at-source/')
   const files = readdirSync(folder).filter((name) => name.endsWith('.txt'))
@@ -21,6 +32,7 @@ export default defineConfig({
       siteUrl: 'https://design.hubnx.com',
       // Notices for shipped packages that carry none: licenses/at-source/README.md says where each came from.
       atSource: noticesAtSource(),
+      extras: fontNotices(),
       decisions: {
         // Offered as EPL-2.0 OR GPL-3.0-or-later. hubnx Design is AGPL-3.0, and takes elkjs under
         // GPL-3.0-or-later, which GPL-3.0 section 13 lets combine with AGPL-3.0 code.

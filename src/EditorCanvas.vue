@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // The editor's keys need the editor injected, so they live one component below provideEditor.
-import { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
-import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
+import { CanvasRoot, CanvasSurface, useEditorKeyboard } from './engine/index.ts'
 
 defineEmits<{ ready: []; failed: [error: unknown] }>()
 useEditorKeyboard()

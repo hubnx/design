@@ -7,7 +7,9 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
 
 - **Auto layout all the way down.** Frames use `flex`, `w`/`h` as `fill` or `hug`, and `gap`/padding, never loose
   `x`/`y`, except for decoration that's meant to overlap. A frame whose children should sit side by side when wide
-  and stacked when tall ends its name in `⇄`. Gate 0's resize prototype re-flows these (docs/gate0.md › Check 5).
+  and stacked when tall ends its name in `⇄`, and a layer that can go when space is tight (a kicker, a note, a
+  picture) ends its name in `?`, listed from most to least needed. Gate 0's resize prototype re-flows these
+  (docs/gate0.md › Check 5); the product keeps both marks in the template's data instead of its layer names.
 - **Fonts: OFL only, served from design.hubnx.com.** The set is below. No font from an outside server at run time.
 - **Pictures: our own, or CC0, each credited on `/licenses/`.** Picture slots ship as a shape with a soft gradient,
   which says "put your photo here" without a stock photo. Not Pexels or Unsplash: their licences forbid redistribution
@@ -21,7 +23,7 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
 | Family | For | Why |
 |---|---|---|
 | Inter | body text, UI-like layouts | Bundled with the engine already |
-| Caveat | handwritten accents | Bundled with the engine already |
+| Caveat | handwritten accents | The engine's own copy didn't reach text in the browser (Gate 0), so ours is served |
 | Poppins | friendly headlines | Common in `.fig` files (substituted in Gate 0's round trip) |
 | Space Grotesk | modern headlines | Common in `.fig` files; its absence made a title overlap in Gate 0 |
 | Montserrat | bold posters | Most used display sans on posters and flyers |
