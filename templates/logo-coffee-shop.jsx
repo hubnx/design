@@ -9,8 +9,8 @@
         <Text name="Category" w="fill" textAlign="center" size={28} font="Titillium Web" weight={700} letterSpacing="24%" color="#9A4512">COFFEE ROASTERS</Text>
       </Frame>
     </Frame>
-    <Frame name="Roast strip?" w="fill" h="hug" flex="row" justify="between" items="center" px={28} py={14} rounded={16} bg="#1D1512">
-      <Text name="Method" size={18} font="Titillium Web" weight={700} letterSpacing="14%" color="#E8C190">SMALL-BATCH DRUM ROASTED</Text>
+    <Frame name="Roaster footer" w="fill" h="hug" flex="row" justify="between" items="center" px={28} py={14} rounded={16} bg="#1D1512">
+      <Text name="Method?" size={18} font="Titillium Web" weight={700} letterSpacing="14%" color="#E8C190">SMALL-BATCH DRUM ROASTED</Text>
       <Text name="Origin" size={18} font="Titillium Web" weight={700} letterSpacing="14%" color="#F5EDE2">SEATTLE · SINCE 2016</Text>
     </Frame>
   </Frame>

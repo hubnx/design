@@ -15,6 +15,6 @@
       <Star name="Center diamond" points={4} innerRadius={0.45} w={18} h={18} bg="#7A4B19" />
       <Rectangle name="Right rule" w="fill" h={1.5} bg="#B5A692" />
     </Frame>
-    <Text name="Region tagline?" w="fill" textAlign="center" size={22} font="Lora" weight={400} italic color="#354A40">Residential &amp; Historic Homes · Savannah, GA</Text>
+    <Text name="Region tagline" w="fill" textAlign="center" size={22} font="Lora" weight={400} italic color="#354A40">Residential &amp; Historic Homes · Savannah, GA</Text>
   </Frame>
 </Frame>

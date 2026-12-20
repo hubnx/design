@@ -1,8 +1,10 @@
 <Frame name="Monogram logo" w={1000} h={1000} flex="col" p={36} bg="#24121C">
   <Frame name="Outer frame" w="fill" h="fill" flex="col" p={36} gap={24} items="center" justify="center" bg="#24121C" stroke="#EBC993" strokeWidth={2}>
     <Frame name="Lockup ⇄" w="fill" h="fill" flex="col" items="center" justify="center" gap={36}>
-      <Frame name="Monogram crest" w={220} h={220} rounded={999} flex="col" items="center" justify="center" bg="#331A28" stroke="#EBC993" strokeWidth={3}>
-        <Text name="Monogram" size={96} font="Playfair Display" weight={600} lineHeight="100%" letterSpacing="-2%" color="#EBC993">AV</Text>
+      <Frame name="Initials" w="hug" h="hug" flex="col" items="center" justify="center">
+        <Frame name="Monogram crest" w="hug" minW={220} h="hug" px={48} py={62} rounded={999} flex="col" items="center" justify="center" bg="#331A28" stroke="#EBC993" strokeWidth={3}>
+          <Text name="Monogram" size={96} font="Playfair Display" weight={600} lineHeight="100%" letterSpacing="-2%" color="#EBC993">AV</Text>
+        </Frame>
       </Frame>
       <Frame name="Brand block" w="fill" h="hug" flex="col" items="center" justify="center" gap={12}>
         <Text name="Brand name" w="fill" textAlign="center" size={68} font="Playfair Display" weight={600} letterSpacing="12%" lineHeight="104%" color="#FAF4EC">ALDER &amp; VALE</Text>

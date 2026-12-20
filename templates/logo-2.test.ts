@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createDesignEditor } from '../src/engine/index.ts'
 
-const logos = ['fitness', 'real-estate', 'photography', 'consulting', 'podcast']
+const logos = [
+  { name: 'fitness', requiredText: 'DENVER, CO' },
+  { name: 'real-estate', requiredText: 'Savannah, GA' },
+  { name: 'photography', requiredText: 'PORTLAND, OR' },
+  { name: 'consulting', requiredText: 'BOSTON · ZURICH' },
+  { name: 'podcast', requiredText: 'Signal & Craft' },
+]
 const rules = readFileSync(new URL('../docs/templates.md', import.meta.url), 'utf8')
 const fontTable = rules.split('## The fonts')[1]!.split('\n## ')[0]!
 const allowedFonts = new Set(
@@ -35,7 +41,7 @@ beforeAll(() => {
 })
 afterAll(() => { vi.unstubAllGlobals() })
 
-test.each(logos)('logo-%s.jsx passes JSX, layout, font, copy and contrast checks', async (name) => {
+test.each(logos)('logo-$name keeps required text and passes design checks', async ({ name, requiredText }) => {
   const source = readFileSync(new URL(`./logo-${name}.jsx`, import.meta.url), 'utf8')
   expect(source).not.toMatch(/\b(lorem|ipsum|dolor\s+sit|placeholder|tbd)\b/i)
   for (const [tag] of source.matchAll(/<[A-Z][^>]*\s(?:x|y)\s*=[^>]*>/g)) {
@@ -51,6 +57,7 @@ test.each(logos)('logo-%s.jsx passes JSX, layout, font, copy and contrast checks
   expect(root).toMatchObject({ type: 'FRAME', width: 1000, height: 1000 })
 
   let hasResizeMark = false
+  let foundRequiredText = false
 
   function check(id: string, bg: RGB | null) {
     const node = graph.getNode(id)!
@@ -73,6 +80,11 @@ test.each(logos)('logo-%s.jsx passes JSX, layout, font, copy and contrast checks
     } else if (/\b(photo|picture|portrait)\b/i.test(node.name)) {
       expect(fills.some((f) => f.type.startsWith('GRADIENT_')), `${node.name} gradient`).toBe(true)
     } else if (node.type === 'TEXT') {
+      if (node.text.includes(requiredText)) {
+        foundRequiredText = true
+        const optional = graph.closest(node.id, (layer) => layer.name.endsWith('?'))
+        expect(optional?.name, `${requiredText} must survive resize`).toBeUndefined()
+      }
       expect(allowedFonts.has(node.fontFamily), `${node.name}: ${node.fontFamily}`).toBe(true)
       expect(topSolid, `${node.name} fill`).toBeDefined()
       expect(effectiveBg, `${node.name} bg`).not.toBeNull()
@@ -86,5 +98,6 @@ test.each(logos)('logo-%s.jsx passes JSX, layout, font, copy and contrast checks
   }
 
   check(root.id, null)
+  expect(foundRequiredText, `Missing ${requiredText}`).toBe(true)
   expect(hasResizeMark).toBe(true)
 })

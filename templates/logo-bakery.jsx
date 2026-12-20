@@ -11,9 +11,9 @@
       <Text name="Handwritten note?" w="fill" textAlign="center" size={38} font="Caveat" weight={700} color="#9C3418">Stone-milled loaves baked at dawn</Text>
     </Frame>
   </Frame>
-  <Frame name="Divider ornament?" w="fill" h="hug" flex="row" items="center" justify="center" gap={16}>
-    <Rectangle name="Left rule" w={100} h={2} bg="#B64222" />
+  <Frame name="Town divider" w="fill" h="hug" flex="row" items="center" justify="center" gap={16}>
+    <Rectangle name="Left rule?" w={100} h={2} bg="#B64222" />
     <Text name="Town" size={20} font="Poppins" weight={600} letterSpacing="18%" color="#3B1E12">MONTPELIER · VERMONT</Text>
-    <Rectangle name="Right rule" w={100} h={2} bg="#B64222" />
+    <Rectangle name="Right rule?" w={100} h={2} bg="#B64222" />
   </Frame>
 </Frame>

@@ -14,8 +14,8 @@
       <Text name="Tagline?" w="fill" size={22} font="Inter" weight={400} color="#CBD8E8">Strategy · Operations · Growth</Text>
     </Frame>
   </Frame>
-  <Frame name="Swiss footer?" w="fill" h="hug" flex="col" gap={16}>
-    <Rectangle name="Bottom rule" w="fill" h={2} bg="#22406E" />
+  <Frame name="Swiss footer" w="fill" h="hug" flex="col" gap={16}>
+    <Rectangle name="Bottom rule?" w="fill" h={2} bg="#22406E" />
     <Frame name="Office row" w="fill" h="hug" flex="row" justify="between" items="center">
       <Text name="Founded" size={18} font="Inter" weight={600} letterSpacing="16%" color="#9AC2E6">EST. 2016</Text>
       <Text name="Offices" size={18} font="Inter" weight={600} letterSpacing="16%" color="#9AC2E6">BOSTON · ZURICH</Text>

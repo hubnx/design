@@ -11,8 +11,8 @@
       <Text name="Signature note?" w="fill" textAlign="center" size={40} font="Caveat" weight={700} color="#944110">portraits &amp; documentary</Text>
     </Frame>
   </Frame>
-  <Frame name="Viewfinder footer?" w="fill" h="hug" flex="row" justify="between" items="center" px={16} pt={16}>
-    <Text name="Format mark" size={18} font="Montserrat" weight={600} letterSpacing="16%" color="#47474F">35MM · DIGITAL</Text>
+  <Frame name="Viewfinder footer" w="fill" h="hug" flex="row" justify="between" items="center" px={16} pt={16}>
+    <Text name="Format mark?" size={18} font="Montserrat" weight={600} letterSpacing="16%" color="#47474F">35MM · DIGITAL</Text>
     <Text name="Location" size={18} font="Montserrat" weight={600} letterSpacing="16%" color="#47474F">PORTLAND, OR</Text>
   </Frame>
 </Frame>

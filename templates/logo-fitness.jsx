@@ -8,7 +8,7 @@
       <Frame name="Discipline badge" w="hug" h="hug" px={28} py={10} rounded={8} bg="#C8F938">
         <Text name="Discipline" size={24} font="Space Grotesk" weight={700} letterSpacing="12%" color="#0E1116">STRENGTH &amp; CONDITIONING</Text>
       </Frame>
-      <Text name="Location line?" w="fill" textAlign="center" size={22} font="Space Grotesk" weight={500} letterSpacing="14%" color="#B0BCCB">DENVER, CO · EST. 2019</Text>
+      <Text name="Location line" w="fill" textAlign="center" size={22} font="Space Grotesk" weight={500} letterSpacing="14%" color="#B0BCCB">DENVER, CO · EST. 2019</Text>
     </Frame>
   </Frame>
   <Frame name="Stripe decoration?" w="hug" h="hug" flex="row" gap={10} items="center">
