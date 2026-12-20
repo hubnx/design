@@ -12,11 +12,8 @@ export function parseEditorLaunch(search = window.location.search): EditorLaunch
   if (id) return { kind: 'document', id }
 
   const template = params.get('template')?.trim()
-  if (template) {
-    const [slug, name, extra] = template.split('/')
-    if (!getJob(slug) || !name || extra !== undefined) return { kind: 'blank' }
-    return { kind: 'template', template }
-  }
+  // Let the catalogue reject unknown ids so a broken template link shows an error.
+  if (template) return { kind: 'template', template }
 
   const job = getJob(params.get('job') ?? '')
   if (job) return { kind: 'job', job }

@@ -2,15 +2,16 @@
 // (docs/gate0.md › Check 4; engine-boundary.test.ts enforces it).
 import { reactive } from 'vue'
 import { createDefaultEditorState, createEditor, type Editor } from '@open-pencil/core'
-import { designJSXRenderer } from '@open-pencil/core/design-jsx'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { keepFontsOnOurSite } from './fonts.ts'
 import { bundledIcons } from './icons.ts'
+import { renderJSX } from './templates.ts'
 
 export { provideEditor, useEditor } from '@open-pencil/vue'
 export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export type { Editor }
+export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
 export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 /** An editor on an empty document, drawing with our own fonts and icons only. */
@@ -20,8 +21,6 @@ export function createDesignEditor() {
   const page = graph.getPages()[0]
   if (!page) throw new Error('Expected an initial page')
   const editor = createEditor({ graph, state: reactive(createDefaultEditorState(page.id)), icons: bundledIcons })
-  // The JSX renderer takes its icons separately from the editor; without them it asks Iconify's servers.
-  const jsx = designJSXRenderer(bundledIcons)
-  const render = (source: string, options: { x?: number; y?: number } = {}) => jsx.renderJSX(graph, source, { parentId: page.id, ...options })
+  const render = (source: string, options: { x?: number; y?: number } = {}) => renderJSX(graph, source, { parentId: page.id, ...options })
   return { editor, graph, page, render }
 }

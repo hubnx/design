@@ -11,7 +11,8 @@
   },
   "scripts": {
     "dev": "vite --configLoader runner --port 4170 --strictPort",
-    "build": "vite build --configLoader runner",
+    "thumbnails": "node scripts/render-template-thumbnails.ts",
+    "build": "pnpm thumbnails && vite build --configLoader runner",
     "preview": "vite preview --configLoader runner --port 4171 --strictPort",
     "test": "vitest run --configLoader runner"
   },
@@ -20,6 +21,7 @@
     "@iconify-json/lucide": "^1.2.161",
     "@open-pencil/canvaskit": "0.18.0",
     "@open-pencil/core": "0.18.0",
+    "@open-pencil/design-jsx": "0.18.0",
     "@open-pencil/scene-graph": "0.18.0",
     "@open-pencil/vue": "0.18.0",
     "vue": "3.5.41"

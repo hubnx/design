@@ -1,10 +1,11 @@
 /// <reference types="vitest/config" />
-import { readdirSync, readFileSync } from 'node:fs'
+import { globSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
 import { JOBS, getJob } from './src/jobs.ts'
+import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
@@ -28,6 +29,20 @@ export default defineConfig({
   appType: 'mpa',
   plugins: [
     vue(),
+    {
+      name: 'design-template-metadata',
+      resolveId(id) {
+        if (id === 'virtual:template-meta') return '\0' + id
+      },
+      load(id) {
+        if (id !== '\0virtual:template-meta') return
+        const entries = globSync('templates/**/*.jsx').map((file) => {
+          this.addWatchFile(page(file))
+          return ['/' + file.replaceAll('\\', '/'), parseTemplateMeta(readFileSync(file, 'utf8'))]
+        })
+        return `export default ${JSON.stringify(Object.fromEntries(entries))}`
+      },
+    },
     {
       name: 'design-pages',
       configureServer(server) {
@@ -72,5 +87,9 @@ export default defineConfig({
   },
   // A test worker whose vitest died ends itself (tests/helpers/orphan-watchdog.ts): first, always.
   // 20 s a test: tests run under taskpolicy -b, and on a busy Mac Vitest's 5 s default fails good tests (meet 048ba6a).
-  test: { setupFiles: ['./tests/helpers/orphan-watchdog.ts'], testTimeout: 20_000 },
+  test: {
+    setupFiles: ['./tests/helpers/orphan-watchdog.ts'],
+    testTimeout: 20_000,
+    alias: { 'vitest-environment-vue-client': page('./tests/helpers/vue-client.ts') },
+  },
 })

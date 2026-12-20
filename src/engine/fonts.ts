@@ -51,16 +51,16 @@ function download(file: string): Promise<ArrayBuffer | null> {
   return pending
 }
 
-export async function loadOurFont(family: string, style: string): Promise<ArrayBuffer | null> {
+export async function loadOurFont(family: string, style: string, read = download): Promise<ArrayBuffer | null> {
   const faces = fontCatalogue[family]
   const face = faces && pickFace(faces, style)
   if (!face) return null
   // Each caller gets its own copy, since the engine may hand the buffer on and detach it.
-  return (await download(face.file))?.slice(0) ?? null
+  return (await read(face.file))?.slice(0) ?? null
 }
 
-export function keepFontsOnOurSite(): void {
+export function keepFontsOnOurSite(read = download): void {
   fontManager.setOnlineFontProviders(Object.fromEntries(Object.keys(DEFAULT_WEB_FONT_PROVIDER_SETTINGS).map((id) => [id, false])))
   fontManager.setHostFontCatalog(Object.entries(fontCatalogue).map(([family, faces]) => ({ family, faces: familyFaces(faces) })))
-  fontManager.setHostFontLoader(loadOurFont)
+  fontManager.setHostFontLoader((family, style) => loadOurFont(family, style, read))
 }

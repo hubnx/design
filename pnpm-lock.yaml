@@ -20,6 +20,9 @@ importers:
       '@open-pencil/core':
         specifier: 0.18.0
         version: 0.18.0(typescript@7.0.2)(vite@8.1.4(@types/node@24.19.4)(yaml@2.9.1))(vue@3.5.41(typescript@7.0.2))
+      '@open-pencil/design-jsx':
+        specifier: 0.18.0
+        version: 0.18.0(@open-pencil/scene-graph@0.18.0(typescript@7.0.2))(typescript@7.0.2)
       '@open-pencil/scene-graph':
         specifier: 0.18.0
         version: 0.18.0(typescript@7.0.2)

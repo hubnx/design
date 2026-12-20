@@ -4,7 +4,7 @@ import { createIconifyProvider, type IconProvider } from '@open-pencil/core/icon
 
 type IconifyJson = { prefix: string; icons: Record<string, unknown>; aliases?: Record<string, unknown>; width?: number; height?: number; info?: { name?: string; total?: number; license?: { title?: string } } }
 let lucide: Promise<IconifyJson> | undefined
-const loadLucide = () => (lucide ??= import('@iconify-json/lucide/icons.json').then((module) => (module.default ?? module) as IconifyJson))
+const loadLucide = () => (lucide ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } }).then((module) => (module.default ?? module) as IconifyJson))
 
 export const bundledIcons: IconProvider = createIconifyProvider({
   async fetchCollection(prefix, iconNames) {
