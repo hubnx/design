@@ -1,0 +1,240 @@
+/* Design system tokens from docs/research/ui.md §2–§4. */
+
+:root {
+  font-size: 100%;
+
+  /* Type (§2) */
+  --font-ui: system-ui, sans-serif;
+  --font-numeric: tabular-nums;
+  --text-caption: 0.75rem;
+  --text-dense: 0.875rem;
+  --text-control: 0.875rem;
+  --text-phone-input: 1rem;
+  --text-heading-panel: 1rem;
+  --text-reading: 1.125rem;
+  --text-heading-dialog: 1.25rem;
+  --text-heading-page: 1.5rem;
+  --text-display: 2.25rem;
+  --text-display-large: 3rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --line-height-ui: 1.5;
+  --line-height-heading: 1.25;
+  --line-height-reading: 1.75rem;
+  --measure-reading: 40rem;
+
+  /* Spacing: 8 px grid with 4 px (0.25rem) half steps (§2) */
+  --space-0: 0;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* Icons: Lucide on a 24 px grid (§2) */
+  --icon-stroke: 2;
+  --icon-row: 1rem;
+  --icon-toolbar: 1.25rem;
+  --icon-bar: 1.5rem;
+
+  /* Corners, heights, widths and overlay shadow (§4) */
+  --radius-dock: 0;
+  --radius: 0.375rem;
+  --radius-panel: 0.625rem;
+  --radius-pill: calc(infinity * 1px);
+  --height-compact: 2rem;
+  --height-control: 2.5rem;
+  --touch-min: 2.75rem;
+  --height-footer: 3rem;
+  --height-topbar: 3.5rem;
+  --width-rail: 5rem;
+  --width-dock: 17.5rem;
+  --width-dialog-max: 35rem;
+  --gutter-dialog: 1rem;
+  --shadow: 0 4px 16px #00000029;
+
+  /* Hairline strokes, focus ring and canvas marks stay independent of UI size (§2–§3) */
+  --stroke-width: 1px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --selected-outline-width: 0;
+  --canvas-stroke-inner: #ffffff;
+  --canvas-stroke-outer: #0a0a0a;
+  --mask-red: rgb(255 0 0 / 50%);
+  --mask-green: rgb(0 255 0 / 50%);
+  --checker-size: 8px;
+  --checker-light: #ffffff;
+  --checker-dark: #e5e5e5;
+}
+
+/* Dense labels tighten from 14 px to 13 px at desktop widths (§2). */
+@media (min-width: 1280px) {
+  :root {
+    --text-dense: 0.8125rem;
+  }
+}
+
+/* Interface size scales rem-based UI without resizing canvas marks or downloads (§2). */
+[data-ui-size="standard"] {
+  font-size: 100%;
+}
+
+[data-ui-size="large"] {
+  font-size: 115%;
+}
+
+[data-ui-size="largest"] {
+  font-size: 130%;
+}
+
+/* Light theme colours (§3): default and forced-light override. */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --page: #ffffff;
+  --surface: #f5f5f5;
+  --surface-2: #eeeeee;
+  --ink: #0a0a0a;
+  --muted: #6c6c6c;
+  --line: #e5e5e5;
+  --edge: #808080;
+  --accent: #b4470a;
+  --on-accent: #ffffff;
+  --accent-hover: #963a08;
+  --accent-pressed: #7a3007;
+  --selected: #fff0e6;
+  --wrong: #b42318;
+  --ok: #166534;
+  --warn: #5a4300;
+  --warn-ground: #fff4d6;
+}
+
+/* Dark theme colours (§3): OS preference unless forced light, plus explicit dark override. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0a0a0a;
+    --surface: #171717;
+    --surface-2: #262626;
+    --ink: #fafafa;
+    --muted: #a1a1a1;
+    --line: rgb(255 255 255 / 10%);
+    --edge: #737373;
+    --accent: #f7a35c;
+    --on-accent: #0a0a0a;
+    --accent-hover: #ffb779;
+    --accent-pressed: #e68c40;
+    --selected: #332010;
+    --wrong: #ff6467;
+    --ok: #44c166;
+    --warn: #f6e3a8;
+    --warn-ground: #3a3016;
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0a0a0a;
+  --surface: #171717;
+  --surface-2: #262626;
+  --ink: #fafafa;
+  --muted: #a1a1a1;
+  --line: rgb(255 255 255 / 10%);
+  --edge: #737373;
+  --accent: #f7a35c;
+  --on-accent: #0a0a0a;
+  --accent-hover: #ffb779;
+  --accent-pressed: #e68c40;
+  --selected: #332010;
+  --wrong: #ff6467;
+  --ok: #44c166;
+  --warn: #f6e3a8;
+  --warn-ground: #3a3016;
+}
+
+/* More contrast (§3): pure white/black grounds and inks, keep accent and semantic pairs, 2 px selection outline. */
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="light"] {
+    --page: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #ffffff;
+    --selected: #ffffff;
+    --ink: #000000;
+    --muted: #000000;
+    --edge: #000000;
+    --line: #000000;
+    --selected-outline-width: 2px;
+  }
+
+  [data-theme="dark"] {
+    --page: #000000;
+    --surface: #000000;
+    --surface-2: #000000;
+    --selected: #000000;
+    --ink: #ffffff;
+    --muted: #ffffff;
+    --edge: #ffffff;
+    --line: #ffffff;
+    --selected-outline-width: 2px;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #000000;
+    --surface: #000000;
+    --surface-2: #000000;
+    --selected: #000000;
+    --ink: #ffffff;
+    --muted: #ffffff;
+    --edge: #ffffff;
+    --line: #ffffff;
+    --selected-outline-width: 2px;
+  }
+}
+
+[data-contrast="more"] {
+  --page: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #ffffff;
+  --selected: #ffffff;
+  --ink: #000000;
+  --muted: #000000;
+  --edge: #000000;
+  --line: #000000;
+  --selected-outline-width: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-contrast="more"]:not([data-theme="light"]),
+  :root:not([data-theme="light"]) [data-contrast="more"]:not([data-theme="light"]) {
+    --page: #000000;
+    --surface: #000000;
+    --surface-2: #000000;
+    --selected: #000000;
+    --ink: #ffffff;
+    --muted: #ffffff;
+    --edge: #ffffff;
+    --line: #ffffff;
+    --selected-outline-width: 2px;
+  }
+}
+
+[data-contrast="more"][data-theme="dark"],
+[data-theme="dark"] [data-contrast="more"]:not([data-theme="light"]) {
+  --page: #000000;
+  --surface: #000000;
+  --surface-2: #000000;
+  --selected: #000000;
+  --ink: #ffffff;
+  --muted: #ffffff;
+  --edge: #ffffff;
+  --line: #ffffff;
+  --selected-outline-width: 2px;
+}
