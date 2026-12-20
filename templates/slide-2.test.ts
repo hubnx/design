@@ -5,11 +5,11 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createDesignEditor } from '../src/engine/index.ts'
 
 const slides = [
-  ['timeline', false],
-  ['team', true],
-  ['comparison', false],
-  ['picture-and-caption', true],
-  ['thank-you', true],
+  ['timeline', false, []],
+  ['team', true, ['Maya Lin-Patel', 'David Osei', 'Clara Novak']],
+  ['comparison', false, []],
+  ['picture-and-caption', true, ['Aoi Takahashi']],
+  ['thank-you', true, []],
 ] as const
 
 const rules = readFileSync(new URL('../docs/templates.md', import.meta.url), 'utf8')
@@ -42,7 +42,7 @@ beforeAll(() => {
 })
 afterAll(() => { vi.unstubAllGlobals() })
 
-test.each(slides)('slide-%s.jsx passes JSX, layout, font, copy and contrast checks', async (name, expectsPhoto) => {
+test.each(slides)('slide-%s.jsx keeps required text and passes design checks', async (name, expectsPhoto, requiredText) => {
   const source = readFileSync(new URL(`./slide-${name}.jsx`, import.meta.url), 'utf8')
   expect(source).not.toMatch(/\b(lorem|ipsum|dolor\s+sit|placeholder|tbd)\b/i)
   for (const [tag] of source.matchAll(/<[A-Z][^>]*\s(?:x|y)\s*=[^>]*>/g)) {
@@ -59,6 +59,7 @@ test.each(slides)('slide-%s.jsx passes JSX, layout, font, copy and contrast chec
 
   let hasResizeMark = false
   let hasGradientSlot = false
+  const missingText = new Set<string>(requiredText)
 
   function check(id: string, bg: RGB | null) {
     const node = graph.getNode(id)!
@@ -79,6 +80,12 @@ test.each(slides)('slide-%s.jsx passes JSX, layout, font, copy and contrast chec
     if (node.type === 'FRAME') {
       expect(node.layoutMode, node.name).not.toBe('NONE')
     } else if (node.type === 'TEXT') {
+      for (const text of requiredText) {
+        if (!node.text.includes(text)) continue
+        missingText.delete(text)
+        const optional = graph.closest(node.id, (layer) => layer.name.endsWith('?'))
+        expect(optional?.name, `${text} must survive resize`).toBeUndefined()
+      }
       expect(allowedFonts.has(node.fontFamily), `${node.name}: ${node.fontFamily}`).toBe(true)
       expect(topSolid, `${node.name} fill`).toBeDefined()
       expect(effectiveBg, `${node.name} bg`).not.toBeNull()
@@ -87,6 +94,9 @@ test.each(slides)('slide-%s.jsx passes JSX, layout, font, copy and contrast chec
       expect(ratio, `${node.name} (${node.fontSize}px): ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(node.fontSize >= 24 ? 3 : 4.5)
     } else if ((node.type === 'RECTANGLE' || node.type === 'ELLIPSE') && /\b(photo|picture|portrait)\b/i.test(node.name)) {
       expect(fills.some((f) => f.type.startsWith('GRADIENT_')), `${node.name} gradient`).toBe(true)
+      if (name === 'team' && node.name.includes('portrait')) {
+        expect(node.minHeight ?? 0, node.name).toBeGreaterThanOrEqual(40)
+      }
       hasGradientSlot = true
     }
 
@@ -94,6 +104,7 @@ test.each(slides)('slide-%s.jsx passes JSX, layout, font, copy and contrast chec
   }
 
   check(root.id, null)
+  expect([...missingText], 'Missing required text').toEqual([])
   expect(hasResizeMark).toBe(true)
   if (expectsPhoto) expect(hasGradientSlot).toBe(true)
 })
