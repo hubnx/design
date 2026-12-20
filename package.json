@@ -16,7 +16,7 @@
     "test": "vitest run --configLoader runner"
   },
   "dependencies": {
-    "@hubnx/web-parts": "github:hubnx/web-parts#06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c",
+    "@hubnx/web-parts": "github:hubnx/web-parts#09f3f95b565193eda0088d4065bbdd7df677a506",
     "@iconify-json/lucide": "^1.2.161",
     "@open-pencil/canvaskit": "0.17.0",
     "@open-pencil/core": "0.17.0",
