@@ -1,0 +1,32 @@
+@import '@hubnx/web-parts/licenses.css';
+
+.information .license-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  font-size: var(--text-control);
+  line-height: var(--line-height-ui);
+}
+
+.information summary {
+  box-sizing: border-box;
+  min-height: var(--touch-min);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+}
+
+.information .license-list details > :not(summary) { margin: 0 var(--space-3) var(--space-3); }
+.license-list .visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  width: var(--stroke-width);
+  height: var(--stroke-width);
+  overflow: hidden;
+}
+.license-list a[target="_blank"]::after { content: '\00a0↗'; }
+
+.information .license-text {
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  font: inherit;
+}

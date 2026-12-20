@@ -1,5 +1,5 @@
 // @vitest-environment vue-client
-import { createRenderer } from 'vue'
+import { createRenderer, nextTick } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import EditorApp from './EditorApp.vue'
 
@@ -35,8 +35,27 @@ function mount(search: string) {
   })
   const app = renderer.createApp(EditorApp)
   app.mount({})
-  return { app, ready: canvas.onReady as () => void, error: () => alert?.text }
+  onTestFinished(() => {
+    app.unmount()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  return {
+    ready: canvas.onReady as () => void,
+    fail: canvas.onFailed as (error: Error) => void,
+    error: () => alert?.text,
+  }
 }
+
+test('a failed canvas start announces the cause in an alert', async () => {
+  const { fail, error } = mount('')
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const cause = new Error('WebGL unavailable')
+  fail(cause)
+  await nextTick()
+  expect(log).toHaveBeenCalledWith('canvas-init-failed', cause)
+  expect(error()).toBe('The canvas couldn’t start. WebGL unavailable')
+})
 
 test.each([
   { id: 'flyer/bake-sale-flyer', renders: 1 },
@@ -44,12 +63,7 @@ test.each([
   { id: 'flyer/bake-sale', renders: 1, error: 'Couldn’t open' },
 ])('opening $id waits for the canvas and fits only a successful render', async ({ id, renders, error }) => {
   vi.clearAllMocks()
-  const { app, ready, error: message } = mount('?template=' + id)
-  onTestFinished(() => {
-    app.unmount()
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-  })
+  const { ready, error: message } = mount('?template=' + id)
   if (renders && error) {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     load.mockRejectedValueOnce(new Error('Bad JSX'))
