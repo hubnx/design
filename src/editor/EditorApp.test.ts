@@ -184,7 +184,7 @@ test.each([
   await vi.waitFor(() => {
     if (error) expect(message()).toContain(error)
     else expect(editor.zoomToFit).toHaveBeenCalledTimes(1)
-  })
+  }, { timeout: 10_000 }) // vi.waitFor gives up after 1 s whatever testTimeout says (audio's trap, music d9fa7fb)
   expect(load).toHaveBeenCalledTimes(renders)
   if (error) expect(editor.zoomToFit).not.toHaveBeenCalled()
 })
@@ -279,13 +279,13 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
     vi.unstubAllGlobals()
   })
   restored.ready()
-  await vi.waitFor(() => expect(openFigBytes).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(openFigBytes).toHaveBeenCalledTimes(1), { timeout: 10_000 })
   const titleInput = findAll(restored.root, (node) => node.tag === 'input' && node['aria-label'] === 'Design title')[0]!
   expect(titleInput.value).toBe('Spring Poster')
 
   const missing = mount('?doc=missing-doc')
   onTestFinished(() => missing.app.unmount())
   missing.ready()
-  await vi.waitFor(() => expect(missing.error()).toMatch(/wasn’t found/i))
+  await vi.waitFor(() => expect(missing.error()).toMatch(/wasn’t found/i), { timeout: 10_000 })
   expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
 })

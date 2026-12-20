@@ -38,7 +38,7 @@ test('a failed canvas start reports the error without creating a frame', async (
   const { failed, layers, error } = launch('?job=flyer')
   const failure = new Error('Canvas unavailable')
   failed(failure)
-  await vi.waitFor(() => expect(error()).toContain(failure.message))
+  await vi.waitFor(() => expect(error()).toContain(failure.message), { timeout: 10_000 })
   expect(log).toHaveBeenCalledWith('canvas-init-failed', failure)
   expect(layers()).toHaveLength(0)
 })
