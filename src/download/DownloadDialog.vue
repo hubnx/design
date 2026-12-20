@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { downloadDimensions, exportDesign, isRaster, useEditor } from '../engine/index.ts'
+import { buildDownloadFileName, formats, loadDownloadPrefs, qualityRange, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
+
+defineEmits<{ close: [] }>()
+const editor = useEditor()
+const dialog = useTemplateRef<HTMLDialogElement>('dialog')
+onMounted(() => dialog.value!.showModal())
+
+const prefs = ref(loadDownloadPrefs())
+const scope = ref<'page' | 'selection'>('page')
+const scale = ref(1)
+const transparent = ref(false)
+const busy = ref(false)
+const error = ref('')
+const warnings = ref<string[]>([])
+const size = computed(() => downloadDimensions(editor, scope.value, scale.value))
+
+async function download() {
+  const { format, quality } = prefs.value
+  const fileName = buildDownloadFileName(editor.state.documentName, format, scale.value)
+  busy.value = true
+  error.value = ''
+  warnings.value = []
+  try {
+    const result = await exportDesign(editor, {
+      format, quality, fileName, scope: scope.value, scale: scale.value, transparent: transparent.value,
+    })
+    if (!dialog.value?.open) return
+    triggerBrowserDownload(result.data, result.mimeType, fileName)
+    saveDownloadPrefs(prefs.value)
+    warnings.value = result.warnings
+    if (!warnings.value.length) dialog.value.close()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <dialog ref="dialog" aria-labelledby="download-title" @close="$emit('close')">
+    <div class="heading">
+      <h2 id="download-title">Download</h2>
+      <button @click="dialog?.close()">{{ busy ? 'Cancel' : 'Close' }}</button>
+    </div>
+    <form @submit.prevent="download" @input="error = ''; warnings = []">
+      <fieldset :disabled="busy">
+        <label>File type
+          <select v-model="prefs.format" autofocus>
+            <option v-for="(label, id) in formats" :key="id" :value="id">{{ label }}</option>
+          </select>
+        </label>
+        <span v-if="prefs.format === 'fig'">Whole editable file</span>
+        <div v-else class="choices" role="group" aria-label="Download scope">
+          <label><input v-model="scope" type="radio" value="page" name="scope"> Current page</label>
+          <label><input v-model="scope" type="radio" value="selection" name="scope"
+            :disabled="!editor.state.selectedIds.size"> Selection</label>
+        </div>
+        <label v-if="prefs.format === 'png' || prefs.format === 'svg'" class="check">
+          <input v-model="transparent" type="checkbox"> Transparent background
+        </label>
+        <template v-if="isRaster(prefs.format)">
+          <div class="heading">Scale <output v-if="size">{{ size.width }} × {{ size.height }} px</output></div>
+          <div class="choices" role="group" aria-label="Scale">
+            <label v-for="factor in 3" :key="factor">
+              <input v-model="scale" type="radio" name="scale" :value="factor"> {{ factor }}×
+            </label>
+          </div>
+          <label v-if="prefs.format !== 'png'">Quality · {{ prefs.quality }}%
+            <input v-model.number="prefs.quality" type="range" v-bind="qualityRange">
+          </label>
+        </template>
+      </fieldset>
+      <div v-if="error" role="alert">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
+        </svg>
+        {{ error }}
+      </div>
+      <div role="status">
+        <template v-if="warnings.length">Downloaded with changes
+          <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
+        </template>
+        <button class="download" :disabled="busy">{{ busy ? 'Downloading…' : 'Download' }}</button>
+      </div>
+    </form>
+  </dialog>
+</template>
+
+<style scoped>
+dialog {
+  width: min(24rem, 100% - 2 * var(--gutter-dialog)); box-sizing: border-box; padding: var(--space-6);
+  border: 0; border-radius: var(--radius-panel); box-shadow: var(--shadow); background: var(--page);
+  font-size: var(--text-control); color: var(--ink); accent-color: var(--accent); overflow-wrap: anywhere;
+}
+dialog::backdrop { background: #0006; }
+h2 { margin: 0; font-size: var(--text-heading-dialog); font-weight: var(--weight-semibold); }
+.heading { display: flex; align-items: center; justify-content: space-between; }
+form, fieldset { display: grid; gap: var(--space-4); padding: 0; margin: var(--space-2) 0 0; border: 0; min-width: 0; }
+label { display: grid; gap: var(--space-1); }
+select, button, .choices, .check, input[type=range] { min-height: var(--height-control); }
+select, .heading button, .choices { color: inherit; font: inherit; border: 0; background: var(--surface-2); border-radius: var(--radius); }
+select, button { padding: 0 var(--space-4); }
+button.download { width: 100%; min-height: var(--height-footer); }
+input { margin: 0; }
+.choices { display: flex; }
+.choices label, .check { display: flex; gap: var(--space-2); align-items: center; }
+.choices label { flex: 1; justify-content: center; border-radius: inherit; }
+.choices label:has(:checked) { background: var(--selected); color: var(--accent); }
+:disabled, label:has(input:disabled) { cursor: not-allowed; color: var(--muted); }
+output { font-variant-numeric: var(--font-numeric); }
+[role=alert] { color: var(--wrong); }
+svg { width: var(--icon-row); vertical-align: text-bottom; }
+ul { padding-left: var(--space-4); }
+@media (max-width: 899px), (pointer: coarse) {
+  dialog { padding: var(--space-4); }
+  select, button, .choices, .check, input[type=range] { min-height: var(--touch-min); }
+  select { font-size: var(--text-phone-input); }
+}
+</style>

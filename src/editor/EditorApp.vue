@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
 import { createDesignEditor, provideEditor } from '../engine/index.ts'
+import DownloadDialog from '../download/DownloadDialog.vue'
 import EditorCanvas from './EditorCanvas.vue'
 import { parseEditorLaunch } from './route.ts'
 
@@ -9,6 +10,7 @@ const { editor } = createDesignEditor()
 provideEditor(editor)
 onUnmounted(() => editor.dispose())
 
+const downloadOpen = ref(false)
 const failure = ref<string>()
 function showFailure(error: unknown) {
   console.error('canvas-init-failed', error)
@@ -20,24 +22,41 @@ function showFailure(error: unknown) {
   <header>
     <a href="/">hubnx Design</a>
     <span v-if="launch.kind === 'job'">{{ launch.job.title }}</span>
-    <div id="toolbar"></div>
+    <div id="toolbar">
+      <button class="download" :class="{ secondary: downloadOpen }" aria-haspopup="dialog"
+        aria-keyshortcuts="Control+Shift+E Meta+Shift+E" @click="downloadOpen = true">Download</button>
+    </div>
   </header>
   <div v-if="failure !== undefined" role="alert">The canvas couldn’t start. {{ failure }}</div>
   <main>
     <div id="left-panel"></div>
-    <div id="canvas"><EditorCanvas @failed="showFailure" /></div>
+    <div id="canvas">
+      <EditorCanvas :dialog-open="downloadOpen" @download="downloadOpen = true" @failed="showFailure" />
+    </div>
     <div id="right-panel"></div>
   </main>
-  <div id="dialogs"></div>
+  <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>
 </template>
 
 <style>
-:root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
-body { margin: 0; }
+body { margin: 0; color: var(--ink); background: var(--page); font: 1rem/var(--line-height-ui) var(--font-ui); }
 #app { height: 100dvh; display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: 1rem; padding: .75rem 1rem; }
+header { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-4); min-height: var(--height-topbar); }
+header span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#toolbar { margin-left: auto; }
+button.download {
+  min-height: var(--height-control); padding: 0 var(--space-4); border: 0; border-radius: var(--radius);
+  font: var(--weight-medium) var(--text-control) var(--font-ui); color: var(--on-accent); background: var(--accent);
+}
+button.download:enabled:hover { background: var(--accent-hover); }
+button.download:enabled:active { background: var(--accent-pressed); }
+button.download.secondary { color: var(--ink); background: var(--surface-2); }
+:focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: var(--focus-ring-offset); }
+@media (max-width: 899px), (pointer: coarse) {
+  button.download { min-height: var(--touch-min); padding: 0 var(--space-2); }
+}
 header a { color: inherit; font-weight: 600; }
-[role="alert"] { padding: .75rem 1rem; background: #8b1c1c; color: white; overflow-wrap: anywhere; }
+#app > [role="alert"] { padding: .75rem 1rem; background: #8b1c1c; color: white; overflow-wrap: anywhere; }
 main { display: flex; flex: 1; min-height: 0; }
 #canvas { flex: 1; min-width: 0; overflow: hidden; }
 </style>

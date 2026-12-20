@@ -10,6 +10,7 @@ import { bundledIcons } from './icons.ts'
 export { provideEditor, useEditor } from '@open-pencil/vue'
 export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
+export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export type { Editor }
 export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
