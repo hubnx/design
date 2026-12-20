@@ -1,11 +1,13 @@
 /// <reference types="vitest/config" />
+import { execFileSync } from 'node:child_process'
 import { globSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig } from 'vite'
+import { defineConfig, runnerImport, type Plugin } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
 import { icons as lucide } from '@iconify-json/lucide'
 import { JOBS, getJob } from './src/jobs.ts'
+import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
@@ -31,6 +33,39 @@ export const noticesAtSource = () => {
   return Object.fromEntries(files.map((name) => [name.slice(0, -4).replace('__', '/'), readFileSync(folder + name, 'utf8')]))
 }
 
+function readMetadata() {
+  return Object.fromEntries(globSync('templates/**/*.jsx').map(file =>
+    ['/' + file.replaceAll('\\', '/'), parseTemplateMeta(readFileSync(file, 'utf8'))]))
+}
+
+let metadata: ReturnType<typeof readMetadata> | undefined
+const templateMetadata: Plugin = {
+  name: 'design-template-metadata',
+  resolveId(id) {
+    if (id === 'virtual:template-meta') return '\0' + id
+  },
+  load(id) {
+    if (id !== '\0virtual:template-meta') return
+    metadata ??= readMetadata()
+    for (const path of Object.keys(metadata)) this.addWatchFile(page('.' + path))
+    return `export default ${JSON.stringify(metadata)}`
+  },
+  watchChange(file) {
+    if (file.endsWith('.jsx')) {
+      metadata = undefined
+      catalogue = undefined
+    }
+  },
+}
+
+// The catalogue needs Vite's import.meta.glob and the editor's virtual metadata module.
+function loadCatalogue() {
+  return runnerImport<typeof import('./src/templates/catalogue.ts')>('./src/templates/catalogue.ts', {
+    plugins: [templateMetadata],
+  })
+}
+let catalogue: ReturnType<typeof loadCatalogue> | undefined
+
 export default defineConfig({
   appType: 'mpa',
   define: {
@@ -38,18 +73,27 @@ export default defineConfig({
   },
   plugins: [
     vue(),
+    templateMetadata,
     {
-      name: 'design-template-metadata',
-      resolveId(id) {
-        if (id === 'virtual:template-meta') return '\0' + id
+      name: 'design-job-pages',
+      configResolved(config) {
+        // Build runs thumbnails before Vite. Dev needs them before Vite indexes public/.
+        if (config.command === 'serve' && this.meta.watchMode && !config.server.middlewareMode) {
+          execFileSync('pnpm', ['thumbnails'], { stdio: 'inherit' })
+        }
       },
-      load(id) {
-        if (id !== '\0virtual:template-meta') return
-        const entries = globSync('templates/**/*.jsx').map((file) => {
-          this.addWatchFile(page(file))
-          return ['/' + file.replaceAll('\\', '/'), parseTemplateMeta(readFileSync(file, 'utf8'))]
-        })
-        return `export default ${JSON.stringify(Object.fromEntries(entries))}`
+      transformIndexHtml: {
+        order: 'pre',
+        async handler(html, { path, server }) {
+          const job = getJob(path.slice(1).replace(/\/(?:index\.html)?$/, ''))
+          if (!job) return html
+          catalogue ??= loadCatalogue()
+          const { listTemplates } = (await catalogue).module
+          const content = jobContent(html, job, listTemplates(job.slug))
+          // Production extracts the script's CSS. Dev needs a stylesheet with scripts off.
+          if (!server) return content
+          return { html: content, tags: [{ tag: 'link', attrs: { rel: 'stylesheet', href: '/src/pages/job.css' } }] }
+        },
       },
     },
     {

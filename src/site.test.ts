@@ -50,7 +50,7 @@ test('the first nav still takes the jobs and each job keeps its first main link 
   expect(pages.start.match(/<nav[^>]*>/)?.[0]).toMatch(/^<nav\b[^>]*aria-label="Design jobs"/)
   for (const { slug } of JOBS) {
     const firstLink = pages[slug].match(/<main\b.*?(<a\b[^>]*>)/s)?.[1]
-    expect(firstLink, slug).toBe('<a>')
+    expect(firstLink, slug).toContain(`href="/editor/?job=${slug}"`)
   }
 })
 
