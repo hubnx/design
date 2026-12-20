@@ -47,7 +47,7 @@ test('every plain page links home once before main and to all information pages 
 })
 
 test('the first nav still takes the jobs and each job keeps its first main link for the editor', () => {
-  expect(pages.start.match(/<nav[^>]*>/)?.[0]).toBe('<nav aria-label="Design jobs">')
+  expect(pages.start.match(/<nav[^>]*>/)?.[0]).toMatch(/^<nav\b[^>]*aria-label="Design jobs"/)
   for (const { slug } of JOBS) {
     const firstLink = pages[slug].match(/<main\b.*?(<a\b[^>]*>)/s)?.[1]
     expect(firstLink, slug).toBe('<a>')

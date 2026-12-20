@@ -103,6 +103,8 @@ export default defineConfig({
   test: {
     setupFiles: ['./tests/helpers/orphan-watchdog.ts'],
     testTimeout: 20_000,
+    // A beforeAll that starts Vite (src/site.test.ts) took over 10 s at load 22 (12-20).
+    hookTimeout: 60_000,
     alias: { 'vitest-environment-vue-client': page('./tests/helpers/vue-client.ts') },
   },
 })

@@ -22,7 +22,7 @@ test('every template has a unique id, a job and its own lazy source and preview'
   }
   for (const { slug } of JOBS) expect(listTemplates(slug)).toEqual(templates.filter((item) => item.job === slug))
   expect(getTemplate('flyer/missing')).toBeUndefined()
-})
+}, 60_000) // reads all 78 templates: past 20 s beside the whole suite at load 22 (12-20)
 
 test('job folders, prefixed filenames and Gate 0 links share one id convention', () => {
   expect(templatePath('instagram-post/new-product.jsx')).toEqual({ id: 'instagram-post/new-product', job: 'instagram-post' })
