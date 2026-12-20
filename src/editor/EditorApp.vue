@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
@@ -19,23 +19,37 @@ const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
 const storage = createAutosaveController(editor, { initialTitle, initialJob })
 
+const canvasReady = ref(false)
 const downloadOpen = ref(false)
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
 const activeFailure = computed(() => failure.value ?? (storage.state.errorKind === 'load' && storage.state.error
   ? { message: storage.state.error, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
   : null))
 const historyError = ref<{ action: 'undo' | 'redo'; message: string } | null>(null)
-const canUndo = ref(editor.undo.canUndo)
-const canRedo = ref(editor.undo.canRedo)
-const undoStep = ref<string | null>(editor.undo.peekUndo()?.label ?? null)
-const redoStep = ref<string | null>(editor.undo.peekRedo()?.label ?? null)
 
-function syncHistory() {
-  canUndo.value = editor.undo.canUndo
-  canRedo.value = editor.undo.canRedo
-  undoStep.value = editor.undo.peekUndo()?.label ?? null
-  redoStep.value = editor.undo.peekRedo()?.label ?? null
+// OpenPencil records typing on Done or a history step. Undo can keep the same edit open.
+function editedText() {
+  const id = editor.state.editingTextId
+  return id ? editor.graph.getNode(id)?.text : undefined
 }
+function readHistory() {
+  return {
+    text: editedText(),
+    canUndo: editor.undo.canUndo, canRedo: editor.undo.canRedo,
+    undo: editor.undo.peekUndo()?.label, redo: editor.undo.peekRedo()?.label,
+  }
+}
+const history = ref(readHistory())
+function syncHistory() { history.value = readHistory() }
+watch(() => editor.state.editingTextId, syncHistory, { flush: 'sync' })
+const pendingText = computed(() => {
+  if (!editor.state.editingTextId) return false
+  void editor.state.sceneVersion
+  return editedText() !== history.value.text
+})
+const canUndo = computed(() => pendingText.value || history.value.canUndo)
+const canRedo = computed(() => !pendingText.value && history.value.canRedo)
+const undoStep = computed(() => pendingText.value ? 'Edit text' : history.value.undo)
 
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stopHistory = editor.onEditorEvent('history:changed', onHistoryEvent)
@@ -43,14 +57,13 @@ const stopGraph = editor.onEditorEvent('graph:replaced', onHistoryEvent)
 onUnmounted(() => { storage.dispose(); stopHistory(); stopGraph(); editor.dispose() })
 
 const undoHint = computed(() => (canUndo.value ? (undoStep.value ? `Undo ${undoStep.value}` : 'Undo') : 'Nothing to undo'))
-const redoHint = computed(() => (canRedo.value ? (redoStep.value ? `Redo ${redoStep.value}` : 'Redo') : 'Nothing to redo'))
+const redoHint = computed(() => (canRedo.value ? (history.value.redo ? `Redo ${history.value.redo}` : 'Redo') : 'Nothing to redo'))
 
 function runHistory(action: 'undo' | 'redo') {
   historyError.value = null
   try {
     if (action === 'undo') editor.undoAction()
     else editor.redoAction()
-    syncHistory()
   } catch (error) {
     console.error(`design.history.${action}_failed`, error)
     historyError.value = { action, message: action === 'undo' ? 'Couldn’t undo that step.' : 'Couldn’t redo that step.' }
@@ -64,6 +77,7 @@ function showFailure(error: unknown) {
 }
 
 function onReady() {
+  canvasReady.value = true
   if (launch.kind === 'document') return openSaved(launch.id)
   if (launch.kind === 'template') return openTemplate(launch.template)
   const size = launch.kind === 'job'
@@ -133,10 +147,11 @@ async function openTemplate(id: string) {
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
   </div>
   <main class="editor-main">
-    <EasyControls />
-    <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />
-    </div>
+    <EasyControls v-slot="{ editText }" :canvas-ready="canvasReady">
+      <div id="canvas">
+        <EditorCanvas :dialog-open="downloadOpen" :edit-text="editText" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />
+      </div>
+    </EasyControls>
     <div id="right-panel"></div>
   </main>
   <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>

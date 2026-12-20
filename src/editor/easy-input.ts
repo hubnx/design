@@ -1,14 +1,19 @@
 import type { Editor } from '../engine/index.ts'
 import { isPhoneViewport } from './viewport.ts'
 
-const MOUSE_TAP_SLOP = 4
-const TOUCH_TAP_SLOP = 8
+// OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
+const DRAG_THRESHOLD = 3
+
+export function isLocked(editor: Editor, id: string) {
+  return Boolean(editor.graph.closest(id, node => node.locked))
+}
 
 type Pending =
   | { kind: 'mouse'; x: number; y: number; prior: string | null }
   | { kind: 'touch'; id: number; x: number; y: number; prior: string | null }
 
 export interface EasyInputOptions {
+  editText: (id: string) => void
   enabled?: () => boolean
   isPhone?: () => boolean
   getCanvas?: () => Pick<Element, 'getBoundingClientRect'> | null
@@ -17,8 +22,8 @@ export interface EasyInputOptions {
 const modified = (e: { shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) =>
   Boolean(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)
 
-const movedPast = (x0: number, y0: number, x1: number, y1: number, slop: number) =>
-  Math.hypot(x1 - x0, y1 - y0) > slop
+const isDrag = (x0: number, y0: number, x1: number, y1: number) =>
+  Math.hypot(x1 - x0, y1 - y0) >= DRAG_THRESHOLD
 
 const soleSelectedId = (editor: Editor) =>
   editor.state.selectedIds.size === 1 ? [...editor.state.selectedIds][0] ?? null : null
@@ -38,7 +43,7 @@ const findTouch = (list: ArrayLike<Touch>, id: number) => Array.from(list).find(
 export function installEasyInput(
   stage: EventTarget & { querySelector?: (selector: string) => Element | null; getBoundingClientRect?: () => DOMRect },
   editor: Editor,
-  options: EasyInputOptions = {},
+  options: EasyInputOptions,
 ): () => void {
   const enabled = options.enabled ?? (() => true)
   const isPhone = options.isPhone ?? (() => isPhoneViewport())
@@ -54,9 +59,9 @@ export function installEasyInput(
     const { x, y } = editor.screenToCanvas(clientX - rect.left, clientY - rect.top)
     const hit = editor.hitTestAtPoint(x, y, true)
     if (!hit || hit.type !== 'TEXT') return
-    if (hit.locked || editor.graph.closest(hit.id, (node) => node.locked)) return
+    if (isLocked(editor, hit.id)) return
     editor.select([hit.id])
-    if (!isPhone() || prior === hit.id) editor.startTextEditing(hit.id)
+    if (!isPhone() || prior === hit.id) options.editText(hit.id)
   }
 
   const onMouseDown = (event: Event) => {
@@ -67,13 +72,13 @@ export function installEasyInput(
   }
   const onMouseMove = (event: Event) => {
     const e = event as MouseEvent
-    if (pending?.kind === 'mouse' && movedPast(pending.x, pending.y, e.clientX, e.clientY, MOUSE_TAP_SLOP)) pending = null
+    if (pending?.kind === 'mouse' && isDrag(pending.x, pending.y, e.clientX, e.clientY)) pending = null
   }
   const onMouseUp = (event: Event) => {
     if (pending?.kind !== 'mouse') return
     const g = pending; pending = null
     const e = event as MouseEvent
-    if (e.button === 0 && !modified(e) && !movedPast(g.x, g.y, e.clientX, e.clientY, MOUSE_TAP_SLOP)) complete(e.clientX, e.clientY, g.prior)
+    if (e.button === 0 && !modified(e) && !isDrag(g.x, g.y, e.clientX, e.clientY)) complete(e.clientX, e.clientY, g.prior)
   }
   const onTouchStart = (event: Event) => {
     const e = event as TouchEvent
@@ -85,7 +90,7 @@ export function installEasyInput(
     if (pending?.kind !== 'touch') return
     const e = event as TouchEvent
     const t = e.touches.length === 1 ? findTouch(e.touches, pending.id) : undefined
-    if (!t || movedPast(pending.x, pending.y, t.clientX, t.clientY, TOUCH_TAP_SLOP)) pending = null
+    if (!t || isDrag(pending.x, pending.y, t.clientX, t.clientY)) pending = null
   }
   const onTouchEnd = (event: Event) => {
     if (pending?.kind !== 'touch') return
@@ -93,7 +98,7 @@ export function installEasyInput(
     const e = event as TouchEvent
     if (e.touches.length !== 0 || modified(e)) return
     const t = findTouch(e.changedTouches, g.id)
-    if (t && !movedPast(g.x, g.y, t.clientX, t.clientY, TOUCH_TAP_SLOP)) complete(t.clientX, t.clientY, g.prior)
+    if (t && !isDrag(g.x, g.y, t.clientX, t.clientY)) complete(t.clientX, t.clientY, g.prior)
   }
 
   // Capture on start so prior selection is read before the engine mutates it; bubble on end to run after.

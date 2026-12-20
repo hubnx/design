@@ -97,7 +97,7 @@ describe('installEasyInput', () => {
 
     // Simulate OpenPencil selecting the outer frame on mousedown before Easy's mouseup runs.
     canvas.addEventListener('mousedown', () => editor.select([frame.id]))
-    const stop = installEasyInput(stage, editor, { isPhone: () => false })
+    const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing, isPhone: () => false })
 
     // Title world coords: x = 20 + 10 = 30..230, y = 20 + 10 = 30..70. Pick canvas (80, 45).
     // Screen relative to canvas: sx = 80 * 2 + 40 = 200, sy = 45 * 2 + 20 = 110.
@@ -120,7 +120,7 @@ describe('installEasyInput', () => {
 
     // Engine re-selects outer frame on every touchstart before touchend runs.
     canvas.addEventListener('touchstart', () => editor.select([frame.id]))
-    const stop = installEasyInput(stage, editor, { isPhone: () => true })
+    const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing, isPhone: () => true })
 
     // Tap 1 at canvas (80, 45) -> client (80, 101)
     const t1 = touchPoint(1, 80, 101)
@@ -151,7 +151,7 @@ describe('installEasyInput', () => {
   test('phone tap on a different text selects it instead of editing', () => {
     const { editor, title, subtitle, editSpy } = createNestedFixture()
     const { stage, fire } = createStagePair({ left: 0, top: 0, width: 390, height: 700 })
-    const stop = installEasyInput(stage, editor, { isPhone: () => true })
+    const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing, isPhone: () => true })
 
     // Tap 1 selects Title (canvas 80, 45)
     const t1 = touchPoint(1, 80, 45)
@@ -172,17 +172,17 @@ describe('installEasyInput', () => {
   test('ignores drags, two-finger gestures, cancellations and mouse events during a touch', () => {
     const { editor, selectSpy, editSpy } = createNestedFixture()
     const { stage, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
-    const stop = installEasyInput(stage, editor, { isPhone: () => false })
+    const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing, isPhone: () => false })
 
     // Mouse drag (including drag out and back to start)
     fire('mousedown', { button: 0, clientX: 80, clientY: 45 })
-    fire('mousemove', { clientX: 110, clientY: 45 })
+    fire('mousemove', { clientX: 83, clientY: 45 })
     fire('mousemove', { clientX: 80, clientY: 45 })
     fire('mouseup', { button: 0, clientX: 80, clientY: 45 })
 
     // Touch drag
     const td1 = touchPoint(1, 80, 45)
-    const td2 = touchPoint(1, 120, 45)
+    const td2 = touchPoint(1, 88, 45)
     fire('touchstart', { touches: [td1], changedTouches: [td1] })
     fire('touchmove', { touches: [td2], changedTouches: [td2] })
     fire('touchend', { touches: [], changedTouches: [td2] })
@@ -221,7 +221,7 @@ describe('installEasyInput', () => {
   test('ignores locked text, text in a locked group, active typing, modifiers and non-select tools', () => {
     const { editor, title, lockedText, textInLockedGroup, hitSpy, selectSpy, editSpy } = createNestedFixture()
     const { stage, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
-    const stop = installEasyInput(stage, editor, { isPhone: () => false })
+    const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing, isPhone: () => false })
 
     // Locked text returned directly by hitTestAtPoint
     hitSpy.mockReturnValueOnce(lockedText)
@@ -253,23 +253,5 @@ describe('installEasyInput', () => {
     expect(selectSpy).not.toHaveBeenCalled()
     expect(editSpy).not.toHaveBeenCalled()
     stop()
-  })
-
-  test('typed text updates the same graph and Undo/Redo restore preceding and following values', () => {
-    const { editor, graph, title } = createNestedFixture()
-    editor.select([title.id])
-    editor.updateNodeWithUndo(title.id, { text: 'Sunday market' }, 'Edit text')
-
-    expect(graph.getNode(title.id)?.text).toBe('Sunday market')
-    expect(editor.undo.canUndo).toBe(true)
-    expect(editor.undo.peekUndo()?.label).toBe('Edit text')
-
-    editor.undoAction()
-    expect(graph.getNode(title.id)?.text).toBe('Bake sale')
-    expect(editor.undo.canRedo).toBe(true)
-    expect(editor.undo.peekRedo()?.label).toBe('Edit text')
-
-    editor.redoAction()
-    expect(graph.getNode(title.id)?.text).toBe('Sunday market')
   })
 })

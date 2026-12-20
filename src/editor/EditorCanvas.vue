@@ -2,22 +2,28 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
-import { installEasyInput } from './easy-input.ts'
+import { installEasyInput, isLocked } from './easy-input.ts'
 
-const props = defineProps<{ dialogOpen: boolean }>()
+const props = defineProps<{ dialogOpen: boolean; editText: (id: string) => void }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
 useEditorKeyboard({
-  active: () => !props.dialogOpen,
-  ignore: (event) => (event.target as Element | null)?.tagName === 'SELECT',
+  active: () => !props.dialogOpen && !!editor.textEditor,
+  ignore(event) {
+    const target = event.target as Element | null
+    // The engine listens on window in capture, before the panel can stop Escape.
+    if (event.key === 'Escape' && target?.closest('#easy-text-panel')) return true
+    const selected = event.key === 'Enter' && editor.getSelectedNode()
+    return target?.tagName === 'SELECT' || Boolean(selected && isLocked(editor, selected.id))
+  },
   shortcuts: [{ id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') }],
 })
 
 let stopEasyInput: (() => void) | undefined
 onMounted(() => {
-  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, { enabled: () => !props.dialogOpen })
+  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, { enabled: () => !props.dialogOpen, editText: props.editText })
 })
 onUnmounted(() => stopEasyInput?.())
 </script>
