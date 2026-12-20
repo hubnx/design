@@ -10,6 +10,10 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
   and stacked when tall ends its name in `⇄`, and a layer that can go when space is tight (a kicker, a note, a
   picture) ends its name in `?`, listed from most to least needed. Gate 0's resize prototype re-flows these
   (docs/gate0.md › Check 5); the product keeps both marks in the template's data instead of its layer names.
+- **What a reader acts on never drops**: the name of the event, person or business, the date and time, the place, the
+  price, how to reply or get in, and any word that qualifies an offer ("up to", "from"). It never carries `?` and never
+  sits inside a layer that does, since hiding a parent hides all it holds. Decoration, kickers and taglines go first,
+  then second pictures, then the main picture (reviews of parts 9–13, 2026-12-20: 15 templates dropped a fact first).
 - **Fonts: OFL only, served from design.hubnx.com.** The set is below. No font from an outside server at run time.
 - **Pictures: our own, or CC0, each credited on `/licenses/`.** Picture slots ship as a shape with a soft gradient,
   which says "put your photo here" without a stock photo. Not Pexels or Unsplash: their licences forbid redistribution
