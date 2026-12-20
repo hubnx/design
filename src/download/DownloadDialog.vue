@@ -1,21 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onMounted, reactive, ref, toRefs, useTemplateRef } from 'vue'
 import { downloadDimensions, exportDesign, isRaster, useEditor } from '../engine/index.ts'
-import { buildDownloadFileName, formats, loadDownloadPrefs, qualityRange, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
+import { buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
 
 defineEmits<{ close: [] }>()
 const editor = useEditor()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 onMounted(() => dialog.value!.showModal())
 
-const prefs = ref(loadDownloadPrefs())
-const scope = ref<'page' | 'selection'>('page')
-const scale = ref(1)
-const transparent = ref(false)
+const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(editor.state.selectedIds.size)))
 const busy = ref(false)
 const error = ref('')
 const warnings = ref<string[]>([])
-const size = computed(() => downloadDimensions(editor, scope.value, scale.value))
+const size = computed(() => downloadDimensions(editor, scope.value, scale.value, {
+  format: prefs.value.format, transparent: transparent.value,
+}))
 
 async function download() {
   const { format, quality } = prefs.value

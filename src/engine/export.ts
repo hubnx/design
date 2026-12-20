@@ -1,8 +1,8 @@
 import type { Editor } from '@open-pencil/core'
-import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
-import { exportBounds, MAX_RASTER_PIXELS, rasterSize } from '@open-pencil/core/io/formats/raster'
+import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { WHITE } from '@open-pencil/scene-graph/constants'
+import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paintShows } from '@open-pencil/scene-graph/paints'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
@@ -22,60 +22,100 @@ export function isRaster(format: DownloadFormat) {
 
 function exportLayers(editor: Editor, scope: DesignExportOptions['scope']) {
   const { currentPageId, selectedIds } = editor.state
-  if (scope === 'selection' && selectedIds.size) {
-    const nodeIds = [...selectedIds].filter(id =>
-      !editor.graph.closest(id, node => node.id !== id && selectedIds.has(node.id)))
-    return { target: { scope: 'selection', nodeIds } as const, nodeIds }
+  const page = editor.graph.getNode(currentPageId)!
+  if (scope !== 'selection' || !selectedIds.size) return [...page.childIds]
+
+  // Stop at each selected root so its descendants are painted only once.
+  function selectedRoots(id: string): string[] {
+    return selectedIds.has(id) ? [id] : paintOrder(editor.graph.getNode(id)!).flatMap(selectedRoots)
   }
-  const nodeIds = editor.graph.getNode(currentPageId)?.childIds ?? []
-  return { target: { scope: 'page', pageId: currentPageId } as const, nodeIds }
+  return selectedIds.size === 1 ? [...selectedIds] : paintOrder(page).flatMap(selectedRoots)
 }
 
-export function downloadDimensions(editor: Editor, scope: DesignExportOptions['scope'], scale: number) {
-  const { nodeIds } = exportLayers(editor, scope)
-  const bounds = exportBounds(editor.graph, nodeIds)
+type BackgroundOptions = Pick<DesignExportOptions, 'format' | 'transparent'>
+
+function exportGraph(editor: Editor, nodeIds: string[], { format, transparent }: BackgroundOptions) {
+  // PDF lays out the page before drawing. Keep siblings in place even for a partial selection.
+  const { graph } = extractExportGraph(editor.graph, format === 'pdf'
+    ? { scope: 'page', pageId: editor.state.currentPageId } : { scope: 'selection', nodeIds })
+  if (transparent && (format === 'png' || format === 'svg')) {
+    for (const id of nodeIds) {
+      if (graph.getNode(id)?.type === 'FRAME') graph.updateNode(id, { fills: [] })
+    }
+  }
+  return graph
+}
+
+export function downloadDimensions(editor: Editor, scope: DesignExportOptions['scope'], scale: number,
+  options?: BackgroundOptions) {
+  const nodeIds = exportLayers(editor, scope)
+  const graph = options?.transparent && options.format === 'png' ? exportGraph(editor, nodeIds, options) : editor.graph
+  const bounds = exportBounds(graph, nodeIds)
   return bounds && rasterSize(bounds, scale)
 }
 
-function exportRequest(editor: Editor, { format, scope, transparent, fileName }: DesignExportOptions): ExportRequest {
-  if (format === 'fig') return { graph: editor.graph, target: { scope: 'document' }, fileName }
+class MissingPicture extends Error {}
 
-  const { target, nodeIds } = exportLayers(editor, scope)
-  if (!nodeIds.length) throw new Error('Nothing to export')
-  const clear = transparent && (format === 'png' || format === 'svg')
-  const backgrounds = nodeIds.filter(id => {
-    const node = editor.graph.getNode(id)
-    return node?.type === 'FRAME' && (clear || !node.fills.some(paintShows))
-  })
-  if (!backgrounds.length) return { graph: editor.graph, target, fileName }
-
-  let graph = editor.graph
-  if (clear || format === 'jpg') {
-    graph = extractExportGraph(graph, target).graph
-    for (const id of backgrounds) {
-      graph.updateNode(id, { fills: clear ? [] : [{ type: 'SOLID', color: WHITE, opacity: 1, visible: true }] })
+function checkPictures(graph: Editor['graph'], id: string) {
+  const node = graph.getNode(id)!
+  if (!node.visible || !node.opacity) return
+  for (const fill of node.fills) {
+    if (fill.type === 'IMAGE' && paintShows(fill) && (!fill.imageHash || !graph.images.get(fill.imageHash)?.length)) {
+      throw new MissingPicture(`The picture on “${node.name}” is missing. Replace it and try again.`)
     }
   }
-  // OpenPencil trims transparent margins on page rasters. Naming all page roots keeps the full frame.
-  if (format === 'png' || format === 'webp') return { graph, target: { scope: 'selection', nodeIds }, fileName }
-  return { graph, target, fileName }
+  for (const child of node.childIds) checkPictures(graph, child)
+}
+
+function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequest {
+  const { format, scope, fileName, scale = 1 } = options
+  if (format === 'fig') {
+    checkPictures(editor.graph, editor.graph.rootId)
+    return { graph: editor.graph, target: { scope: 'document' }, fileName }
+  }
+
+  const nodeIds = exportLayers(editor, scope)
+  if (!nodeIds.length) throw new Error('Nothing to export')
+  const graph = exportGraph(editor, nodeIds, options)
+  for (const id of nodeIds) checkPictures(graph, id)
+  for (const node of graph.getAllNodes()) {
+    // Empty lists fall back to the original grids on imported layers.
+    for (const grid of node.layoutGrids) grid.visible = false
+  }
+  if (format === 'jpg') {
+    const bounds = exportBounds(graph, nodeIds)
+    if (!bounds) throw new Error('Nothing to export')
+    const pageId = editor.state.currentPageId
+    const { width, height } = rasterSize(bounds, scale)
+    const paper = graph.createNode('RECTANGLE', pageId, {
+      x: bounds.minX, y: bounds.minY, width: width / scale, height: height / scale,
+      fills: [{ type: 'SOLID', color: WHITE, opacity: 1, visible: true }],
+    })
+    graph.insertChildAt(paper.id, pageId, 0)
+    nodeIds.unshift(paper.id)
+  }
+  // Naming all roots prevents OpenPencil from trimming page rasters after measurement.
+  return { graph, target: { scope: 'selection', nodeIds }, fileName }
 }
 
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality } = options
   try {
     const request = exportRequest(editor, options)
-    const { renderer } = editor
-    const context = renderer ? { canvasKit: await getCanvasKit(), renderer } : undefined
-    let settings
+    let settings: unknown
     if (isRaster(format)) settings = { format: format.toUpperCase(), scale, quality }
     if (format === 'svg') settings = { xmlDeclaration: true, colorSpace: 'srgb' }
     if (format === 'fig') settings = { renderThumbnail: true, documentName: editor.state.documentName }
 
-    const { data, mimeType, extension, warnings } = await io.exportContent(format, request, settings, context)
+    // Start with clean pictures. Passing the renderer keeps raster export from laying out
+    // a partial selection again without its unselected siblings.
+    const { data, mimeType, extension, warnings } = await (isRaster(format) || format === 'fig'
+      ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
+      : io.exportContent(format, request, settings))
     return { data, mimeType, extension, warnings: warnings?.map(warning => warning.message) ?? [] }
   } catch (error) {
     console.error('design.export.failed', format, error)
+    if (error instanceof MissingPicture) throw error
     if (error instanceof RangeError && isRaster(format)) {
       const side = Math.sqrt(MAX_RASTER_PIXELS)
       throw new Error(`This image exceeds the pixel count of ${side} × ${side} px. Try a lower scale or a smaller selection.`)

@@ -58,22 +58,68 @@ test('SVG returns readable warnings for omitted effects', async () => {
   expect(result.warnings).toEqual([expect.stringContaining('GLASS')])
 })
 
-test('transparent PNG retains full page dimensions and inner artwork at 1×', async () => {
-  const { editor, frame } = design()
+const blur = { type: 'LAYER_BLUR', radius: 6, visible: true, color: ink.color, offset: { x: 0, y: 0 }, spread: 0 } as const
+
+test('a transparent PNG never replays the opaque picture of the same blurred frame', async () => {
+  const { editor, graph, frame } = design()
+  graph.updateNode(frame.id, { effects: [blur] })
+  vi.spyOn(editor, 'renderer', 'get').mockReturnValue(await headlessRenderer())
+  await exportDesign(editor, { format: 'png', scope: 'page' })
   const { data } = await exportDesign(editor, { format: 'png', scope: 'page', transparent: true })
   const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(data as Uint8Array)!
+  expect(image.data[(85 * image.width + 180) * 4 + 3]).toBe(0)
+})
+
+test('selection size includes the space occupied by an unselected auto-layout sibling', async () => {
+  const { editor, graph, frame, child } = design()
+  graph.updateNode(frame.id, { layoutMode: 'HORIZONTAL', width: 300 })
+  graph.updateNode(child.id, { x: 0, y: 0, width: 100 })
+  graph.createNode('RECTANGLE', frame.id, { x: 100, width: 100 })
+  const last = graph.createNode('RECTANGLE', frame.id, { x: 200, width: 100, fills: [ink] })
+  editor.state.selectedIds = new Set([child.id, last.id])
+  const { data } = await exportDesign(editor, { format: 'png', scope: 'selection' })
+  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(data as Uint8Array)!
+  expect(image.width).toBe(300)
+})
+
+test('SVG paints overlapping selections from back to front', async () => {
+  const { editor, graph, frame, child } = design()
+  const front = graph.createNode('RECTANGLE', frame.id, { width: 100, height: 100, fills: [background] })
+  editor.state.selectedIds = new Set([front.id, child.id])
+  const { data } = await exportDesign(editor, { format: 'svg', scope: 'selection' })
+  expect(data).toMatch(/#0000FF[\s\S]*#FF0000/)
+})
+
+test('a missing picture names its layer and blocks only downloads that include it', async () => {
+  const { editor, graph, frame, child } = design()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  graph.createNode('RECTANGLE', frame.id, { name: 'Summer photo', fills: [{ ...ink, type: 'IMAGE', imageHash: 'lost' }] })
+  editor.state.selectedIds.add(child.id)
+  await exportDesign(editor, { format: 'png', scope: 'selection' })
+  await expect(exportDesign(editor, { format: 'png', scope: 'page' })).rejects.toThrow(/Summer photo/)
+})
+
+test('transparent PNG size excludes the removed background shadow and keeps the frame and artwork', async () => {
+  const { editor, graph, frame } = design()
+  graph.updateNode(frame.id, { effects: [{ ...blur, type: 'DROP_SHADOW' }] })
+  const options = { format: 'png', scope: 'page', transparent: true } as const
+  const size = downloadDimensions(editor, 'page', 1, options)
+  const { data } = await exportDesign(editor, options)
+  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(data as Uint8Array)!
   expect([image.width, image.height]).toEqual([200, 100])
+  expect(size).toEqual({ width: image.width, height: image.height })
   expect(image.data[3]).toBe(0)
   expect(image.data[(30 * image.width + 30) * 4 + 3]).toBe(255)
   expect(frame.fills).toEqual([background])
 })
 
-test('JPG uses white for invisible backgrounds without painting the live frame', async () => {
+test('JPG paints white behind rounded corners and leaves the live frame alone', async () => {
   const { editor, graph, frame } = design()
-  graph.updateNode(frame.id, { fills: [{ ...background, visible: false }] })
+  graph.updateNode(frame.id, { width: 200.1, height: 100.1, cornerRadius: 25, fills: [{ ...background, visible: false }] })
   const { data } = await exportDesign(editor, { format: 'jpg', scope: 'page' })
   const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(data as Uint8Array)!
   expect([...image.data.slice(0, 4)]).toEqual([255, 255, 255, 255])
+  expect([...image.data.slice(-4)]).toEqual([255, 255, 255, 255])
   expect(frame.fills[0].visible).toBe(false)
 })
 
@@ -89,17 +135,15 @@ test('selection dimensions and WebP pixels use the same scale, falling back to t
   expect(image.height).toBe(size!.height)
 })
 
-test.each(['png', 'jpg', 'webp', 'pdf'] as const)('%s reuses the renderer and only rasters take scale and quality', async format => {
-  const { editor, pageId } = design()
-  const renderer = await headlessRenderer()
-  vi.spyOn(editor, 'renderer', 'get').mockReturnValue(renderer)
+test.each(['png', 'jpg', 'webp', 'pdf'] as const)('%s omits layout grids and only rasters take scale and quality', async format => {
+  const { editor, graph, child } = design()
+  graph.updateNode(child.id, { layoutGrids: [{ pattern: 'COLUMNS', visible: true, color: background.color }] })
   const exportContent = vi.spyOn(IORegistry.prototype, 'exportContent')
   const result = await exportDesign(editor, { format, scope: 'selection', scale: 2, quality: 74 })
-  const [, request, settings, context] = exportContent.mock.calls[0]
-  expect(request.target).toEqual({ scope: 'page', pageId })
+  const [, request, settings] = exportContent.mock.calls[0]
+  expect(request.graph.getNode(child.id)?.layoutGrids.some(grid => grid.visible)).toBe(false)
+  expect(child.layoutGrids[0].visible).toBe(true)
   expect(settings).toEqual(format === 'pdf' ? undefined : { format: format.toUpperCase(), scale: 2, quality: 74 })
-  expect(context?.renderer).toBe(renderer)
-  expect(context?.canvasKit).toBe(await getCanvasKit())
   expect(result.extension).toBe(format)
   if (format === 'pdf') expect(Buffer.from(result.data as Uint8Array).toString('ascii', 0, 5)).toBe('%PDF-')
 })

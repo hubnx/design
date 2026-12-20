@@ -35,10 +35,18 @@ export const qualityRange = { min: 60, max: 100 }
 const prefsKey = 'hubnx-design:download-prefs'
 interface DownloadPrefs { format: DownloadFormat; quality: number }
 
+// The dialog unmounts on close. Only successful downloads write preferences for the next visit.
+let session: { prefs: DownloadPrefs; scope: 'page' | 'selection'; scale: number; transparent: boolean }
+export function downloadChoices(selectionSize: number) {
+  session ??= { prefs: loadDownloadPrefs(), scope: 'page', scale: 1, transparent: false }
+  if (!selectionSize) session.scope = 'page'
+  return session
+}
+
 export function loadDownloadPrefs(): DownloadPrefs {
   try {
     const saved = JSON.parse(localStorage.getItem(prefsKey) ?? 'null')
-    if (saved && Object.hasOwn(formats, saved.format) && Number.isInteger(saved.quality)
+    if (saved && Object.keys(formats).includes(saved.format) && Number.isInteger(saved.quality)
         && saved.quality >= qualityRange.min && saved.quality <= qualityRange.max) {
       return { format: saved.format, quality: saved.quality }
     }

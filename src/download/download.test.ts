@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { buildDownloadFileName, loadDownloadPrefs, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
+import { buildDownloadFileName, downloadChoices, loadDownloadPrefs, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -35,8 +35,18 @@ test('format and quality survive a session, corrupt preferences restore the defa
   storage.set('hubnx-design:download-prefs', '{')
   expect(loadDownloadPrefs()).toEqual(defaults)
   expect(warn).toHaveBeenCalledOnce()
+  storage.set('hubnx-design:download-prefs', '{"format":["png"],"quality":72}')
+  expect(loadDownloadPrefs()).toEqual(defaults)
   storage.set('hubnx-design:download-prefs', '{"format":"zip","quality":200}')
   expect(loadDownloadPrefs()).toEqual(defaults)
+})
+
+test('closing without a download keeps choices until the session ends or the selection disappears', () => {
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  const choices = { scope: 'selection', scale: 3, transparent: true, prefs: { format: 'jpg', quality: 76 } }
+  Object.assign(downloadChoices(1), choices)
+  expect(downloadChoices(1)).toEqual(choices)
+  expect(downloadChoices(0)).toEqual({ ...choices, scope: 'page' })
 })
 
 test('blocked storage does not block downloads', () => {
