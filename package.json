@@ -10,13 +10,13 @@
     }
   },
   "scripts": {
-    "dev": "vite --port 4170 --strictPort",
-    "build": "vite build",
-    "preview": "vite preview --port 4171 --strictPort",
-    "test": "vitest run"
+    "dev": "vite --configLoader runner --port 4170 --strictPort",
+    "build": "vite build --configLoader runner",
+    "preview": "vite preview --configLoader runner --port 4171 --strictPort",
+    "test": "vitest run --configLoader runner"
   },
   "dependencies": {
-    "@hubnx/web-parts": "link:../shared/web-parts",
+    "@hubnx/web-parts": "github:hubnx/web-parts#06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c",
     "@iconify-json/lucide": "^1.2.161",
     "@open-pencil/canvaskit": "0.17.0",
     "@open-pencil/core": "0.17.0",

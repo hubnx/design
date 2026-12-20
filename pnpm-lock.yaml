@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@hubnx/web-parts':
-        specifier: link:../shared/web-parts
-        version: link:../shared/web-parts
+        specifier: github:hubnx/web-parts#06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c
+        version: https://codeload.github.com/hubnx/web-parts/tar.gz/06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c
       '@iconify-json/lucide':
         specifier: ^1.2.161
         version: 1.2.161
@@ -136,6 +136,15 @@ packages:
 
   '@hpcc-js/wasm-zstd@1.17.0':
     resolution: {integrity: sha512-Kcj7hD+WKj48iVApd4Oswk8GmAz5HWU43HYaAW1OwqyTHtgXPs76RRmekqwSwGLZk7e137syTJdzuoTiYgLV/g==}
+
+  '@hubnx/web-parts@https://codeload.github.com/hubnx/web-parts/tar.gz/06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c':
+    resolution: {gitHosted: true, integrity: sha512-++sbJVLvRzZ5RrXmobmoopHri7JEOgB1V2K+6namqPiXJZhAV4F+M2U019Leo4HqRDOeMrgE3OoszYhFz9a7RA==, tarball: https://codeload.github.com/hubnx/web-parts/tar.gz/06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c}
+    version: 0.2.0
+    peerDependencies:
+      modern-screenshot: 4.7.0
+    peerDependenciesMeta:
+      modern-screenshot:
+        optional: true
 
   '@iconify-json/lucide@1.2.161':
     resolution: {integrity: sha512-vqnIm6PfUnSnfD1boZSS74iJbYOL+ckFczHNIGFKUQTIynz7E4RH8szrehBPjGIUe1SioCaXsRNgnamDeSAmDg==}
@@ -1718,6 +1727,8 @@ snapshots:
       hono: 4.13.23
 
   '@hpcc-js/wasm-zstd@1.17.0': {}
+
+  '@hubnx/web-parts@https://codeload.github.com/hubnx/web-parts/tar.gz/06a2c69112dcf949fadc95d24ebaaa2ac0f8f84c': {}
 
   '@iconify-json/lucide@1.2.161':
     dependencies:
