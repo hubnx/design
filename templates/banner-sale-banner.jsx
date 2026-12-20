@@ -1,7 +1,7 @@
 <Frame name="Sale banner" w={1600} h={600} flex="row" p={36} gap={32} bg="#FFFDF9" items="center">
   <Frame name="Offer ⇄" w="fill" h="fill" flex="row" gap={32} items="center">
     <Frame name="Discount" w="fill" h="fill" flex="col" justify="center" items="center" p={28} gap={8} rounded={24} bg="#B81D24">
-      <Text name="Kicker?" w="fill" textAlign="center" size={24} font="Poppins" weight={700} letterSpacing="10%" color="#FFE8DC">UP TO</Text>
+      <Text name="Kicker" w="fill" textAlign="center" size={24} font="Poppins" weight={700} letterSpacing="10%" color="#FFE8DC">UP TO</Text>
       <Text name="Percent" w="fill" textAlign="center" size={156} font="Bebas Neue" weight={400} lineHeight="88%" color="#FFFDF9">50% OFF</Text>
       <Text name="Sale name" w="fill" textAlign="center" size={28} font="Poppins" weight={700} color="#FFFDF9">Winter Clearance</Text>
     </Frame>

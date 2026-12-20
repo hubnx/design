@@ -29,6 +29,6 @@
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} rounded={18} bg="#FFFFFF" stroke="#CBD5E1" strokeWidth={2}>
     <Text name="Venue" size={24} font="Titillium Web" weight={600} color="#0F172A">Civic Science Hall · 88 Harbor Blvd</Text>
-    <Text name="Entry?" size={24} font="Space Grotesk" weight={700} color="#0D5C56">Free entry · westsidefair.org</Text>
+    <Text name="Entry" size={24} font="Space Grotesk" weight={700} color="#0D5C56">Free entry · westsidefair.org</Text>
   </Frame>
 </Frame>

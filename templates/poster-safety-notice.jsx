@@ -31,6 +31,6 @@
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} rounded={18} bg="#111827">
     <Text name="Supervisor" size={24} font="Inter" weight={600} color="#FFFFFF">Floor Supervisor: Maya Patel · Ext. 204</Text>
-    <Text name="First aid?" size={24} font="Montserrat" weight={700} color="#FACC15">First Aid: Bay 1</Text>
+    <Text name="First aid" size={24} font="Montserrat" weight={700} color="#FACC15">First Aid: Bay 1</Text>
   </Frame>
 </Frame>

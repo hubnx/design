@@ -46,6 +46,11 @@ afterAll(() => {
 describe.each(templates)('%s', (file) => {
   test('parses as JSX and follows template rules', async () => {
     const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+    // Check source for authored x/y coordinates (rendered root defaults to 0,0, which hides x={0}/y={0}).
+    for (const [tag] of source.matchAll(/<[A-Z][^>]*\s(?:x|y)\s*=[^>]*>/g)) {
+      expect(tag, `${file} has loose x/y outside decoration`).toMatch(/name=["'][^"']*\bdecor(?:ation)?\b/i)
+    }
+
     const { graph, render } = createDesignEditor()
     const [rootResult] = await render(source)
 
@@ -68,10 +73,9 @@ describe.each(templates)('%s', (file) => {
 
       if (node.type === 'FRAME') expect(node.layoutMode, `${node.name} must use auto layout`).not.toBe('NONE')
 
-      const isDecoration = /decoration/i.test(node.name)
-      if (!isDecoration) {
-        if (isRoot) expect([node.x, node.y], `${node.name} has loose x/y`).toEqual([0, 0])
-        else expect(node.layoutPositioning, `${node.name} has loose x/y`).not.toBe('ABSOLUTE')
+      const isDecoration = /\bdecor(?:ation)?\b/i.test(node.name)
+      if (!isDecoration && !isRoot) {
+        expect(node.layoutPositioning, `${node.name} has loose x/y`).not.toBe('ABSOLUTE')
       }
 
       if (node.type === 'TEXT') {

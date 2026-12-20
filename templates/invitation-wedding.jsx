@@ -5,7 +5,7 @@
       <Frame name="Couple block" w="fill" h="hug" flex="col" gap={6} items="center" justify="center">
         <Text name="Kicker?" w="fill" textAlign="center" size={12} font="Lora" weight={600} letterSpacing="14%" color="#6E5238">TOGETHER WITH THEIR FAMILIES</Text>
         <Text name="Couple names" w="fill" textAlign="center" size={38} font="Playfair Display" weight={600} lineHeight="106%" color="#1E3329">Claire &amp; Daniel</Text>
-        <Text name="Invitation line?" w="fill" textAlign="center" size={14} font="Playfair Display" weight={400} italic color="#6E5238">invite you to celebrate their marriage</Text>
+        <Text name="Invitation line" w="fill" textAlign="center" size={14} font="Playfair Display" weight={400} italic color="#6E5238">invite you to celebrate their marriage</Text>
       </Frame>
     </Frame>
     <Rectangle name="Ornament rule?" w="fill" h={1} bg="#C4B6A4" />
