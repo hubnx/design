@@ -7,10 +7,11 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { keepFontsOnOurSite } from './fonts.ts'
 import { bundledIcons } from './icons.ts'
 
-export { provideEditor } from '@open-pencil/vue'
+export { provideEditor, useEditor } from '@open-pencil/vue'
 export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export type { Editor }
+export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 /** An editor on an empty document, drawing with our own fonts and icons only. */
 export function createDesignEditor() {

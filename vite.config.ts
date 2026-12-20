@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
+import { JOBS, getJob } from './src/jobs.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
@@ -24,8 +25,24 @@ const noticesAtSource = () => {
 }
 
 export default defineConfig({
+  appType: 'mpa',
   plugins: [
     vue(),
+    {
+      name: 'design-pages',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const { pathname, search } = new URL(req.url!, 'http://localhost')
+          if (pathname === '/editor' || pathname.startsWith('/editor/')) {
+            res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+            res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
+          }
+          // Vite only looks for a folder's index.html with a trailing slash.
+          if (pathname === '/editor' || getJob(pathname.slice(1))) req.url = pathname + '/' + search
+          next()
+        })
+      },
+    },
     licensesPage({
       siteUrl: 'https://design.hubnx.com',
       // Notices for shipped packages that carry none: licenses/at-source/README.md says where each came from.
@@ -44,7 +61,14 @@ export default defineConfig({
   build: {
     target: 'es2023',
     chunkSizeWarningLimit: 3000,
-    rolldownOptions: { input: { editor: page('./index.html'), licenses: page('./licenses/index.html') } },
+    rolldownOptions: {
+      input: {
+        start: page('./index.html'),
+        editor: page('./editor/index.html'),
+        licenses: page('./licenses/index.html'),
+        ...Object.fromEntries(JOBS.map(({ slug, path }) => [slug, page(`.${path}index.html`)])),
+      },
+    },
   },
   // A test worker whose vitest died ends itself (tests/helpers/orphan-watchdog.ts): first, always.
   test: { setupFiles: ['./tests/helpers/orphan-watchdog.ts'] },
