@@ -18,9 +18,19 @@ function showFailure(error: unknown) {
   failure.value = `The canvas couldn’t start. ${error instanceof Error ? error.message : String(error)}`
 }
 
-async function openTemplate() {
-  if (launch.kind !== 'template') return
-  const template = getTemplate(launch.template)
+function onReady() {
+  if (launch.kind === 'template') return openTemplate(launch.template)
+  if (launch.kind === 'document') return
+  const size = launch.kind === 'job'
+    ? { width: launch.job.defaultWidth, height: launch.job.defaultHeight }
+    : launch.size
+  if (!size) return
+  editor.createShape('FRAME', 0, 0, size.width, size.height)
+  editor.zoomToFit()
+}
+
+async function openTemplate(id: string) {
+  const template = getTemplate(id)
   if (!template) {
     failure.value = 'Template not found. Check the link or choose another template.'
     return
@@ -48,7 +58,7 @@ async function openTemplate() {
   <main>
     <div id="left-panel"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen" @ready="openTemplate" @download="downloadOpen = true" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />
     </div>
     <div id="right-panel"></div>
   </main>

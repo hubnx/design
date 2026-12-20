@@ -55,6 +55,9 @@
   --width-rail: 5rem;
   --width-dock: 17.5rem;
   --width-dialog-max: 35rem;
+  --width-page-max: 70rem;
+  --width-card-min: 8rem;
+  --width-size-field: 10rem;
   --gutter-dialog: 1rem;
   --shadow: 0 4px 16px #00000029;
 
@@ -213,7 +216,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root[data-contrast="more"]:not([data-theme="light"]),
-  :root:not([data-theme="light"]) [data-contrast="more"]:not([data-theme="light"]) {
+  :root [data-contrast="more"]:not([data-theme="light"], [data-theme="light"] *) {
     --page: #000000;
     --surface: #000000;
     --surface-2: #000000;

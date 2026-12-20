@@ -6,10 +6,27 @@
     <title>hubnx Design</title>
   </head>
   <body>
-    <main>
-      <h1>hubnx Design</h1>
-      <a href="/editor/">Open editor</a>
-      <nav aria-label="Design jobs"></nav>
+    <main class="start">
+      <h1>What are you making?</h1>
+      <nav class="card-grid" aria-label="Design jobs"></nav>
+      <form action="/editor/" method="get" aria-labelledby="blank-size" novalidate>
+        <h2 id="blank-size">Blank size</h2>
+        <div class="field">
+          <label>Width
+            <input type="number" name="w" required min="1" step="1" aria-describedby="width-error" />
+            <span>px</span>
+          </label>
+          <div id="width-error" role="alert"></div>
+        </div>
+        <div class="field">
+          <label>Height
+            <input type="number" name="h" required min="1" step="1" aria-describedby="height-error" />
+            <span>px</span>
+          </label>
+          <div id="height-error" role="alert"></div>
+        </div>
+        <button type="submit">Create design</button>
+      </form>
     </main>
     <script type="module" src="/src/pages/start-shell.ts"></script>
   </body>

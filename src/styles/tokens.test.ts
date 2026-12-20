@@ -174,6 +174,17 @@ describe('theme, contrast and interface size selectors', () => {
     expect(mediaMoreDarkOS).toEqual(moreContrastDark)
   })
 
+  test('system dark applies more contrast on the root and its children, except inside forced light', () => {
+    const systemDark = readBlock(/@media \(prefers-color-scheme: dark\)\s*\{\s*(:root\[data-contrast="more"\][^}]+)\}/)
+    const [selectors, declarations] = systemDark.split('{')
+    expect(selectors!.trim().split(/,\s*\n\s*/)).toEqual([
+      ':root[data-contrast="more"]:not([data-theme="light"])',
+      ':root [data-contrast="more"]:not([data-theme="light"], [data-theme="light"] *)',
+    ])
+    expect(readVars(declarations!)).toEqual(moreContrastDark)
+    expect({ ...darkMedia, ...lightColours, ...moreContrastLight }).toEqual(highContrastLight)
+  })
+
   test('encodes ui.md §2 and §4 dimensions in rem (px / 16) and exact overlay shadow', () => {
     expect(light['--font-ui']).toBe('system-ui, sans-serif')
     expect(light['--space-1']).toBe('0.25rem')
@@ -183,6 +194,8 @@ describe('theme, contrast and interface size selectors', () => {
     expect(light['--radius-panel']).toBe('0.625rem')
     expect(light['--touch-min']).toBe('2.75rem')
     expect(light['--width-dock']).toBe('17.5rem')
+    expect(light['--width-page-max']).toBe('70rem')
+    expect(light['--width-card-min']).toBe('8rem')
     expect(light['--shadow']).toBe('0 4px 16px #00000029')
   })
 })

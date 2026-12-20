@@ -1,4 +1,5 @@
 import { getJob, type Job } from '../jobs.ts'
+import { isPixelSize } from '../size.ts'
 
 export type EditorLaunch =
   | { kind: 'blank'; size?: { width: number; height: number } }
@@ -20,7 +21,7 @@ export function parseEditorLaunch(search = window.location.search): EditorLaunch
 
   const width = Number(params.get('w'))
   const height = Number(params.get('h'))
-  if (Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0) {
+  if (isPixelSize(width) && isPixelSize(height)) {
     return { kind: 'blank', size: { width, height } }
   }
   return { kind: 'blank' }

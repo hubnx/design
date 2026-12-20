@@ -1,42 +1,9 @@
 // @vitest-environment vue-client
-import { createRenderer } from 'vue'
-import { expect, onTestFinished, test, vi } from 'vitest'
-import EditorApp from './EditorApp.vue'
+import { expect, test, vi } from 'vitest'
+import { createDesignEditor, load, mountEditor } from '../../tests/helpers/mount-editor.ts'
 
-const editor = vi.hoisted(() => ({ zoomToFit: vi.fn(), dispose: vi.fn() }))
-const load = vi.hoisted(() => vi.fn())
-vi.mock('../engine/index.ts', () => ({
-  createDesignEditor: () => ({ editor, page: { id: 'page' }, graph: {} }),
-  provideEditor: vi.fn(),
-  loadTemplateIntoGraph: load,
-  useEditorKeyboard: vi.fn(),
-  CanvasRoot: 'canvas-root',
-  CanvasSurface: 'canvas-surface',
-}))
-
-// Vue can mount the shell without a browser. Keep just the canvas events and alert text.
-type Element = { [key: string]: unknown }
-function mount(search: string) {
-  vi.stubGlobal('window', { location: { search } })
-  const canvas: Element = {}
-  // The renderer has no siblings to traverse. Both ends of a fragment use the same anchor.
-  const anchor = {}
-  let alert: Element | undefined
-  const renderer = createRenderer<Element, Element>({
-    createElement: (tag) => tag === 'canvas-root' ? canvas : {},
-    patchProp(element, key, _, value) {
-      if (key === 'role' && value === 'alert') alert = element
-      element[key] = value
-    },
-    setElementText(element, text) { element.text = text },
-    createText: () => anchor, createComment: () => ({}),
-    setText() {}, insert() {}, remove() {},
-    parentNode: () => ({}), nextSibling: () => null,
-  })
-  const app = renderer.createApp(EditorApp)
-  app.mount({})
-  return { app, ready: canvas.onReady as () => void, error: () => alert?.text }
-}
+const editor = { zoomToFit: vi.fn(), dispose: vi.fn() }
+createDesignEditor.mockReturnValue({ editor, page: { id: 'page' }, graph: {} })
 
 test.each([
   { id: 'flyer/bake-sale-flyer', renders: 1 },
@@ -44,12 +11,7 @@ test.each([
   { id: 'flyer/bake-sale', renders: 1, error: 'Couldn’t open' },
 ])('opening $id waits for the canvas and fits only a successful render', async ({ id, renders, error }) => {
   vi.clearAllMocks()
-  const { app, ready, error: message } = mount('?template=' + id)
-  onTestFinished(() => {
-    app.unmount()
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-  })
+  const { ready, error: message } = mountEditor('?template=' + id)
   if (renders && error) {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     load.mockRejectedValueOnce(new Error('Bad JSX'))

@@ -4,10 +4,15 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
+import { icons as lucide } from '@iconify-json/lucide'
 import { JOBS, getJob } from './src/jobs.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+const jobIcons = {
+  'instagram-post': 'camera', 'youtube-thumbnail': 'square-play', flyer: 'file-text', poster: 'image',
+  banner: 'rectangle-horizontal', invitation: 'mail', logo: 'shapes', slide: 'presentation',
+}
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
 // OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
 const fontNotices = () => {
@@ -27,6 +32,9 @@ const noticesAtSource = () => {
 
 export default defineConfig({
   appType: 'mpa',
+  define: {
+    __JOB_ICONS__: JSON.stringify(Object.fromEntries(JOBS.map(({ slug }) => [slug, lucide.icons[jobIcons[slug]].body]))),
+  },
   plugins: [
     vue(),
     {

@@ -11,7 +11,7 @@ useEditorKeyboard({
 </script>
 
 <template>
-  <CanvasRoot @ready="emit('ready')" @failed="emit('failed', $event)">
+  <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
     <CanvasSurface style="width: 100%; height: 100%; display: block" />
   </CanvasRoot>
 </template>

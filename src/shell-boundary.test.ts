@@ -14,8 +14,8 @@ test('Vite builds only the start, editor, licenses and eight job pages', () => {
 })
 
 test('plain pages and their scripts stay free of Vue and OpenPencil', () => {
-  for (const file of [...plainPages, ...globSync('src/pages/**/*.ts'), 'src/jobs.ts']) {
-    expect(readFileSync(file, 'utf8'), file).not.toMatch(/\bvue\b|@open-pencil|\/src\/editor\/|\/engine\//i)
+  for (const file of [...plainPages, ...globSync('src/pages/**/*.ts'), 'src/jobs.ts', 'src/size.ts']) {
+    expect(readFileSync(file, 'utf8'), file).not.toMatch(/\bvue\b|@open-pencil|(?:src|\.)\/editor\b|\/engine\b/i)
   }
 })
 
