@@ -5,19 +5,19 @@
   </Frame>
   <Frame name="Members ⇄" w="fill" h="fill" flex="row" gap={36} items="stretch">
     <Frame name="Maya card" w="fill" h="fill" flex="col" p={32} gap={18} rounded={24} bg="#FFFFFF">
-      <Rectangle name="Maya portrait" w="fill" h="fill" rounded={18} fills={[linearGradient([['#E8D5C4', 0], ['#C68B6B', 0.55], ['#7C3A21', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
+      <Rectangle name="Maya portrait" w="fill" h="fill" minH={68} rounded={18} fills={[linearGradient([['#E8D5C4', 0], ['#C68B6B', 0.55], ['#7C3A21', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
       <Text name="Maya name" w="fill" size={34} font="Playfair Display" weight={700} color="#1C1917">Maya Lin-Patel</Text>
       <Text name="Maya role" w="fill" size={22} font="DM Sans" weight={700} color="#9A3412">Creative Director</Text>
       <Text name="Maya bio?" w="fill" size={22} font="DM Sans" weight={400} lineHeight="145%" color="#44403C">Twelve years designing art monographs and museum catalogues.</Text>
     </Frame>
     <Frame name="David card" w="fill" h="fill" flex="col" p={32} gap={18} rounded={24} bg="#FFFFFF">
-      <Rectangle name="David portrait" w="fill" h="fill" rounded={18} fills={[linearGradient([['#D4E4DC', 0], ['#52796F', 0.55], ['#1B4332', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
+      <Rectangle name="David portrait" w="fill" h="fill" minH={68} rounded={18} fills={[linearGradient([['#D4E4DC', 0], ['#52796F', 0.55], ['#1B4332', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
       <Text name="David name" w="fill" size={34} font="Playfair Display" weight={700} color="#1C1917">David Osei</Text>
       <Text name="David role" w="fill" size={22} font="DM Sans" weight={700} color="#1B4332">Lead Type Designer</Text>
       <Text name="David bio?" w="fill" size={22} font="DM Sans" weight={400} lineHeight="145%" color="#44403C">Builds custom editorial display families and variable fonts.</Text>
     </Frame>
     <Frame name="Clara card" w="fill" h="fill" flex="col" p={32} gap={18} rounded={24} bg="#FFFFFF">
-      <Rectangle name="Clara portrait" w="fill" h="fill" rounded={18} fills={[linearGradient([['#F3E5D0', 0], ['#D4A373', 0.55], ['#8D5B4C', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
+      <Rectangle name="Clara portrait" w="fill" h="fill" minH={68} rounded={18} fills={[linearGradient([['#F3E5D0', 0], ['#D4A373', 0.55], ['#8D5B4C', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
       <Text name="Clara name" w="fill" size={34} font="Playfair Display" weight={700} color="#1C1917">Clara Novak</Text>
       <Text name="Clara role" w="fill" size={22} font="DM Sans" weight={700} color="#9A3412">Production Editor</Text>
       <Text name="Clara bio?" w="fill" size={22} font="DM Sans" weight={400} lineHeight="145%" color="#44403C">Oversees European print runs, paper stocks, and bindings.</Text>

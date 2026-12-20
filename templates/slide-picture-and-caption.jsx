@@ -7,7 +7,7 @@
     </Frame>
     <Frame name="Caption block" w="fill" h="hug" flex="col" gap={12}>
       <Text name="Caption" w="fill" size={26} font="Lora" weight={400} lineHeight="148%" color="#FAF7F2">Cross-laminated cedar ribs filter morning light across the courtyard without a single steel column.</Text>
-      <Text name="Photo credit?" w="fill" size={20} font="Poppins" weight={500} color="#D6CCC2">Photograph · Aoi Takahashi · Autumn Biennial Plate 08</Text>
+      <Text name="Photo credit" w="fill" size={20} font="Poppins" weight={500} color="#D6CCC2">Photograph · Aoi Takahashi · Autumn Biennial Plate 08</Text>
     </Frame>
   </Frame>
 </Frame>
