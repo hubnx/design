@@ -1,0 +1,98 @@
+import { readFileSync } from 'node:fs'
+import { relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { LicensesPlaceholder, renderLicenses, shippedPackages } from '@hubnx/web-parts/licenses'
+import { otherApps, type AppSlug } from '@hubnx/web-parts/more-from-hub-nexus'
+import { createServer } from 'vite'
+import { beforeAll, expect, test } from 'vitest'
+import config, { noticesAtSource } from '../vite.config.ts'
+import { JOBS } from './jobs.ts'
+
+const pages: Record<string, string> = {}
+const information = ['about', 'privacy', 'terms', 'licenses']
+
+beforeAll(async () => {
+  // Let Vite insert the tags in document order, without opening a port or watching files.
+  const vite = await createServer({
+    configFile: false, plugins: config.plugins,
+    server: { middlewareMode: true, watch: null, hmr: false, preTransformRequests: false },
+    optimizeDeps: { noDiscovery: true },
+  })
+  try {
+    const inputs = config.build!.rolldownOptions!.input as Record<string, string>
+    for (const [name, file] of Object.entries(inputs)) {
+      pages[name] = await vite.transformIndexHtml('/' + relative('.', file), readFileSync(file, 'utf8'))
+    }
+  } finally {
+    await vite.close()
+  }
+})
+
+test('every plain page links home once before main and to all information pages after it', () => {
+  for (const [name, html] of Object.entries(pages)) {
+    if (name === 'editor') {
+      expect(html).not.toMatch(/<header|<footer|site\.css|href="\/"/)
+      continue
+    }
+    expect(html).toContain('/src/pages/site.css')
+    expect(html.match(/href="\/"/g), name).toHaveLength(1)
+    expect(html).toMatch(/<header>\s*<a href="\/">hubnx Design<\/a>\s*<\/header>\s*<main/)
+    const footer = html.slice(html.indexOf('<footer>'))
+    expect(html.indexOf('<footer>')).toBeGreaterThan(html.indexOf('</main>'))
+    expect(footer).toContain('<nav')
+    expect([...footer.matchAll(/href="([^"]+)"/g)].map(match => match[1]))
+      .toEqual(information.map(slug => `/${slug}/`))
+    if (name !== 'about') expect(html).not.toContain('class="more-from-hub-nexus"')
+  }
+})
+
+test('the first nav still takes the jobs and each job keeps its first main link for the editor', () => {
+  expect(pages.start.match(/<nav[^>]*>/)?.[0]).toBe('<nav aria-label="Design jobs">')
+  for (const { slug } of JOBS) {
+    const firstLink = pages[slug].match(/<main\b.*?(<a\b[^>]*>)/s)?.[1]
+    expect(firstLink, slug).toBe('<a>')
+  }
+})
+
+test('information pages have distinct titles and a single heading in the reading column', () => {
+  const titles = new Set()
+  for (const slug of information) {
+    const html = pages[slug]
+    expect(html).toContain('<html lang="en">')
+    expect(html).toContain('name="viewport"')
+    expect(html).toMatch(/<main class="information">\s*<h1>[^<]+<\/h1>/)
+    expect(html.match(/<h1>/g)).toHaveLength(1)
+    const title = html.match(/<title>([^<]+)<\/title>/)?.[1]
+    expect(title).toContain('hubnx Design')
+    titles.add(title)
+  }
+  expect(titles.size).toBe(information.length)
+})
+
+test('About asks what is missing and shows the complete shared list once, excluding Design', () => {
+  const html = pages.about
+  expect(html).toContain("<p>We want hubnx Design to be the best free design app. What's missing?</p>")
+  expect(html).toMatch(/Canva.*Figma/)
+  expect(html).toContain('<h2>More from Hub Nexus</h2>')
+  expect(html).toContain('the next-generation productivity suite, free, with AI built in. Design is next.')
+  const siblings = otherApps('design' as AppSlug)
+  const links = [...html.matchAll(/href="(https:[^"]+)"/g)].map(match => match[1])
+  expect(links).toEqual(siblings.map(app => app.address))
+  expect(html.match(/class="more-from-hub-nexus"/g)).toHaveLength(1)
+  expect(html).not.toContain('<strong>hubnx Design</strong>')
+  expect(html).not.toContain('https://design.hubnx.com')
+})
+
+test('Licenses keeps a separate AGPL source link and the collector marker until build', () => {
+  expect(pages.licenses).toContain('<a href="https://github.com/hubnx/design">hubnx Design source code</a> · AGPL-3.0')
+  expect(pages.licenses).toContain(LicensesPlaceholder)
+  expect(pages.terms).toMatch(/<main[^>]*>.*href="\/licenses\/".*<\/main>/s)
+})
+
+test('installed engine modules include the full notices alongside the WebAssembly build', () => {
+  const ids = ['@open-pencil/core', '@open-pencil/canvaskit'].map(name => fileURLToPath(import.meta.resolve(name)))
+  const html = renderLicenses(shippedPackages(ids, { atSource: noticesAtSource() }))
+  expect(html).toContain('OpenPencil contributors')
+  expect(html).toContain('## Skia')
+  expect(html).toContain('The FreeType Project LICENSE')
+})

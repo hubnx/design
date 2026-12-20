@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
 import { icons as lucide } from '@iconify-json/lucide'
 import { JOBS, getJob } from './src/jobs.ts'
+import { siteHtml } from './src/pages/site.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -24,7 +25,7 @@ const fontNotices = () => {
     text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
   }))
 }
-const noticesAtSource = () => {
+export const noticesAtSource = () => {
   const folder = page('./licenses/at-source/')
   const files = readdirSync(folder).filter((name) => name.endsWith('.txt'))
   return Object.fromEntries(files.map((name) => [name.slice(0, -4).replace('__', '/'), readFileSync(folder + name, 'utf8')]))
@@ -53,6 +54,7 @@ export default defineConfig({
     },
     {
       name: 'design-pages',
+      transformIndexHtml: { order: 'pre', handler: siteHtml },
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const { pathname, search } = new URL(req.url!, 'http://localhost')
@@ -88,6 +90,9 @@ export default defineConfig({
       input: {
         start: page('./index.html'),
         editor: page('./editor/index.html'),
+        about: page('./about/index.html'),
+        privacy: page('./privacy/index.html'),
+        terms: page('./terms/index.html'),
         licenses: page('./licenses/index.html'),
         ...Object.fromEntries(JOBS.map(({ slug, path }) => [slug, page(`.${path}index.html`)])),
       },
