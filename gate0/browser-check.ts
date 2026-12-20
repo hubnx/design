@@ -116,7 +116,7 @@ try {
   const tapAt = async (x: number, y: number) => { await touch('touchStart', [{ x, y }]); await touch('touchEnd', []) }
   const typing = await typeLikeAPhone(page, async (x, y) => { await tapAt(x, y); await page.waitForTimeout(90); await tapAt(x, y) })
   await page.screenshot({ path: join(outputFolder, 'phone.png') })
-  report.phone = { readyMs: loaded.readyMs, failed: loaded.failed, before, afterTap, beforeDrag, afterDrag, afterPinch, typing,
+  report.phone = { readyMs: loaded.readyMs, failed: loaded.failed, offOrigin: summarize(loaded.requests).offOrigin, before, afterTap, beforeDrag, afterDrag, afterPinch, typing,
     tapSelects: afterTap.selected.length > 0, dragMoves: JSON.stringify(beforeDrag) !== JSON.stringify(afterDrag), pinchZooms: afterPinch.zoom !== zoomBeforePinch }
   await phone.close()
 } finally {
