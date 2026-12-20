@@ -3,6 +3,8 @@ import { computed, onUnmounted, ref } from 'vue'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
+import FileControls from '../storage/FileControls.vue'
+import { createAutosaveController } from '../storage/autosave.ts'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
 import { parseEditorLaunch } from './route.ts'
@@ -12,8 +14,16 @@ const launch = parseEditorLaunch()
 const { editor, graph, page } = createDesignEditor()
 provideEditor(editor)
 
+const initialTemplate = launch.kind === 'template' ? getTemplate(launch.template) : undefined
+const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?.title ?? 'Untitled'
+const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
+const storage = createAutosaveController(editor, { initialTitle, initialJob })
+
 const downloadOpen = ref(false)
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
+const activeFailure = computed(() => failure.value ?? (storage.state.errorKind === 'load' && storage.state.error
+  ? { message: storage.state.error, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
+  : null))
 const historyError = ref<{ action: 'undo' | 'redo'; message: string } | null>(null)
 const canUndo = ref(editor.undo.canUndo)
 const canRedo = ref(editor.undo.canRedo)
@@ -30,7 +40,7 @@ function syncHistory() {
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stopHistory = editor.onEditorEvent('history:changed', onHistoryEvent)
 const stopGraph = editor.onEditorEvent('graph:replaced', onHistoryEvent)
-onUnmounted(() => { stopHistory(); stopGraph(); editor.dispose() })
+onUnmounted(() => { storage.dispose(); stopHistory(); stopGraph(); editor.dispose() })
 
 const undoHint = computed(() => (canUndo.value ? (undoStep.value ? `Undo ${undoStep.value}` : 'Undo') : 'Nothing to undo'))
 const redoHint = computed(() => (canRedo.value ? (redoStep.value ? `Redo ${redoStep.value}` : 'Redo') : 'Nothing to redo'))
@@ -48,29 +58,39 @@ function runHistory(action: 'undo' | 'redo') {
 }
 
 function showFailure(error: unknown) {
+  storage.markFailed()
   console.error('canvas-init-failed', error)
   failure.value = { message: `The canvas couldn’t start. ${error instanceof Error ? error.message : String(error)}` }
 }
 
 function onReady() {
+  if (launch.kind === 'document') return openSaved(launch.id)
   if (launch.kind === 'template') return openTemplate(launch.template)
-  if (launch.kind === 'document') return
   const size = launch.kind === 'job'
     ? { width: launch.job.defaultWidth, height: launch.job.defaultHeight }
     : launch.size
-  if (!size) return
-  editor.createShape('FRAME', 0, 0, size.width, size.height)
-  editor.zoomToFit()
+  if (size) {
+    editor.createShape('FRAME', 0, 0, size.width, size.height)
+    editor.zoomToFit()
+  }
+  storage.markReady({ title: initialTitle, job: initialJob })
+}
+
+function openSaved(id: string) {
+  failure.value = null
+  void storage.restore(id)
 }
 
 async function openTemplate(id: string) {
   failure.value = null
   const template = getTemplate(id)
-  if (!template) { failure.value = { message: 'Template not found. Check the link or choose another template.' }; return }
+  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link or choose another template.' }; return }
   try {
     await loadTemplateIntoGraph(graph, page.id, await template.loadSource())
     editor.zoomToFit()
+    storage.markReady({ title: template.title, job: template.job })
   } catch (error) {
+    storage.markFailed()
     console.error('design.template.load_failed', template.id, error)
     failure.value = { message: `Couldn’t open “${template.title}”. Reload the page or choose another template.`, retry: () => openTemplate(id) }
   }
@@ -81,7 +101,6 @@ async function openTemplate(id: string) {
   <header class="topbar">
     <div class="topbar-start">
       <a class="brand" href="/">hubnx Design</a>
-      <span v-if="launch.kind === 'job'" class="doc-name">{{ launch.job.title }}</span>
     </div>
     <div id="toolbar">
       <div class="toolbar-group" role="group" aria-label="History">
@@ -102,15 +121,16 @@ async function openTemplate(id: string) {
         </span>
       </div>
       <div class="toolbar-group">
+        <FileControls :storage="storage" />
         <button type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" @click="downloadOpen = true">Download</button>
       </div>
     </div>
   </header>
-  <div v-if="failure" class="shell-alert" role="alert">
+  <div v-if="activeFailure" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-    <span>{{ failure.message }}</span>
-    <button v-if="failure.retry" type="button" class="button-secondary" @click="failure.retry()">Retry</button>
+    <span>{{ activeFailure.message }}</span>
+    <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
   </div>
   <main class="editor-main">
     <EasyControls />

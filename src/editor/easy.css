@@ -6,13 +6,16 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .icon-toolbar, .icon-rail { width: var(--icon-toolbar); height: var(--icon-toolbar); flex: 0 0 auto; }
 
 /* Shared top bar (§6): leaves room for File, view switch, Zoom and Resize. */
-.topbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--height-topbar); padding: var(--space-0) var(--space-4); background: var(--surface); border-bottom: var(--stroke-width) solid var(--line); }
-.topbar-start { display: flex; align-items: center; gap: var(--space-2); min-width: var(--space-0); flex: 1; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--height-topbar); padding: var(--space-1) var(--space-4); background: var(--surface); border-bottom: var(--stroke-width) solid var(--line); }
+.topbar-start { display: flex; align-items: center; gap: var(--space-2); min-width: var(--space-0); flex: 0 1 auto; }
 .brand { color: var(--ink); font-weight: var(--weight-semibold); text-decoration: none; white-space: nowrap; }
 .brand:hover { text-decoration: underline; }
-.doc-name { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex: 2; min-width: var(--space-0); }
-.toolbar-group { display: flex; align-items: center; gap: var(--space-2); }
+#toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); flex: 1 1 auto; min-width: var(--space-0); }
+.toolbar-group, .file-controls, .notice-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: var(--space-0); }
+.title-field { width: var(--width-size-field); min-width: var(--width-card-min); min-height: var(--height-control); padding: var(--space-0) var(--space-3); border: var(--stroke-width) solid var(--edge); border-radius: var(--radius); background: var(--page); color: var(--ink); font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui); }
+.save-status { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
+.save-status.saved .icon-row { color: var(--ok); }
+.save-notice { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius); background: var(--warn-ground); color: var(--warn); font-size: var(--text-caption); }
 
 /* Controls (§3, §5). Keep button.download styled for DownloadDialog.vue too. */
 .button-main, button.download, .button-secondary, .button-quiet, .icon-button, .rail-tool {
@@ -90,5 +93,6 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 /* 44 px minimum touch targets on phones and touch pointers (§4). */
 @media (max-width: 899px), (max-height: 499px) and (orientation: landscape), (pointer: coarse) {
   .button-main, button.download, .button-secondary, .button-quiet { min-height: var(--touch-min); padding: var(--space-0) var(--space-3); }
+  .title-field { min-height: var(--touch-min); font-size: var(--text-phone-input); }
   .icon-button, .icon-button.compact { width: var(--touch-min); height: var(--touch-min); }
 }

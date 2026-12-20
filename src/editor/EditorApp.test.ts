@@ -1,6 +1,8 @@
 // @vitest-environment vue-client
 import { createRenderer, nextTick, reactive, ref } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { createBrowserStore } from '../storage/browser-store.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -19,6 +21,7 @@ const editor = vi.hoisted(() => ({
     editingTextId: string | null
     selectedIds: Set<string>
     sceneVersion: number
+    documentName: string
     nodeEditState: null
     penState: null
     pencilState: null
@@ -46,6 +49,8 @@ const editor = vi.hoisted(() => ({
 }))
 
 const load = vi.hoisted(() => vi.fn())
+const openFigBytes = vi.hoisted(() => vi.fn())
+const serializeDocument = vi.hoisted(() => vi.fn(async () => new Uint8Array([1])))
 const selectedNode = ref<{ id: string; type: string; name: string; locked?: boolean } | null>(null)
 const selectedCount = ref(0)
 editor.state = reactive({
@@ -53,6 +58,7 @@ editor.state = reactive({
   editingTextId: null as string | null,
   selectedIds: new Set<string>(),
   sceneVersion: 0,
+  documentName: 'Untitled',
   nodeEditState: null,
   penState: null,
   pencilState: null,
@@ -64,6 +70,9 @@ vi.mock('../engine/index.ts', () => ({
   useEditor: () => editor,
   useSelectionState: () => ({ selectedNode, selectedCount }),
   downloadDimensions: () => ({ width: 1080, height: 1080 }),
+  isRaster: () => false,
+  openFigBytes,
+  serializeDocument,
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
   CanvasRoot: 'canvas-root',
@@ -254,4 +263,29 @@ test('Easy Text panel opens on press, activates the engine Text tool and keeps D
   ;(close.onClick as () => void)()
   await nextTick()
   expect(findAll(root, (node) => node.id === 'easy-text-panel')).toHaveLength(0)
+})
+
+test('opening ?doc=<id> restores the saved title and reports a missing document with Retry', async () => {
+  resetFixture()
+  const { idb } = createStubIndexedDB()
+  const store = createBrowserStore(idb)
+  await store.save({ id: 'saved-1', name: 'Spring Poster', job: 'poster', bytes: new Uint8Array([4, 5]), expectedRevision: 0 })
+  vi.stubGlobal('indexedDB', idb)
+
+  const restored = mount('?doc=saved-1')
+  onTestFinished(() => {
+    restored.app.unmount()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  restored.ready()
+  await vi.waitFor(() => expect(openFigBytes).toHaveBeenCalledTimes(1))
+  const titleInput = findAll(restored.root, (node) => node.tag === 'input' && node['aria-label'] === 'Design title')[0]!
+  expect(titleInput.value).toBe('Spring Poster')
+
+  const missing = mount('?doc=missing-doc')
+  onTestFinished(() => missing.app.unmount())
+  missing.ready()
+  await vi.waitFor(() => expect(missing.error()).toMatch(/wasn’t found/i))
+  expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
 })
