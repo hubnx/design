@@ -2,8 +2,12 @@
 // The editor's keys need the editor injected, so they live one component below provideEditor.
 import { CanvasRoot, CanvasSurface, useEditorKeyboard } from '../engine/index.ts'
 
-const emit = defineEmits<{ ready: []; failed: [error: unknown] }>()
-useEditorKeyboard()
+const props = defineProps<{ dialogOpen: boolean }>()
+const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
+useEditorKeyboard({
+  active: () => !props.dialogOpen,
+  shortcuts: [{ id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') }],
+})
 </script>
 
 <template>
