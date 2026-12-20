@@ -29,6 +29,6 @@
   </Frame>
   <Frame name="CTA" w="fill" h="hug" flex="row" justify="between" items="center" py={20} px={28} rounded={16} bg="#5EEAD4">
     <Text name="Register" size={24} font="Space Grotesk" weight={700} color="#111827">foundryarts.org/print</Text>
-    <Text name="Price?" size={22} font="Titillium Web" weight={700} color="#111827">$45 per seat</Text>
+    <Text name="Price" size={22} font="Titillium Web" weight={700} color="#111827">$45 per seat</Text>
   </Frame>
 </Frame>
