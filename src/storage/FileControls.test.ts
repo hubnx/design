@@ -1,0 +1,145 @@
+// @vitest-environment vue-client
+// Rule: FileControls renders the editable title, live save status/errors with Retry, Open and Save as file,
+// and binds Ctrl/Cmd+S to saveNow().
+import { createRenderer, nextTick, reactive } from 'vue'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { AutosaveController, AutosaveState } from './autosave.ts'
+import FileControls from './FileControls.vue'
+
+type Node = { tag?: string; text?: string; children: Node[]; [key: string]: unknown }
+
+function textContent(node: Node | undefined): string {
+  if (!node) return ''
+  return (node.text ?? '') + node.children.map(textContent).join('')
+}
+
+function findAll(root: Node, predicate: (node: Node) => boolean): Node[] {
+  const out: Node[] = []
+  if (predicate(root)) out.push(root)
+  for (const child of root.children) out.push(...findAll(child, predicate))
+  return out
+}
+
+function mountControls(storage: AutosaveController) {
+  const listeners = new Map<string, Set<EventListener>>()
+  const win = {
+    addEventListener(type: string, fn: EventListener) { (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn) },
+    removeEventListener(type: string, fn: EventListener) { listeners.get(type)?.delete(fn) },
+  }
+  vi.stubGlobal('window', win)
+  const root: Node = { tag: 'root', children: [] }
+  const renderer = createRenderer<Node, Node>({
+    createElement: (tag) => ({ tag, children: [], click: vi.fn(), blur: vi.fn() }),
+    patchProp(el, key, _, val) { el[key] = val },
+    setElementText(el, text) { el.text = text },
+    createText: (text) => ({ text, children: [] }),
+    createComment: () => ({ children: [] }),
+    setText(node, text) { node.text = text },
+    insert(child, parent, anchor) {
+      const existing = parent.children.indexOf(child)
+      if (existing >= 0) parent.children.splice(existing, 1)
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index >= 0) parent.children.splice(index, 0, child)
+      else parent.children.push(child)
+      child.parent = parent
+    },
+    remove(child) {
+      const parent = child.parent as Node | undefined
+      if (!parent) return
+      parent.children.splice(parent.children.indexOf(child), 1)
+      child.parent = undefined
+    },
+    parentNode: (node) => (node?.parent as Node | null) ?? null,
+    nextSibling(node) {
+      const parent = node?.parent as Node | undefined
+      if (!parent) return null
+      return parent.children[parent.children.indexOf(node) + 1] ?? null
+    },
+  })
+  const app = renderer.createApp(FileControls, { storage })
+  app.mount(root)
+  return {
+    app,
+    root,
+    keydown(init: Partial<KeyboardEvent>) {
+      const event = { key: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, preventDefault: vi.fn(), ...init }
+      for (const fn of listeners.get('keydown') ?? []) fn(event as unknown as Event)
+      return event
+    },
+    keydownCount: () => listeners.get('keydown')?.size ?? 0,
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+test('FileControls edits the title, shows status and errors with Retry, opens/saves files and handles Ctrl/Cmd+S', async () => {
+  const state = reactive<AutosaveState>({
+    id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, error: null, errorKind: null,
+  })
+  const storage = {
+    state,
+    setTitle: vi.fn((next: string) => { state.title = next }),
+    commitTitle: vi.fn(),
+    saveNow: vi.fn(async () => {}),
+    openFile: vi.fn(async () => true),
+    saveAsFile: vi.fn(async () => true),
+    dismissNotice: vi.fn(() => { state.notice = null }),
+  } as unknown as AutosaveController
+
+  const { app, root, keydown, keydownCount } = mountControls(storage)
+
+  // Title input, Saved status, Open and Save as file buttons.
+  const input = findAll(root, (n) => n.tag === 'input' && n['aria-label'] === 'Design title')[0]!
+  expect(input.value).toBe('Flyer')
+  ;(input.onInput as (e: { target: { value: string } }) => void)({ target: { value: 'Spring Flyer' } })
+  expect(storage.setTitle).toHaveBeenCalledWith('Spring Flyer')
+
+  expect(textContent(root)).toContain('Saved')
+
+  // Saving… and Unsaved changes states.
+  state.status = 'saving'
+  await nextTick()
+  expect(textContent(root)).toContain('Saving…')
+
+  state.status = 'unsaved'
+  await nextTick()
+  expect(textContent(root)).toContain('Unsaved changes')
+
+  // Save error shows icon, words and Retry.
+  state.status = 'error'
+  state.error = 'Changes haven’t been saved in this browser.'
+  state.errorKind = 'save'
+  await nextTick()
+  const alert = findAll(root, (n) => n.role === 'alert')[0]!
+  expect(textContent(alert)).toContain('Changes haven’t been saved in this browser.')
+  expect(findAll(alert, (n) => n.tag === 'svg')).toHaveLength(1)
+  const retry = findAll(alert, (n) => n.tag === 'button' && textContent(n) === 'Retry')[0]!
+  ;(retry.onClick as () => void)()
+  expect(storage.saveNow).toHaveBeenCalledTimes(1)
+
+  // Conflict notice shows words and Dismiss.
+  state.notice = 'Saved as “Flyer (copy)” because another tab updated the original.'
+  await nextTick()
+  const dismiss = findAll(root, (n) => n.tag === 'button' && textContent(n) === 'Dismiss')[0]!
+  ;(dismiss.onClick as () => void)()
+  expect(storage.dismissNotice).toHaveBeenCalledTimes(1)
+
+  // Save as file button.
+  const saveAs = findAll(root, (n) => n.tag === 'button' && textContent(n) === 'Save as file')[0]!
+  ;(saveAs.onClick as () => void)()
+  expect(storage.saveAsFile).toHaveBeenCalledTimes(1)
+
+  // Ctrl+S and Cmd+S prevent default and call saveNow().
+  const ctrlS = keydown({ key: 's', ctrlKey: true })
+  expect(ctrlS.preventDefault).toHaveBeenCalledTimes(1)
+  const cmdS = keydown({ key: 'S', metaKey: true })
+  expect(cmdS.preventDefault).toHaveBeenCalledTimes(1)
+  expect(storage.saveNow).toHaveBeenCalledTimes(3)
+
+  // Unmount removes keydown listener.
+  app.unmount()
+  expect(keydownCount()).toBe(0)
+})

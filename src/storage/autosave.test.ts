@@ -1,0 +1,571 @@
+// Rules: every data-loss case from the rejected first try is guarded here —
+// Open keeps the previous design under its id; a failed load never saves; an edit made during a save is saved on page hide;
+// two tabs make a copy, not an overwrite; a corrupt Open leaves saving running; Save as file and autosave never overlap;
+// the save picker opens before serializing; and reloading ?doc=<id> restores the design with its title and job.
+import { reactive } from 'vue'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { createDesignEditor, serializeDocument } from '../engine/index.ts'
+import * as engine from '../engine/index.ts'
+import { AUTOSAVE_DEBOUNCE_MS, AUTOSAVE_MAX_WAIT_MS, createAutosaveController } from './autosave.ts'
+import { createBrowserStore, type BrowserStore } from './browser-store.ts'
+import { createStubIndexedDB } from './stub-idb.ts'
+
+function makeEditor() {
+  const { editor } = createDesignEditor()
+  return editor
+}
+
+function makeFakeEditor(name = 'Untitled') {
+  const listeners = new Map<string, Set<() => void>>()
+  const state = reactive({ sceneVersion: 0, documentName: name })
+  const editor = {
+    state,
+    graph: { label: 'initial' },
+    onEditorEvent(event: string, listener: () => void) {
+      const set = listeners.get(event) ?? new Set()
+      set.add(listener)
+      listeners.set(event, set)
+      return () => set.delete(listener)
+    },
+    replaceGraph(next: unknown) { editor.graph = next as typeof editor.graph; state.sceneVersion++ },
+    releaseGraphResources: vi.fn(),
+    zoomToFit: vi.fn(),
+  }
+  return editor as unknown as ReturnType<typeof makeEditor>
+}
+
+function stubBrowserWindow(search = '') {
+  const winListeners = new Map<string, Set<EventListener>>()
+  const docListeners = new Map<string, Set<EventListener>>()
+  let currentUrl = `/editor/${search}`
+  const replaceState = vi.fn((_: unknown, __: string, url: string) => { currentUrl = url })
+  const win = {
+    location: { pathname: '/editor/', search },
+    history: { replaceState },
+    addEventListener(type: string, fn: EventListener) { (winListeners.get(type) ?? winListeners.set(type, new Set()).get(type)!).add(fn) },
+    removeEventListener(type: string, fn: EventListener) { winListeners.get(type)?.delete(fn) },
+    dispatch(type: string) { for (const fn of winListeners.get(type) ?? []) fn(new Event(type)) },
+    dispatchEvent: vi.fn(),
+  }
+  const doc = {
+    visibilityState: 'visible',
+    addEventListener(type: string, fn: EventListener) { (docListeners.get(type) ?? docListeners.set(type, new Set()).get(type)!).add(fn) },
+    removeEventListener(type: string, fn: EventListener) { docListeners.get(type)?.delete(fn) },
+    hide() {
+      doc.visibilityState = 'hidden'
+      for (const fn of docListeners.get('visibilitychange') ?? []) fn(new Event('visibilitychange'))
+    },
+  }
+  vi.stubGlobal('window', win)
+  vi.stubGlobal('document', doc)
+  return { win, doc, replaceState, url: () => currentUrl }
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 24; i++) await Promise.resolve()
+}
+
+function fileFromBytes(name: string, bytes: Uint8Array) {
+  return { name, arrayBuffer: async () => new Uint8Array(bytes).buffer }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('loss-proof saving, Open and Save as file', () => {
+  test('Open keeps the previous design (including unsaved edits) under its own id and opens the file under a new id', async () => {
+    const { replaceState } = stubBrowserWindow()
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+
+    // Create a valid .fig file to open.
+    const openedSource = makeEditor()
+    openedSource.graph.createNode('TEXT', openedSource.state.currentPageId, { name: 'OpenedText', text: 'From Disk', width: 200, height: 40 })
+    const diskBytes = await serializeDocument(openedSource)
+
+    // Current design A has an existing saved version plus a new unsaved edit.
+    const editor = makeEditor()
+    const frame = editor.graph.createNode('FRAME', editor.state.currentPageId, { name: 'DesignA', width: 500, height: 500 })
+    const ids = ['doc-a', 'doc-b']
+    const controller = createAutosaveController(editor, { store, initialTitle: 'Design A', initialJob: 'flyer', createId: () => ids.shift()! })
+    controller.markReady({ title: 'Design A', job: 'flyer' })
+
+    // First edit saved under doc-a.
+    editor.graph.createNode('TEXT', frame.id, { name: 'Original', text: 'V1', width: 100, height: 30 })
+    editor.state.sceneVersion++
+    await controller.saveNow()
+    expect(controller.state.id).toBe('doc-a')
+
+    // Unsaved edit made just before clicking Open.
+    editor.graph.createNode('TEXT', frame.id, { name: 'BeforeOpen', text: 'Keep This Edit', width: 150, height: 30 })
+    editor.state.sceneVersion++
+    expect(controller.state.status).toBe('unsaved')
+
+    const ok = await controller.openFile(fileFromBytes('Poster From Disk.fig', diskBytes))
+    expect(ok).toBe(true)
+    expect(controller.state.id).toBe('doc-b')
+    expect(controller.state.title).toBe('Poster From Disk')
+    expect(controller.state.job).toBeNull()
+    expect(replaceState).toHaveBeenLastCalledWith(null, '', '/editor/?doc=doc-b')
+
+    // Verify Design A kept its unsaved pre-Open edit intact under doc-a!
+    const keptA = await store.load('doc-a')
+    expect(keptA?.meta).toMatchObject({ id: 'doc-a', name: 'Design A', job: 'flyer', revision: 2 })
+    const verifyEditor = makeEditor()
+    await engine.openFigBytes(verifyEditor, keptA!.bytes)
+    expect([...verifyEditor.graph.nodes.values()].some((node) => node.text === 'Keep This Edit')).toBe(true)
+
+    // Verify doc-b holds the opened file.
+    const storedB = await store.load('doc-b')
+    expect(storedB?.meta).toMatchObject({ id: 'doc-b', name: 'Poster From Disk', job: null, revision: 1 })
+    expect([...editor.graph.nodes.values()].some((node) => node.text === 'From Disk')).toBe(true)
+
+    controller.dispose()
+  })
+
+  test('a failed load never starts autosave and never overwrites stored data', async () => {
+    vi.useFakeTimers()
+    const { win, doc } = stubBrowserWindow('?doc=corrupt')
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+    // Seed corrupt bytes under id "corrupt" to prove a failed load cannot overwrite them with an empty canvas.
+    await store.save({ id: 'corrupt', name: 'Precious', job: 'poster', bytes: new Uint8Array([9, 9, 9]), expectedRevision: 0 })
+    const saveSpy = vi.spyOn(store, 'save')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const editor = makeEditor()
+    const controller = createAutosaveController(editor, { store })
+
+    // Case 1: corrupt stored design
+    expect(await controller.restore('corrupt')).toBe(false)
+    expect(controller.state.errorKind).toBe('load')
+    expect(controller.state.error).toMatch(/autosave is off/i)
+
+    // Try every trigger that could possibly start a save: edits, timers, pagehide, visibilitychange, saveNow.
+    editor.state.sceneVersion++
+    controller.setTitle('Overwritten')
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_WAIT_MS * 2)
+    win.dispatch('pagehide')
+    doc.hide()
+    await controller.saveNow()
+    await flushMicrotasks()
+
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect([...(await store.load('corrupt'))!.bytes]).toEqual([9, 9, 9])
+
+    // Case 2: missing stored design
+    expect(await controller.restore('missing')).toBe(false)
+    expect(controller.state.error).toMatch(/wasn’t found/i)
+    editor.state.sceneVersion++
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_WAIT_MS)
+    await controller.saveNow()
+    expect(saveSpy).not.toHaveBeenCalled()
+
+    controller.dispose()
+  })
+
+  test('an edit made during a save is saved on pagehide and visibilitychange (hidden)', async () => {
+    vi.useFakeTimers()
+    const { win, doc } = stubBrowserWindow()
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+
+    const editor = makeFakeEditor('Draft')
+    const firstWrite = deferred<Uint8Array>()
+    let serializeCount = 0
+    vi.spyOn(engine, 'serializeDocument').mockImplementation(async (ed) => {
+      serializeCount++
+      const version = ed.state.sceneVersion
+      if (serializeCount === 1) return firstWrite.promise
+      return new Uint8Array([version])
+    })
+
+    const controller = createAutosaveController(editor, { store, createId: () => 'doc-1' })
+    controller.markReady({ title: 'Draft', job: 'flyer' })
+
+    // Edit 1 starts Save #1 after 1.5 s.
+    editor.state.sceneVersion = 1
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS)
+    expect(serializeCount).toBe(1)
+    expect(controller.state.status).toBe('saving')
+
+    // Edit 2 arrives MID-SAVE, followed immediately by pagehide.
+    editor.state.sceneVersion = 2
+    win.dispatch('pagehide')
+
+    // Release Save #1 — Save #2 must follow immediately without waiting another 1.5 s.
+    firstWrite.resolve(new Uint8Array([1]))
+    await flushMicrotasks()
+
+    expect(serializeCount).toBe(2)
+    const stored = await store.load('doc-1')
+    expect(stored?.meta.revision).toBe(2)
+    expect([...stored!.bytes]).toEqual([2])
+    expect(controller.state.status).toBe('saved')
+
+    // Also check visibilitychange -> hidden flushes an edit immediately without waiting 1.5 s.
+    editor.state.sceneVersion = 3
+    doc.hide()
+    await flushMicrotasks()
+    expect(serializeCount).toBe(3)
+    expect([...(await store.load('doc-1'))!.bytes]).toEqual([3])
+
+    // And even without pagehide, an edit arriving mid-save triggers a follow-up save for the newer version.
+    const thirdWrite = deferred<Uint8Array>()
+    vi.spyOn(engine, 'serializeDocument').mockImplementation(async (ed) => {
+      serializeCount++
+      if (serializeCount === 4) return thirdWrite.promise
+      return new Uint8Array([ed.state.sceneVersion])
+    })
+    editor.state.sceneVersion = 4
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS)
+    expect(serializeCount).toBe(4)
+    editor.state.sceneVersion = 5
+    thirdWrite.resolve(new Uint8Array([4]))
+    await flushMicrotasks()
+    expect(serializeCount).toBe(5)
+    expect([...(await store.load('doc-1'))!.bytes]).toEqual([5])
+
+    controller.dispose()
+  })
+
+  test('two tabs make a copy named "<title> (copy)" and update the URL instead of overwriting', async () => {
+    const { replaceState } = stubBrowserWindow('?doc=doc-1')
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+
+    const seed = makeEditor()
+    seed.graph.createNode('TEXT', seed.state.currentPageId, { text: 'Initial', width: 100, height: 30 })
+    await store.save({ id: 'doc-1', name: 'Summer Flyer', job: 'flyer', bytes: await serializeDocument(seed), expectedRevision: 0 })
+
+    // Both tabs load revision 1.
+    const editorA = makeEditor()
+    const tabA = createAutosaveController(editorA, { store, createId: () => 'copy-a' })
+    expect(await tabA.restore('doc-1')).toBe(true)
+
+    const editorB = makeEditor()
+    const tabB = createAutosaveController(editorB, { store, createId: () => 'copy-b' })
+    expect(await tabB.restore('doc-1')).toBe(true)
+
+    // Tab A edits and saves revision 2.
+    editorA.graph.createNode('TEXT', editorA.state.currentPageId, { text: 'Tab A Edit', width: 120, height: 30 })
+    editorA.state.sceneVersion++
+    await tabA.saveNow()
+    expect((await store.load('doc-1'))?.meta.revision).toBe(2)
+
+    // Tab B edits and saves against stale revision 1 -> must NOT overwrite doc-1!
+    editorB.graph.createNode('TEXT', editorB.state.currentPageId, { text: 'Tab B Edit', width: 120, height: 30 })
+    editorB.state.sceneVersion++
+    await tabB.saveNow()
+
+    expect(tabB.state.id).toBe('copy-b')
+    expect(tabB.state.title).toBe('Summer Flyer (copy)')
+    expect(editorB.state.documentName).toBe('Summer Flyer (copy)')
+    expect(tabB.state.job).toBe('flyer')
+    expect(tabB.state.notice).toContain('Summer Flyer (copy)')
+    expect(tabB.state.status).toBe('saved')
+    expect(replaceState).toHaveBeenLastCalledWith(null, '', '/editor/?doc=copy-b')
+
+    // Original doc-1 still has Tab A's version at revision 2.
+    const original = await store.load('doc-1')
+    expect(original?.meta).toMatchObject({ id: 'doc-1', name: 'Summer Flyer', revision: 2 })
+    const checkA = makeEditor()
+    await engine.openFigBytes(checkA, original!.bytes)
+    expect([...checkA.graph.nodes.values()].some((node) => node.text === 'Tab A Edit')).toBe(true)
+    expect([...checkA.graph.nodes.values()].some((node) => node.text === 'Tab B Edit')).toBe(false)
+
+    // Copy has Tab B's version at revision 1 with the job preserved.
+    const copy = await store.load('copy-b')
+    expect(copy?.meta).toMatchObject({ id: 'copy-b', name: 'Summer Flyer (copy)', job: 'flyer', revision: 1 })
+    const checkB = makeEditor()
+    await engine.openFigBytes(checkB, copy!.bytes)
+    expect([...checkB.graph.nodes.values()].some((node) => node.text === 'Tab B Edit')).toBe(true)
+
+    tabA.dispose()
+    tabB.dispose()
+  })
+
+  test('a corrupt Open leaves the current design and its autosaving running untouched', async () => {
+    vi.useFakeTimers()
+    const { replaceState } = stubBrowserWindow()
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const editor = makeEditor()
+    const frame = editor.graph.createNode('FRAME', editor.state.currentPageId, { name: 'StayAlive', width: 300, height: 300 })
+    const controller = createAutosaveController(editor, { store, initialTitle: 'Live Design', createId: () => 'doc-live' })
+    controller.markReady({ title: 'Live Design', job: 'logo' })
+
+    editor.state.sceneVersion++
+    await controller.saveNow()
+    expect(controller.state.id).toBe('doc-live')
+    const graphBefore = editor.graph
+
+    // Try opening corrupt bytes.
+    const ok = await controller.openFile(fileFromBytes('broken.fig', new Uint8Array([1, 2, 3])))
+    expect(ok).toBe(false)
+    expect(controller.state.errorKind).toBe('open')
+    expect(controller.state.error).toMatch(/can’t open/i)
+    expect(controller.state.id).toBe('doc-live')
+    expect(controller.state.title).toBe('Live Design')
+    expect(controller.state.status).toBe('saved')
+    expect(editor.graph).toBe(graphBefore)
+    expect(replaceState).toHaveBeenCalledTimes(1)
+
+    // Subsequent edits still autosave normally under doc-live!
+    editor.graph.createNode('TEXT', frame.id, { text: 'After Corrupt Open', width: 100, height: 30 })
+    editor.state.sceneVersion++
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS)
+    await flushMicrotasks()
+
+    const stored = await store.load('doc-live')
+    expect(stored?.meta.revision).toBe(2)
+    expect(controller.state.status).toBe('saved')
+
+    controller.dispose()
+  })
+
+  test('Save as file and autosave never overlap in either order', async () => {
+    stubBrowserWindow()
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+    const editor = makeFakeEditor('Overlap Test')
+
+    let activeWrites = 0
+    let maxConcurrent = 0
+    const gates = [deferred<Uint8Array>(), deferred<Uint8Array>(), deferred<Uint8Array>(), deferred<Uint8Array>()]
+    let gateIndex = 0
+    vi.spyOn(engine, 'serializeDocument').mockImplementation(async () => {
+      activeWrites++
+      maxConcurrent = Math.max(maxConcurrent, activeWrites)
+      const gate = gates[gateIndex++]!
+      try { return await gate.promise } finally { activeWrites-- }
+    })
+
+    const written: Uint8Array[] = []
+    ;(window as unknown as { showSaveFilePicker: unknown }).showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => ({
+        write: async (bytes: Uint8Array) => { written.push(bytes) },
+        close: async () => {},
+      }),
+    }))
+
+    const controller = createAutosaveController(editor, { store, createId: () => 'doc-q' })
+    controller.markReady({ title: 'Overlap Test' })
+
+    // Direction 1: autosave starts, then Save as file is requested mid-autosave.
+    editor.state.sceneVersion = 1
+    const auto1 = controller.saveNow()
+    await flushMicrotasks()
+    expect(activeWrites).toBe(1)
+
+    const export1 = controller.saveAsFile()
+    await flushMicrotasks()
+    expect(activeWrites).toBe(1) // Save as file waits for autosave!
+    expect(written).toHaveLength(0)
+
+    gates[0]!.resolve(new Uint8Array([1]))
+    await auto1
+    await flushMicrotasks()
+    expect(activeWrites).toBe(1) // Now Save as file is running!
+
+    gates[1]!.resolve(new Uint8Array([2]))
+    expect(await export1).toBe(true)
+    expect(written).toHaveLength(1)
+
+    // Direction 2: Save as file starts, then autosave is requested mid-export.
+    const export2 = controller.saveAsFile()
+    await flushMicrotasks()
+    expect(activeWrites).toBe(1)
+
+    editor.state.sceneVersion = 2
+    const auto2 = controller.saveNow()
+    await flushMicrotasks()
+    expect(activeWrites).toBe(1) // Autosave waits for Save as file!
+
+    gates[2]!.resolve(new Uint8Array([3]))
+    await export2
+    await flushMicrotasks()
+    gates[3]!.resolve(new Uint8Array([4]))
+    await auto2
+
+    expect(maxConcurrent).toBe(1)
+    expect(written).toHaveLength(2)
+    expect((await store.load('doc-q'))?.meta.revision).toBe(2)
+
+    controller.dispose()
+  })
+
+  test('Save as file opens the picker as window.showSaveFilePicker before serializing, and falls back to link download', async () => {
+    const { win } = stubBrowserWindow()
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+    const editor = makeFakeEditor('My Poster')
+
+    const order: string[] = []
+    const serializeSpy = vi.spyOn(engine, 'serializeDocument').mockImplementation(async () => {
+      order.push('serialize')
+      return new Uint8Array([7, 8, 9])
+    })
+
+    // Enforce calling on window (never detached): `this` MUST be `window`.
+    ;(win as unknown as Window).showSaveFilePicker = async function (this: unknown, opts) {
+      expect(this).toBe(window)
+      expect(opts?.suggestedName).toBe('My Poster.fig')
+      order.push('picker')
+      return {
+        createWritable: async () => ({
+          write: async () => { order.push('write') },
+          close: async () => { order.push('close') },
+        }),
+      }
+    }
+
+    const controller = createAutosaveController(editor, { store, initialTitle: 'My Poster' })
+    expect(await controller.saveAsFile()).toBe(true)
+    expect(order).toEqual(['picker', 'serialize', 'write', 'close'])
+
+    // Cancelling the picker skips serializing and leaves no error.
+    serializeSpy.mockClear()
+    ;(win as unknown as Window).showSaveFilePicker = async function () {
+      const err = new Error('User cancelled')
+      err.name = 'AbortError'
+      throw err
+    }
+    expect(await controller.saveAsFile()).toBe(false)
+    expect(serializeSpy).not.toHaveBeenCalled()
+    expect(controller.state.error).toBeNull()
+
+    // Fallback when showSaveFilePicker is absent: downloads via link.
+    delete (win as unknown as Window).showSaveFilePicker
+    const link = { href: '', download: '', click: vi.fn(), remove: vi.fn() }
+    vi.stubGlobal('document', { createElement: () => link, body: { append: vi.fn() } })
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fig')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    expect(await controller.saveAsFile()).toBe(true)
+    expect(createUrl).toHaveBeenCalledTimes(1)
+    expect(link.download).toBe('My Poster.fig')
+    expect(link.click).toHaveBeenCalledTimes(1)
+
+    controller.dispose()
+  })
+
+  test('reloading ?doc=<id> restores the design with its stored title and job', async () => {
+    stubBrowserWindow()
+    const { idb } = createStubIndexedDB()
+    const store = createBrowserStore(idb)
+
+    const editor1 = makeEditor()
+    const frame = editor1.graph.createNode('FRAME', editor1.state.currentPageId, { name: 'RootFrame', width: 1080, height: 1080 })
+    editor1.graph.createNode('TEXT', frame.id, { text: 'Hello Reload', width: 300, height: 50 })
+    const first = createAutosaveController(editor1, { store, initialTitle: 'Flyer', initialJob: 'flyer', createId: () => 'doc-reload' })
+    first.markReady({ title: 'Flyer', job: 'flyer' })
+    first.setTitle('Bake Sale Flyer')
+    await first.saveNow()
+    first.dispose()
+
+    // Fresh editor simulates reloading /editor/?doc=doc-reload.
+    const editor2 = makeEditor()
+    const second = createAutosaveController(editor2, { store })
+    expect(await second.restore('doc-reload')).toBe(true)
+    expect(second.state.id).toBe('doc-reload')
+    expect(second.state.title).toBe('Bake Sale Flyer')
+    expect(editor2.state.documentName).toBe('Bake Sale Flyer')
+    expect(second.state.job).toBe('flyer')
+    expect(second.state.status).toBe('saved')
+    expect([...editor2.graph.nodes.values()].some((node) => node.text === 'Hello Reload')).toBe(true)
+
+    // Further edits keep the restored title and job.
+    editor2.state.sceneVersion++
+    await second.saveNow()
+    expect((await store.load('doc-reload'))?.meta).toMatchObject({ name: 'Bake Sale Flyer', job: 'flyer', revision: 2 })
+
+    second.dispose()
+  })
+
+  test('autosaves 1.5 s after the last edit, at most 10 s during constant editing, and recovers via Retry on error', async () => {
+    vi.useFakeTimers()
+    stubBrowserWindow()
+    const stub = createStubIndexedDB()
+    const store = createBrowserStore(stub.idb)
+    const saveSpy = vi.spyOn(store, 'save')
+    vi.spyOn(engine, 'serializeDocument').mockResolvedValue(new Uint8Array([1, 2]))
+
+    const editor = makeFakeEditor('Timed')
+    const controller = createAutosaveController(editor, { store, createId: () => 'doc-timed' })
+    // New design does NOT save before its first edit.
+    controller.markReady({ title: 'Timed' })
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_WAIT_MS)
+    expect(saveSpy).not.toHaveBeenCalled()
+
+    // Debounce: 1.5 s after last edit.
+    editor.state.sceneVersion = 1
+    expect(controller.state.status).toBe('unsaved')
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS - 1)
+    expect(saveSpy).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await flushMicrotasks()
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(controller.state.status).toBe('saved')
+
+    // Max wait: constant edits every 1 s still save at 10 s.
+    for (let s = 1; s <= 9; s++) {
+      editor.state.sceneVersion++
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    editor.state.sceneVersion++
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushMicrotasks()
+    expect(saveSpy).toHaveBeenCalledTimes(2)
+
+    // Storage failure shows §8 error and Retry recovers.
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    stub.failNextWrite = new Error('Disk full')
+    editor.state.sceneVersion++
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS)
+    await flushMicrotasks()
+    expect(controller.state.status).toBe('error')
+    expect(controller.state.error).toBe('Changes haven’t been saved in this browser.')
+
+    await controller.saveNow()
+    expect(controller.state.status).toBe('saved')
+    expect(controller.state.error).toBeNull()
+
+    controller.dispose()
+  })
+
+  test('failed browser save before Open aborts Open so unsaved work is not discarded', async () => {
+    stubBrowserWindow()
+    const failingStore: BrowserStore = {
+      load: async () => null,
+      list: async () => [],
+      save: async () => { throw new Error('QuotaExceededError') },
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(engine, 'serializeDocument').mockResolvedValue(new Uint8Array([1]))
+    const openSpy = vi.spyOn(engine, 'openFigBytes')
+
+    const editor = makeFakeEditor('Unsaved Work')
+    const controller = createAutosaveController(editor, { store: failingStore })
+    controller.markReady({ title: 'Unsaved Work' })
+    editor.state.sceneVersion = 1
+
+    expect(await controller.openFile(fileFromBytes('other.fig', new Uint8Array([5])))).toBe(false)
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(controller.state.status).toBe('error')
+
+    controller.dispose()
+  })
+})
