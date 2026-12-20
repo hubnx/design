@@ -7,6 +7,7 @@ import { webkit, devices, type Page } from 'playwright-core'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { typeLikeAPhone } from './phone-typing.ts'
+import { trackRequests, waitForTap } from './waits.ts'
 
 const [origin = 'http://127.0.0.1:4172', outputFolder = '../local/design-gate0/safari'] = process.argv.slice(2)
 mkdirSync(outputFolder, { recursive: true })
@@ -16,11 +17,12 @@ const cleanUp = async () => { await browser.close().catch(() => {}) }
 process.on('SIGINT', () => { void cleanUp().then(() => process.exit(130)) })
 
 async function load(page: Page) {
-  const requests: { url: string; bytes: number }[] = []
+  const waitForQuiet = trackRequests(page, origin)
+  const requestSizes: number[] = []
   const errors: string[] = []
   page.on('requestfinished', async (request) => {
     const sizes = await request.sizes().catch(() => null)
-    requests.push({ url: request.url(), bytes: sizes ? sizes.responseBodySize + sizes.responseHeadersSize : 0 })
+    requestSizes.push(sizes ? sizes.responseBodySize + sizes.responseHeadersSize : 0)
   })
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
   page.on('pageerror', (error) => errors.push(String(error)))
@@ -28,7 +30,7 @@ async function load(page: Page) {
   await page.goto(origin)
   await page.waitForFunction(() => (window as any).gate0?.loaded || (window as any).gate0?.failed, null, { timeout: 180_000 })
   const readyMs = Date.now() - started
-  await page.waitForTimeout(1500)
+  const offOrigin = await waitForQuiet()
   const facts = await page.evaluate(() => ({
     failed: (window as any).gate0.failed,
     isolated: (window as any).crossOriginIsolated === true,
@@ -37,9 +39,9 @@ async function load(page: Page) {
   }))
   return {
     readyMs, ...facts, errors,
-    requests: requests.length,
-    kilobytes: Math.round(requests.reduce((sum, request) => sum + request.bytes, 0) / 1024),
-    offOrigin: requests.map((request) => request.url).filter((url) => !url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:')),
+    requests: requestSizes.length,
+    kilobytes: Math.round(requestSizes.reduce((sum, bytes) => sum + bytes, 0) / 1024),
+    offOrigin,
   }
 }
 
@@ -53,8 +55,9 @@ try {
   const phone = await browser.newContext({ ...devices['iPhone 15'] })
   const page = await phone.newPage()
   const loaded = await load(page)
+  const selectedBeforeTap = await page.evaluate(() => [...(window as any).gate0.editor.state.selectedIds])
   await page.touchscreen.tap(196, 330)
-  await page.waitForTimeout(300)
+  await waitForTap(page, selectedBeforeTap)
   const selectedAfterTap = await page.evaluate(() => [...(window as any).gate0.editor.state.selectedIds])
   const typing = await typeLikeAPhone(page, async (x, y) => { await page.touchscreen.tap(x, y); await page.waitForTimeout(90); await page.touchscreen.tap(x, y) })
   await page.screenshot({ path: join(outputFolder, 'phone.png') })

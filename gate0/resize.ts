@@ -3,11 +3,13 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { platformSizes } from '@hubnx/web-parts/platform-sizes'
+import { runnerImport } from 'vite'
 
 const [document, outputFolder] = process.argv.slice(2)
 if (!document || !outputFolder) throw new Error('usage: resize.ts <templates.fig> <output folder>')
 mkdirSync(outputFolder, { recursive: true })
+// Node strips types from this script but refuses to do so for the TypeScript in node_modules.
+const { module: { platformSizes } } = await runnerImport<typeof import('@hubnx/web-parts/platform-sizes')>('@hubnx/web-parts/platform-sizes')
 // Every rectangular size a design can be resized to (profile pictures are a picture's job, hubnx Photo's), with how
 // far its safe area sits from each edge.
 const sizes = platformSizes.filter((size) => size.shape === 'rectangle' && size.kind !== 'profile' && !size.retired).map((size) => [

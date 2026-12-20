@@ -6,6 +6,7 @@
 // Trap: the engine counts touch presses less than 500 ms apart as one run, and from the third press on a run only
 // selects. Double-taps sent closer together than that never start editing, so the check pauses as a person would.
 import type { Page } from 'playwright-core'
+import { changeTimeout, reportTimeout, waitForTap } from './waits.ts'
 
 export async function headlineOnScreen(page: Page) {
   return page.evaluate(() => {
@@ -22,8 +23,10 @@ export async function typeLikeAPhone(page: Page, doubleTap: (x: number, y: numbe
   const selectedAfterEach: string[] = []
   let editing = { editingId: null as string | null, focusedField: false }
   for (let attempt = 1; attempt <= 4 && editing.editingId !== headline.id; attempt++) {
+    const selected = await page.evaluate(() => [...(window as any).gate0.editor.state.selectedIds])
     await doubleTap(headline.x, headline.y)
-    await page.waitForTimeout(700)
+    const nextTapAt = await page.evaluate(() => performance.now() + 500)
+    await waitForTap(page, selected, { id: headline.id, nextTapAt })
     editing = await page.evaluate(() => ({
       editingId: (window as any).gate0.editor.state.editingTextId as string | null,
       focusedField: document.activeElement?.hasAttribute('data-canvas-text-input') ?? false,
@@ -31,7 +34,7 @@ export async function typeLikeAPhone(page: Page, doubleTap: (x: number, y: numbe
     selectedAfterEach.push(await page.evaluate(() => { const editor = (window as any).gate0.editor; return [...editor.state.selectedIds].map((id: string) => editor.graph.getNode(id)?.name).join(', ') }))
   }
   await page.keyboard.insertText('Pie day')
-  await page.waitForTimeout(400)
+  await page.waitForFunction(({ id, text }) => (window as any).gate0.editor.graph.getNode(id).text !== text, headline, changeTimeout).catch(reportTimeout)
   const textAfter = await page.evaluate((id: string) => (window as any).gate0.editor.graph.getNode(id).text as string, headline.id)
   return {
     textBefore: headline.text, textAfter, ...editing, selectedAfterEach,

@@ -1,12 +1,12 @@
 // Rule: only src/engine/ imports the engine, so an OpenPencil upgrade touches one folder (docs/gate0.md › Check 4).
-import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { globSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 
-const sourceRoot = new URL('..', import.meta.url).pathname
-const files = (readdirSync(sourceRoot, { recursive: true }) as string[]).filter((name) => /\.(ts|vue)$/.test(name))
-
 test('only src/engine imports @open-pencil packages', () => {
-  const outside = files.filter((name) => !name.startsWith('engine/') && /(from|import)\s*['"]@open-pencil\//.test(readFileSync(join(sourceRoot, name), 'utf8')))
-  expect(outside.map((name) => relative(sourceRoot, join(sourceRoot, name)))).toEqual([])
+  const root = fileURLToPath(new URL('../..', import.meta.url))
+  const files = globSync(['*.{ts,js}', '{src,gate0,tests}/**/*.{ts,js,vue}'], { cwd: root, exclude: ['src/engine/**'] })
+  const engineImport = /\b(?:from|import|require)\s*\(?\s*['"]@open-pencil\//
+  expect(files.filter((name) => engineImport.test(readFileSync(join(root, name), 'utf8')))).toEqual([])
 })
