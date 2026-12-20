@@ -38,4 +38,4 @@ test('CanvasKit renders a template with local fonts and icons without fetching',
   expect(bytes.toString('ascii', 8, 12) === 'WEBP' || bytes.toString('ascii', 1, 4) === 'PNG').toBe(true)
   await renderTemplateThumbnail('<Frame name="Icon" w={80} h={80}><Icon name="lucide:star" size={48} /></Frame>')
   expect(fetch).not.toHaveBeenCalled()
-})
+}, 90_000) // CanvasKit loads and renders twice: 9 s alone, past 20 s beside the whole suite at background priority (12-20)
