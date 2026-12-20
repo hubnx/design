@@ -10,6 +10,7 @@ import { renderJSX } from './templates.ts'
 export { provideEditor, useEditor } from '@open-pencil/vue'
 export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
+export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
