@@ -3,6 +3,7 @@ import { createRenderer, nextTick, reactive, ref } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
+import { createDesignEditor, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -65,9 +66,9 @@ editor.state = reactive({
 })
 
 vi.mock('../engine/index.ts', () => ({
-  createDesignEditor: () => ({ editor, page: { id: 'page' }, graph: editor.graph }),
+  createDesignEditor: vi.fn(() => ({ editor, page: { id: 'page' }, graph: editor.graph })),
   provideEditor: vi.fn(),
-  useEditor: () => editor,
+  useEditor: vi.fn(() => editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
   downloadDimensions: () => ({ width: 1080, height: 1080 }),
   isRaster: () => false,
@@ -98,6 +99,11 @@ function findAll(root: Node, predicate: (node: Node) => boolean): Node[] {
   return out
 }
 
+function click(button: Node, detail = 0) {
+  const activate = button.onClick as (event: { detail: number }) => void
+  activate({ detail })
+}
+
 function mount(search: string) {
   vi.stubGlobal('window', { location: { search } })
   const root: Node = { tag: 'root', children: [] }
@@ -106,7 +112,10 @@ function mount(search: string) {
 
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
-      const node: Node = { tag, children: [], addEventListener: noop, removeEventListener: noop, focus: noop }
+      const node: Node = {
+        tag, children: [], focus: noop, getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
+      }
       if (tag === 'canvas-root') canvas = node
       return node
     },
@@ -237,7 +246,7 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
 
 test('Easy Text panel opens on press, activates the engine Text tool and keeps Download as the sole main fill', async () => {
   resetFixture()
-  const { app, root } = mount('')
+  const { app, root, ready } = mount('')
   onTestFinished(() => {
     app.unmount()
     vi.restoreAllMocks()
@@ -253,7 +262,11 @@ test('Easy Text panel opens on press, activates the engine Text tool and keeps D
 
   expect(findAll(root, (node) => node.id === 'easy-text-panel')).toHaveLength(1)
   const addText = findAll(root, (node) => node.tag === 'button' && textContent(node).trim() === 'Add text')[0]!
-  ;(addText.onClick as () => void)()
+  expect(addText.disabled).toBe(true)
+  ready()
+  await nextTick()
+  expect(addText.disabled).toBe(false)
+  click(addText, 1)
   await nextTick()
 
   expect(editor.setTool).toHaveBeenCalledWith('TEXT')
@@ -288,4 +301,103 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
   missing.ready()
   await vi.waitFor(() => expect(missing.error()).toMatch(/wasn’t found/i), { timeout: 10_000 })
   expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
+})
+
+async function mountWithText() {
+  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+  const design = engine.createDesignEditor()
+  const { editor, page } = design
+  // Initialise the engine's text editor without a drawing surface in Node.
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  vi.mocked(createDesignEditor).mockReturnValueOnce(design)
+  vi.mocked(useEditor).mockReturnValue(editor)
+  const { app, root, ready, error } = mount('')
+  onTestFinished(() => { app.unmount(); vi.mocked(useEditor).mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  const button = (label: string) => findAll(root, node => node.tag === 'button' &&
+    (textContent(node).trim() === label || String(node['aria-label']).startsWith(label)))[0]!
+  const ignore = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.ignore!
+  return { editor, page, root, button, ignore, error }
+}
+
+test('Undo and Redo follow typing, undo, redo and new typing within one text session', async () => {
+  const { editor, page, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id, { text: 'Bake sale' })
+  editor.startTextEditing(title.id)
+  const type = (text: string) => {
+    editor.textEditor!.selectAll()
+    editor.textEditor!.insert(text, title)
+    editor.updateTextEditNode(title.id, { text: editor.textEditor!.state!.text })
+    editor.requestRender()
+    return nextTick()
+  }
+  await nextTick()
+  expect(button('Undo').disabled).toBe(true)
+  await type('Sunday market')
+  expect(button('Undo').disabled).toBe(false)
+  expect(button('Undo').title).toBe('Undo Edit text')
+  click(button('Undo'))
+  await nextTick()
+  expect(title.text).toBe('Bake sale')
+  expect(button('Redo').disabled).toBe(false)
+  click(button('Redo'))
+  expect(title.text).toBe('Sunday market')
+  editor.undoAction()
+  await type('Monday market')
+  expect(button('Redo').disabled).toBe(true)
+  expect(button('Undo').disabled).toBe(false)
+})
+
+test('keyboard Add text starts typing at the centre of the panned and zoomed view', async () => {
+  const { editor, button } = await mountWithText()
+  editor.setViewportSize(800, 600)
+  editor.state.panX = 40
+  editor.state.zoom = 2
+  click(button('Text'))
+  await nextTick()
+  click(button('Add text'))
+  expect(editor.getSelectedNode()).toMatchObject({ type: 'TEXT', x: 180, y: 150, text: '' })
+  expect(editor.textEditor!.isActive).toBe(true)
+  editor.undoAction()
+  expect(editor.graph.getChildren(editor.state.currentPageId)).toHaveLength(0)
+})
+
+test('Enter respects text and ancestor locks', async () => {
+  const { editor, page, ignore } = await mountWithText()
+  const group = editor.graph.createNode('GROUP', page.id, { locked: true })
+  const text = editor.graph.createNode('TEXT', group.id)
+  editor.select([text.id])
+  const enter = { key: 'Enter' } as KeyboardEvent
+  expect(ignore(enter)).toBe(true)
+  editor.graph.updateNode(group.id, { locked: false })
+  expect(ignore(enter)).toBe(false)
+  editor.graph.updateNode(text.id, { locked: true })
+  expect(ignore(enter)).toBe(true)
+})
+
+test('Escape inside the text panel bypasses canvas deselection', async () => {
+  const { ignore } = await mountWithText()
+  const target = { closest: (selector: string) => selector === '#easy-text-panel' }
+  expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
+  expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
+})
+
+test('canvas text errors use the selection bar log, message and Retry', async () => {
+  const { editor, page, root, error, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id)
+  vi.spyOn(editor, 'hitTestAtPoint').mockReturnValue(title)
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'startTextEditing').mockImplementationOnce(() => { throw new Error('boom') })
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    const fire = stage[type] as (event: Partial<MouseEvent>) => void
+    fire({ button: 0, clientX: 10, clientY: 10 })
+  }
+  await nextTick()
+  expect(log).toHaveBeenCalledWith('design.easy.text_edit_failed', 'edit', expect.any(Error))
+  expect(error()).toContain('Couldn’t open text for editing.')
+  click(button('Retry'))
+  expect(editor.state.editingTextId).toBe(title.id)
 })

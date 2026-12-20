@@ -1,14 +1,16 @@
 /* Easy view and shared editor shell styles, built from src/styles/tokens.css (§2–§6). */
 body { margin: var(--space-0); color: var(--ink); background: var(--page); font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui); }
 #app { height: 100dvh; display: flex; flex-direction: column; background: var(--surface); }
+/* OpenPencil appends its typing target to body. Keep focus in the viewport. */
+[data-canvas-text-input] { position: fixed; top: 0; left: 0; width: var(--stroke-width); height: var(--stroke-width); font-size: var(--text-phone-input); padding: 0; border: 0; opacity: 0; pointer-events: none; }
 :focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: var(--focus-ring-offset); }
 .icon-row { width: var(--icon-row); height: var(--icon-row); flex: 0 0 auto; }
 .icon-toolbar, .icon-rail { width: var(--icon-toolbar); height: var(--icon-toolbar); flex: 0 0 auto; }
 
 /* Shared top bar (§6): leaves room for File, view switch, Zoom and Resize. */
-.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--height-topbar); padding: var(--space-1) var(--space-4); background: var(--surface); border-bottom: var(--stroke-width) solid var(--line); }
+.topbar { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--height-topbar); padding: var(--space-1) var(--space-4); background: var(--surface); border-bottom: var(--stroke-width) solid var(--line); }
 .topbar-start { display: flex; align-items: center; gap: var(--space-2); min-width: var(--space-0); flex: 0 1 auto; }
-.brand { color: var(--ink); font-weight: var(--weight-semibold); text-decoration: none; white-space: nowrap; }
+.brand { overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: var(--weight-semibold); text-decoration: none; white-space: nowrap; }
 .brand:hover { text-decoration: underline; }
 #toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); flex: 1 1 auto; min-width: var(--space-0); }
 .toolbar-group, .file-controls, .notice-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: var(--space-0); }
@@ -66,7 +68,13 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 
 /* Narrow viewports (<900): scrolling settings row and tool bar below the uncovered canvas (§6). */
 @media (max-width: 899px) {
-  .topbar { padding: var(--space-0) var(--space-2); }
+  .topbar { padding: 0 var(--space-4) 0 0; }
+  .topbar-start { display: none; }
+  #toolbar, .toolbar-group, .file-controls { gap: 0; justify-content: flex-start; }
+  #toolbar .toolbar-group:last-child { display: contents; }
+  .file-controls { order: 1; flex-basis: 100%; }
+  .title-field { min-width: 0; flex: 1 1 var(--width-card-min); }
+  .topbar button { padding-inline: var(--space-2); }
   .editor-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "canvas" "bar" "left"; }
   #right-panel { display: none; }
   .easy-selection-bar { min-height: var(--touch-min); padding: var(--space-0) var(--space-3); border-bottom: var(--space-0); border-top: var(--stroke-width) solid var(--line); }

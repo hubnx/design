@@ -1,39 +1,64 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
+import { isLocked } from './easy-input.ts'
 
+defineProps<{ canvasReady: boolean }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
 const openPanel = ref<'text' | null>(null)
 const textToolButton = useTemplateRef<HTMLButtonElement>('textToolButton')
-const panelError = ref<string | null>(null)
-const barError = ref<{ action: 'edit' | 'commit'; message: string } | null>(null)
+type ToolAction = 'place' | 'toggle'
+type BarAction = { action: 'edit'; id: string } | { action: 'commit' }
+const panelError = ref<{ action: ToolAction; message: string } | null>(null)
+const barError = ref<{ request: BarAction; message: string } | null>(null)
 
 const textToolActive = computed(() => editor.state.activeTool === 'TEXT')
 const editingText = computed(() => Boolean(editor.state.editingTextId))
 const selectedText = computed(() => (selectedCount.value === 1 && selectedNode.value?.type === 'TEXT' ? selectedNode.value : null))
 const selectedTextLocked = computed(() =>
-  Boolean(selectedText.value && (selectedText.value.locked || editor.graph.closest(selectedText.value.id, (node) => node.locked))),
+  Boolean(selectedText.value && isLocked(editor, selectedText.value.id)),
 )
 const pageSize = computed(() => { void editor.state.sceneVersion; return downloadDimensions(editor, 'page', 1) })
 
 function toggleTextPanel() { openPanel.value = openPanel.value === 'text' ? null : 'text'; panelError.value = null }
 function closePanel() { openPanel.value = null; panelError.value = null; textToolButton.value?.focus() }
 
-function toggleAddText() {
+function addText(action: ToolAction) {
   panelError.value = null
-  try { editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT') }
-  catch (error) { console.error('design.easy.text_tool_failed', error); panelError.value = 'Couldn’t switch to the Text tool.' }
+  try {
+    if (action === 'toggle') {
+      editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
+      return
+    }
+    const { width, height } = editor.getViewportSize()
+    const { x, y } = editor.screenToCanvas(width / 2, height / 2)
+    editor.commitTextEdit()
+    editor.setTool('SELECT')
+    const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
+      const id = editor.createShape('TEXT', x, y, 0, 0)
+      editor.updateNodeWithUndo(id, { textAutoResize: 'WIDTH_AND_HEIGHT' })
+      editor.select([id])
+      return id
+    })
+    editText(id)
+  } catch (error) {
+    console.error('design.easy.text_tool_failed', error)
+    panelError.value = { action, message: action === 'place' ? 'Couldn’t add text.' : 'Couldn’t switch to the Text tool.' }
+  }
 }
 
-function runBarAction(action: 'edit' | 'commit') {
+function editText(id: string) { runBarAction({ action: 'edit', id }) }
+
+function runBarAction(request: BarAction) {
+  const { action } = request
   barError.value = null
   try {
     if (action === 'commit') editor.commitTextEdit()
-    else if (selectedText.value && !selectedTextLocked.value) editor.startTextEditing(selectedText.value.id)
+    else if (!isLocked(editor, request.id)) editor.startTextEditing(request.id)
   } catch (error) {
     console.error('design.easy.text_edit_failed', action, error)
-    barError.value = { action, message: action === 'commit' ? 'Couldn’t finish text editing.' : 'Couldn’t open text for editing.' }
+    barError.value = { request, message: action === 'commit' ? 'Couldn’t finish text editing.' : 'Couldn’t open text for editing.' }
   }
 }
 </script>
@@ -55,14 +80,17 @@ function runBarAction(action: 'edit' | 'commit') {
         </button>
       </div>
       <div class="panel-body">
-        <button type="button" class="button-secondary panel-action" :class="{ selected: textToolActive }" :aria-pressed="textToolActive" @click="toggleAddText">
+        <button type="button" class="button-secondary panel-action" :disabled="!canvasReady"
+          :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'"
+          :class="{ selected: textToolActive }" :aria-pressed="textToolActive"
+          @click="addText($event.detail === 0 && !textToolActive ? 'place' : 'toggle')">
           {{ textToolActive ? 'Cancel text tool' : 'Add text' }}
         </button>
         <p class="panel-hint">{{ textToolActive ? 'Click or tap the canvas to place text.' : 'Click or tap text on the canvas to edit it.' }}</p>
         <div v-if="panelError" class="inline-error" role="alert">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-          <span>{{ panelError }}</span>
-          <button type="button" class="button-quiet" @click="toggleAddText">Retry</button>
+          <span>{{ panelError.message }}</span>
+          <button type="button" class="button-quiet" @click="addText(panelError.action)">Retry</button>
         </div>
       </div>
     </section>
@@ -70,11 +98,11 @@ function runBarAction(action: 'edit' | 'commit') {
   <div class="easy-selection-bar" role="region" aria-label="Selection">
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
-      <button type="button" class="button-secondary" @click="runBarAction('commit')">Done</button>
+      <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>
     </template>
     <template v-else-if="selectedText">
       <span class="selection-label">{{ selectedText.name || 'Text' }}</span>
-      <button v-if="!selectedTextLocked" type="button" class="button-secondary" @click="runBarAction('edit')">Edit text</button>
+      <button v-if="!selectedTextLocked" type="button" class="button-secondary" @click="editText(selectedText.id)">Edit text</button>
       <span v-else class="selection-hint">Locked</span>
     </template>
     <template v-else-if="selectedCount > 0">
@@ -87,7 +115,8 @@ function runBarAction(action: 'edit' | 'commit') {
     <div v-if="barError" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ barError.message }}</span>
-      <button type="button" class="button-quiet" @click="runBarAction(barError.action)">Retry</button>
+      <button type="button" class="button-quiet" @click="runBarAction(barError.request)">Retry</button>
     </div>
   </div>
+  <slot :editText="editText" />
 </template>
