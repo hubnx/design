@@ -135,7 +135,7 @@ function mount(search: string) {
   return {
     app,
     root,
-    ready: () => (canvas?.onReady as () => void)?.(),
+    ready: () => ((canvas?.onReady ?? canvas?.onReadyOnce) as () => void)?.(),
     error: () => textContent(findAll(root, (node) => node.role === 'alert')[0]),
   }
 }
