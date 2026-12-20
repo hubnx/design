@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
@@ -47,4 +48,6 @@ export default defineConfig({
     chunkSizeWarningLimit: 3000,
     rolldownOptions: { input: { editor: page('./index.html'), licenses: page('./licenses/index.html') } },
   },
+  // A test worker whose vitest died ends itself (tests/helpers/orphan-watchdog.ts): first, always.
+  test: { setupFiles: ['./tests/helpers/orphan-watchdog.ts'] },
 })
