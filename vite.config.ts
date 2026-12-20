@@ -71,5 +71,6 @@ export default defineConfig({
     },
   },
   // A test worker whose vitest died ends itself (tests/helpers/orphan-watchdog.ts): first, always.
-  test: { setupFiles: ['./tests/helpers/orphan-watchdog.ts'] },
+  // 20 s a test: tests run under taskpolicy -b, and on a busy Mac Vitest's 5 s default fails good tests (meet 048ba6a).
+  test: { setupFiles: ['./tests/helpers/orphan-watchdog.ts'], testTimeout: 20_000 },
 })
