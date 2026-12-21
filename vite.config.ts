@@ -10,6 +10,7 @@ import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
 import { startContent } from './src/pages/start-content.ts'
 import { templateTree } from './src/engine/template-tree.ts'
+import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -107,7 +108,12 @@ export default defineConfig({
     },
     {
       name: 'design-pages',
-      transformIndexHtml: { order: 'pre', handler: siteHtml },
+      transformIndexHtml: {
+        order: 'pre',
+        handler(html, context) {
+          return siteHtml(html.replace('</head>', () => appearanceInitScript() + '</head>'), context)
+        },
+      },
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const { pathname, search } = new URL(req.url!, 'http://localhost')
