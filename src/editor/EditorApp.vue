@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { endEdits, guardEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { openPage, showHistoryPages } from '../engine/pages.ts'
@@ -44,7 +44,21 @@ const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
 const downloadOpen = ref(false)
 const fontsOpen = ref(false)
-function openDownload() { downloadOpen.value = editable.value }
+const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
+const announcement = ref('')
+function openDownload() {
+  announcement.value = ''
+  downloadOpen.value = editable.value
+}
+
+async function closeDownload(result: string) {
+  downloadOpen.value = false
+  await nextTick()
+  // showModal normally restores the opener, including for the keyboard shortcut.
+  if (document.activeElement === document.body) downloadButton.value?.focus()
+  announcement.value = result
+}
+
 // The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
 watch(editable, ready => { if (!ready) downloadOpen.value = fontsOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
@@ -52,6 +66,8 @@ const failure = ref<{ message: string; retry?: () => void } | null>(null)
 const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
   ? { message: storage.state.loadError, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
   : null))
+const undoButton = useTemplateRef<HTMLButtonElement>('undoButton')
+const redoButton = useTemplateRef<HTMLButtonElement>('redoButton')
 const historyError = ref<{ action: 'undo' | 'redo'; message: string } | null>(null)
 
 // OpenPencil records typing on Done or a history step. Undo can keep the same edit open.
@@ -107,6 +123,12 @@ function runHistory(action: 'undo' | 'redo') {
   try {
     if (action === 'undo') editor.undoAction()
     else editor.redoAction()
+    // The last step disables the focused button. Keep the next Tab in the header.
+    const pressed = action === 'undo' ? undoButton.value : redoButton.value
+    if (pressed && pressed === globalThis.document?.activeElement) {
+      const other = action === 'undo' ? redoButton : undoButton
+      nextTick(() => { if (pressed.disabled) other.value?.focus() })
+    }
   } catch (error) {
     console.error(`design.history.${action}_failed`, error)
     historyError.value = { action, message: action === 'undo' ? 'Couldn’t undo that step.' : 'Couldn’t redo that step.' }
@@ -187,7 +209,7 @@ async function openTemplate(id: string) {
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
-        <FileControls :storage="storage" :canvas-ready="canvasReady" />
+        <FileControls :storage="storage" :canvas-ready="canvasReady" @announce="announcement = $event" />
         <div v-if="view.canChoose" class="view-choice" role="group" aria-label="Editor view">
           <button v-for="option in (['easy', 'designer'] as const)" :key="option" type="button"
             class="choice-segment" :class="{ selected: view.effective === option }"
@@ -198,29 +220,29 @@ async function openTemplate(id: string) {
         </div>
       </div>
       <div class="toolbar-group toolbar-history" role="group" aria-label="History">
-        <button type="button" class="icon-button" :disabled="!canUndo" :aria-label="canUndo ? undoHint : 'Undo'"
+        <button ref="undoButton" type="button" class="icon-button" :disabled="!canUndo" :aria-label="canUndo ? undoHint : 'Undo'"
           :aria-description="canUndo ? undefined : 'Nothing to undo'" :title="undoHint"
           aria-keyshortcuts="Control+Z Meta+Z" @click="runHistory('undo')">
           <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg>
         </button>
-        <button type="button" class="icon-button" :disabled="!canRedo" :aria-label="canRedo ? redoHint : 'Redo'"
+        <button ref="redoButton" type="button" class="icon-button" :disabled="!canRedo" :aria-label="canRedo ? redoHint : 'Redo'"
           :aria-description="canRedo ? undefined : 'Nothing to redo'" :title="redoHint"
           aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" @click="runHistory('redo')">
           <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14l5-5l-5-5" /><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" /></svg>
         </button>
-        <span v-if="historyError" class="inline-error" role="alert">
+        <span v-if="historyError" class="inline-error">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ historyError.message }}</span>
           <button type="button" class="button-quiet" @click="runHistory(historyError.action)">Retry</button>
         </span>
       </div>
       <div class="toolbar-group toolbar-actions">
-        <button type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
+        <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
     </div>
   </header>
-  <div v-if="activeFailure" class="shell-alert" role="alert">
+  <div v-if="activeFailure" class="shell-alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
     <span>{{ activeFailure.message }}</span>
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
@@ -239,7 +261,7 @@ async function openTemplate(id: string) {
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective">
-    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
+    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announcement = $event" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
       <EditorCanvas :dialog-open="downloadOpen || fontsOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
@@ -251,5 +273,15 @@ async function openTemplate(id: string) {
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <ClearingNotice :storage="storage" />
-  <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>
+  <div class="visually-hidden" :aria-live="downloadOpen ? undefined : 'polite'">
+    <span>{{ announcement }}</span>
+    <span>{{ historyError?.message }}</span>
+    <span>{{ activeFailure?.message }}</span>
+  </div>
+  <div id="dialogs">
+    <DownloadDialog v-if="downloadOpen" @close="closeDownload">
+      <!-- Autosave can finish while the rest of the editor is inert. -->
+      <span class="visually-hidden">{{ announcement }}</span>
+    </DownloadDialog>
+  </div>
 </template>

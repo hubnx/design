@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
@@ -11,6 +11,7 @@ import type { ViewController } from './view.ts'
 import FontFileButton from './FontFileButton.vue'
 
 const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
+const emit = defineEmits<{ announce: [message: string] }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
 const tools = ['Text', 'Uploads', 'Colours'] as const
@@ -19,14 +20,42 @@ type Tool = typeof panels[number]
 const openPanel = computed(() => props.view.isFolded('left') ? null : panels.find(panel => panel === props.view.panel) ?? null)
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
+const doneButton = useTemplateRef<HTMLButtonElement>('doneButton')
+const editButton = useTemplateRef<HTMLButtonElement>('editButton')
 type ToolAction = 'place' | 'toggle'
-type BarAction = { action: 'edit'; id: string } | { action: 'commit' }
+type BarAction = { action: 'edit'; id: string } | { action: 'commit' } | { action: 'replace'; id: string; text: string }
 type Point = { x: number; y: number }
 const panelError = ref<{ action: ToolAction; point?: Point; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
 const design = ref(0)
 // What failed, or is under way, is about its own design: a layer of the next one can have the same id.
 onUnmounted(editor.onEditorEvent('graph:replaced', () => { design.value++; panelError.value = null; barError.value = null }))
+
+watch([panelError, barError], ([panel, bar]) => emit('announce', (panel ?? bar)?.message ?? ''))
+
+// Native fields expose both the layer name and the current text, including inside groups.
+const textLayers = computed(() => {
+  void editor.state.sceneVersion
+  return editor.graph.flattenTree(editor.state.currentPageId)
+    .filter(({ node }) => node.type === 'TEXT' && !isLocked(editor, node.id))
+})
+
+// Canvas typing uses a temporary input outside the app. Give it a name and a way
+// out even in lists, where the engine normally consumes Tab for indentation.
+watch(() => editor.state.editingTextId, id => {
+  if (!id || typeof document === 'undefined') return
+  const input = document.querySelector<HTMLTextAreaElement>('[data-canvas-text-input]')
+  if (!input) return
+  input.removeAttribute('aria-hidden')
+  input.setAttribute('aria-label', editor.graph.getNode(id)?.name || 'Editing text')
+  input.addEventListener('keydown', event => {
+    if (event.isComposing || (event.key !== 'Tab' && event.key !== 'Escape')) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (event.key === 'Tab') doneButton.value?.focus()
+    else runBarAction({ action: 'commit' })
+  }, { capture: true })
+}, { flush: 'post' })
 
 const textToolActive = computed(() => editor.state.activeTool === 'TEXT')
 const editingText = computed(() => Boolean(editor.state.editingTextId))
@@ -66,16 +95,18 @@ function runBarAction(request: BarAction) {
   const { action } = request
   barError.value = null
   try {
-    if (action === 'commit') editor.commitTextEdit()
-    else if (!isLocked(editor, request.id)) {
-      editor.setTool('SELECT') // with the Text tool, the next click in the text would add another
-      editor.startTextEditing(request.id)
-      // The engine can decline without an error, as for lettering on a path whose font is missing.
-      if (editor.state.editingTextId !== request.id) throw new Error('The text did not open')
+    if (action === 'commit') {
+      editor.commitTextEdit()
+      nextTick(() => {
+        if (document.activeElement === document.body) (editButton.value ?? buttons.value?.[0])?.focus()
+      })
+    } else if (!isLocked(editor, request.id)) {
+      if (action === 'edit') editor.startTextEditing(request.id)
+      else editor.updateNodeWithUndo(request.id, { text: request.text }, 'Edit text')
     }
   } catch (error) {
     console.error('design.easy.text_edit_failed', action, error)
-    barError.value = { request, message: action === 'commit' ? 'Couldn’t finish text editing.' : 'Couldn’t open text for editing.' }
+    barError.value = { request, message: action === 'edit' ? 'Couldn’t open text for editing.' : 'Couldn’t finish text editing.' }
   }
 }
 </script>
@@ -84,7 +115,7 @@ function runBarAction(request: BarAction) {
   <div id="left-panel" class="easy-left">
     <nav class="easy-rail" aria-label="Tools">
       <button v-for="tool in tools" ref="buttons" :key="tool" type="button" class="rail-tool" :class="{ active: openPanel === tool }"
-        :aria-pressed="openPanel === tool" :aria-controls="`easy-${tool.toLowerCase()}-panel`" :title="tool" @click="togglePanel(tool)">
+        :aria-pressed="openPanel === tool" :aria-controls="openPanel === tool ? `easy-${tool.toLowerCase()}-panel` : undefined" :title="tool" @click="togglePanel(tool)">
         <svg class="icon-rail" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path v-if="tool === 'Text'" d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6" />
           <path v-else-if="tool === 'Uploads'" d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -109,7 +140,13 @@ function runBarAction(request: BarAction) {
         </button>
         <p class="panel-hint">{{ textToolActive ? 'Click or tap the canvas to place text.' : 'Click or tap text on the canvas to edit it.' }}</p>
         <FontFileButton />
-        <div v-if="panelError" class="inline-error" role="alert">
+        <!-- A repaint must not overwrite typing before the field's change event. -->
+        <label v-for="{ node } in textLayers" :key="node.id" v-memo="[node.name, node.text]" class="text-layer">
+          {{ node.name || 'Text' }}
+          <textarea :value="node.text" @focus="editingText && runBarAction({ action: 'commit' })"
+            @change="runBarAction({ action: 'replace', id: node.id, text: ($event.target as HTMLTextAreaElement).value })"></textarea>
+        </label>
+        <div v-if="panelError" class="inline-error">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ panelError.message }}</span>
           <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action, panelError.point)">Retry</button>
@@ -125,11 +162,11 @@ function runBarAction(request: BarAction) {
     <LayersButton :model-value="openPanel === 'Layers'" @update:model-value="togglePanel('Layers')" />
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
-      <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>
+      <button ref="doneButton" type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>
     </template>
     <template v-else-if="selectedText">
       <span class="selection-label">{{ selectedText.name || 'Text' }}</span>
-      <button v-if="settings" type="button" class="button-secondary" :disabled="!canvasReady" @click="editText(selectedText.id)">Edit text</button>
+      <button v-if="settings" ref="editButton" type="button" class="button-secondary" :disabled="!canvasReady" @click="editText(selectedText.id)">Edit text</button>
     </template>
     <template v-else-if="selectedCount > 0">
       <span class="selection-label">{{ selectedCount === 1 ? (selectedNode?.name || 'Selected layer') : `${selectedCount} layers selected` }}</span>
@@ -141,7 +178,7 @@ function runBarAction(request: BarAction) {
     <span v-if="selectedLocked" class="selection-hint">Locked</span>
     <EasySettings v-if="settings" :key="`${design} ${selectedNode?.id}`" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
     <SelectionActions />
-    <div v-if="barError" class="inline-error" role="alert">
+    <div v-if="barError" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ barError.message }}</span>
       <button type="button" class="button-quiet" :disabled="!canvasReady" @click="runBarAction(barError.request)">Retry</button>

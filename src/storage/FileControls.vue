@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
+const emit = defineEmits<{ announce: [message: string] }>()
+const saveLabels = { saving: 'Saving…', saved: 'Saved', unsaved: 'Unsaved changes', idle: '', error: '' }
+watch(() => {
+  const { status, saveError, openError, exportErrors, notice } = props.storage.state
+  return [saveLabels[status], saveError, openError, exportErrors.map(e => e.message).join(" "), notice].filter(Boolean).join(' ')
+}, message => emit('announce', message))
+
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 
 const disabled = computed(() => props.storage.state.phase !== 'ready')
@@ -29,9 +36,17 @@ function onFileChange(event: Event) {
   if (file) void props.storage.openFile(file)
 }
 
+async function saveAsFile() {
+  emit('announce', '')
+  if (await props.storage.saveAsFile()) {
+    emit('announce', window.showSaveFilePicker ? 'File saved.' : 'Download started.')
+  }
+}
+
 function onKeydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
     event.preventDefault()
+    if ((event.target as Element | null)?.closest('dialog')) return
     if (!disabled.value) void props.storage.saveNow()
   }
 }
@@ -54,26 +69,24 @@ onUnmounted(() => {
       @input="storage.setTitle(($event.target as HTMLInputElement).value)" @blur="storage.commitTitle()"
       @keydown.enter="($event.target as HTMLInputElement).blur()">
     <span v-if="storage.state.phase === 'loading'" class="save-status" role="status">Opening…</span>
-    <span v-else-if="storage.state.status === 'saved'" class="save-status saved" role="status">
-      <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
-      <span>Saved in this browser</span>
+    <span v-else-if="saveLabels[storage.state.status]" class="save-status" :class="{ saved: storage.state.status === 'saved' }">
+      <svg v-if="storage.state.status === 'saved'" class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+      <span>{{ storage.state.status === 'saved' ? 'Saved in this browser' : saveLabels[storage.state.status] }}</span>
     </span>
-    <span v-else-if="storage.state.status === 'saving'" class="save-status" role="status">Saving…</span>
-    <span v-else-if="storage.state.status === 'unsaved'" class="save-status" role="status">Unsaved changes</span>
-    <span v-for="alert in alerts" :key="alert.key" class="inline-error" role="alert">
+    <span v-for="alert in alerts" :key="alert.key" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ alert.message }}</span>
       <button type="button" class="button-quiet" @click="alert.act()">{{ alert.label }}</button>
       <button v-if="alert.dismiss" type="button" class="button-quiet" @click="alert.dismiss()">Dismiss</button>
     </span>
-    <span v-if="storage.state.notice" class="notice-group" role="status">
+    <span v-if="storage.state.notice" class="notice-group">
       <span class="save-notice">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01" /></svg>
         <span>{{ storage.state.notice }}</span>
       </span>
       <button type="button" class="button-quiet" @click="storage.dismissNotice()">Dismiss</button>
     </span>
-    <input ref="fileInput" type="file" :accept="OPEN_FILE_ACCEPT" :disabled="cannotOpen" hidden @change="onFileChange">
+    <input ref="fileInput" type="file" aria-label="Open design" :accept="OPEN_FILE_ACCEPT" :disabled="cannotOpen" hidden @change="onFileChange">
     <button type="button" class="button-secondary" :disabled="cannotOpen" @click="pickFile">Open</button>
     <button type="button" class="button-secondary" :disabled="disabled" @click="storage.saveAsFile()">Save as file</button>
   </div>

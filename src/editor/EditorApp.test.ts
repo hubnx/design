@@ -38,7 +38,7 @@ const editor = vi.hoisted(() => ({
     pencilState: null
     hostRestrictions: { readOnly: boolean }
   },
-  graph: { closest: () => undefined, getNode: () => undefined },
+  graph: { flattenTree: () => [], getNode: () => undefined, closest: () => undefined },
   runTextEditStep: (change: () => void) => change(),
   flushNudge: () => {},
   undo: {
@@ -324,7 +324,7 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   await nextTick()
 
   expect(errorSpy).toHaveBeenCalledWith('design.history.undo_failed', expect.any(Error))
-  const alert = findAll(root, (node) => node.role === 'alert')[0]!
+  const alert = findAll(root, (node) => node.class === 'inline-error')[0]!
   expect(textContent(alert)).toContain('Couldn’t undo that step.')
   const retry = findAll(alert, (node) => node.tag === 'button' && textContent(node) === 'Retry')[0]!
   ;(retry.onClick as () => void)()
@@ -475,7 +475,7 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
   onTestFinished(() => missing.app.unmount())
   missing.ready()
   await vi.waitFor(() => expect(missing.error()).toMatch(/wasn’t found/i), { timeout: 10_000 })
-  expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
+  expect(findAll(missing.root, (node) => node.class === 'shell-alert' && textContent(node).includes('Retry'))).toHaveLength(1)
 })
 
 // Loaded with the file, outside any test's time limit: on a busy Mac the engine alone takes most of a minute.
@@ -648,6 +648,29 @@ test('words added in Easy view land on top of the design where they are clicked,
   await nextTick()
   expect(editor.graph.getChildren(design.id)).toEqual([title])
   expect(button('Undo').disabled).toBe(true)
+})
+
+test('canvas typing exposes the layer name and Tab moves to Done before the engine can indent', async () => {
+  const { editor, page, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Bake sale' })
+  const input = Object.assign(new EventTarget(), { removeAttribute: vi.fn(), setAttribute: vi.fn() })
+  vi.stubGlobal('document', { querySelector: () => input })
+  editor.startTextEditing(title.id)
+  await nextTick()
+  expect(input.removeAttribute).toHaveBeenCalledWith('aria-hidden')
+  expect(input.setAttribute).toHaveBeenCalledWith('aria-label', 'Headline')
+  const done = button('Done')
+  done.focus = vi.fn()
+  const tab = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab' })
+  input.dispatchEvent(tab)
+  expect(tab.defaultPrevented).toBe(true)
+  expect(done.focus).toHaveBeenCalledOnce()
+})
+
+test('the canvas leaves Tab and Shift+Tab to the browser even before a control has focus', async () => {
+  const { ignore } = await mountWithText()
+  for (const shiftKey of [false, true]) expect(ignore({ key: 'Tab', shiftKey } as KeyboardEvent)).toBe(true)
+  expect(ignore({ key: 'Enter', target: { tagName: 'A' } } as unknown as KeyboardEvent)).toBe(true)
 })
 
 test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {

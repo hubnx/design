@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { LicensesPlaceholder, renderLicenses, shippedPackages } from '@hubnx/web-parts/licenses'
 import { otherApps, type AppSlug } from '@hubnx/web-parts/more-from-hub-nexus'
 import { createServer } from 'vite'
+import { compileTemplate } from 'vue/compiler-sfc'
 import { beforeAll, expect, test } from 'vitest'
 import config, { noticesAtSource } from '../vite.config.ts'
 import { JOBS } from './jobs.ts'
@@ -63,7 +64,31 @@ test('the start page shows every job without a script: the picture its gallery o
   }
 })
 
-test('each job keeps its first main link for the editor', () => {
+test('start Tab order runs from home through the jobs and blank size to the footer', () => {
+  const order: string[] = []
+  compileTemplate({
+    source: pages.start, filename: 'index.html', id: 'start',
+    compilerOptions: { nodeTransforms: [node => {
+      if (!('tag' in node)) return
+      const attributes = Object.fromEntries(node.props.flatMap(prop =>
+        'value' in prop ? [[prop.name, prop.value?.content ?? '']] : []))
+      expect(attributes).not.toHaveProperty('tabindex')
+      if ('disabled' in attributes || 'hidden' in attributes) return
+      if (attributes['aria-label'] === 'Design jobs') order.push('Design jobs')
+      if (node.tag === 'a') order.push(attributes.href)
+      if (node.tag === 'input') order.push(attributes.name)
+      if (node.tag === 'button') order.push(node.children[0]?.loc.source)
+    }] },
+  })
+  expect(order).toEqual(['/', 'Design jobs', ...JOBS.map(job => job.path), 'w', 'h', 'Create design', 'Open',
+    ...[...pages.start!.matchAll(/<a [^>]*href="(https:[^"]+)"/g)].map(link => link[1]),
+    ...information.map(slug => `/${slug}/`)])
+  expect(pages.start.match(/aria-live="polite"/g)).toHaveLength(1)
+  expect(pages.start!.split('</form>')[0]).not.toContain('role="alert"')
+})
+
+test('the first nav still takes the jobs and each job keeps its first main link for the editor', () => {
+  expect(pages.start.match(/<nav[^>]*>/)?.[0]).toMatch(/^<nav\b[^>]*aria-label="Design jobs"/)
   for (const { slug } of JOBS) {
     const firstLink = pages[slug].match(/<main\b.*?(<a\b[^>]*>)/s)?.[1]
     expect(firstLink, slug).toContain(`href="/editor/?job=${slug}"`)

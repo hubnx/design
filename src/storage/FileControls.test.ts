@@ -120,7 +120,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   state.saveError = 'Changes haven’t been saved in this browser.'
   state.exportErrors = [{ id: 7, message: 'Couldn’t save “Flyer” as a file. Try again.' }]
   await nextTick()
-  const alerts = findAll(root, (n) => n.role === 'alert')
+  const alerts = findAll(root, (n) => n.class === 'inline-error')
   expect(alerts).toHaveLength(2)
   expect(textContent(alerts[1])).toContain('Couldn’t save “Flyer” as a file. Try again.')
   const alert = alerts[0]!

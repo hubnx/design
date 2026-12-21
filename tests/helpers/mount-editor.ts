@@ -1,4 +1,4 @@
-import { createRenderer } from 'vue'
+import { createRenderer, markRaw } from 'vue'
 import { onTestFinished, vi } from 'vitest'
 import EditorApp from '../../src/editor/EditorApp.vue'
 
@@ -20,26 +20,38 @@ vi.mock('../../src/engine/index.ts', async () => {
   return { createDesignEditor, provideEditor: vi.fn(), loadTemplateIntoGraph: load, useEditor,
     useSelectionState: () => ({ selectedNode: ref(null), selectedCount: ref(0) }),
     downloadDimensions: () => ({ width: 1, height: 1 }),
-    isRaster: () => false, openFigBytes: vi.fn(), serializeDocument: vi.fn(), hasOpenPath: () => false, keepOpenText: vi.fn(),
+    isRaster: () => true, exportDesign: vi.fn(), keepOpenPath: vi.fn(), openFigBytes: vi.fn(), serializeDocument: vi.fn(), hasOpenPath: () => false, keepOpenText: vi.fn(),
     useEditorKeyboard: vi.fn(), CanvasRoot, CanvasSurface: 'canvas-surface' }
 })
 
 // Vue can mount the shell without a browser. Keep the canvas events and a small tree, so the alert's text can be read.
-type Element = { [key: string]: unknown }
+export type Element = { [key: string]: unknown }
 export function mountEditor(search: string) {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search } }))
   const canvas: Element = { children: [] }
-  let alert: Element | undefined
+  const root: Element = {}
+  const tree = (node: Element = root): Element[] => [node, ...kids(node).flatMap(tree)]
+  const byTag = (tag: string) => tree().filter(node => node.tag === tag)
   const kids = (element: Element) => (element.children ??= []) as Element[]
   const text = (element?: Element): string =>
     element ? String(element.text ?? '') + kids(element).map(text).join('') : ''
   const renderer = createRenderer<Element, Element>({
-    createElement: (tag) => tag === 'canvas-root' ? canvas
-      : { addEventListener() {}, removeEventListener() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
-    patchProp(element, key, _, value) {
-      if (key === 'role' && value === 'alert') alert = element
-      element[key] = value
+    createElement(tag) {
+      if (tag === 'canvas-root') return canvas
+      const element: Element = { tag, addEventListener() {}, removeEventListener() {}, focus: vi.fn(),
+        getBoundingClientRect: () => ({ left: 0, top: 0 }) }
+      if (tag === 'select') element.options = kids(element)
+      if (tag === 'dialog') {
+        element.showModal = () => { element.open = true }
+        element.close = (value = '') => {
+          element.open = false
+          element.returnValue = value
+          ;(element.onClose as () => void)()
+        }
+      }
+      return markRaw(element)
     },
+    patchProp(element, key, _, value) { element[key] = value },
     setElementText(element, value) { element.text = value },
     createText: (value) => ({ text: value }), createComment: () => ({}),
     setText(node, value) { node.text = value },
@@ -56,11 +68,13 @@ export function mountEditor(search: string) {
     },
   })
   const app = renderer.createApp(EditorApp)
-  app.mount({})
+  app.mount(root)
   onTestFinished(() => {
     app.unmount()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
-  return { failed: canvas.onFailed as (error: unknown) => void, ready: canvas.onReady as () => void, error: () => text(alert) }
+  const live = () => tree().filter(node => node['aria-live'] === 'polite')
+  return { failed: canvas.onFailed as (error: unknown) => void, ready: canvas.onReady as () => void,
+    error: () => text(live()[0]), live, byTag, tree, text }
 }

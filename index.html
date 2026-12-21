@@ -10,21 +10,21 @@
       <h1>What are you making?</h1>
       <p class="lede">A free design app in your browser. No account, and no watermark on any download.</p>
       <nav class="card-grid" aria-label="Design jobs"><!--jobs--></nav>
-      <form action="/editor/" method="get" aria-labelledby="blank-size" novalidate>
+      <form action="/editor/" method="get" aria-labelledby="blank-size" aria-live="polite" novalidate>
         <h2 id="blank-size">Blank size</h2>
         <div class="field">
           <label>Width
             <input type="number" name="w" required min="1" step="1" aria-describedby="width-error" />
             <span>px</span>
           </label>
-          <div id="width-error" role="alert"></div>
+          <div id="width-error" class="field-error"></div>
         </div>
         <div class="field">
           <label>Height
             <input type="number" name="h" required min="1" step="1" aria-describedby="height-error" />
             <span>px</span>
           </label>
-          <div id="height-error" role="alert"></div>
+          <div id="height-error" class="field-error"></div>
         </div>
         <button type="submit">Create design</button>
       </form>
