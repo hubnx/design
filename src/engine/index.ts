@@ -17,6 +17,7 @@ export { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serial
 export { FigTooLargeError, MAX_IMPORT_BYTES } from '../open-formats.ts'
 export { MEMORY_BUDGET_BYTES, measureDocumentMemory } from './memory-budget.ts'
 export { blankPageNotice, readAsFig, type OpenableFile } from './open-file.ts'
+export { availableFontFamilies, findMissingFonts, replaceMissingFont, replaceAllMissingFonts } from './missing-fonts.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
 export type { TemplateTree } from './template-tree.ts'
