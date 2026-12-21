@@ -1,0 +1,172 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { findTextMatches, focusTextMatch, replaceTextMatches, useEditor } from '../engine/index.ts'
+
+const editor = useEditor()
+const opener = useTemplateRef<HTMLButtonElement>('opener')
+const dialog = useTemplateRef<HTMLDialogElement>('dialog')
+const field = useTemplateRef<HTMLInputElement>('field')
+const open = ref(false)
+const query = ref('')
+const replacement = ref('')
+const matchCase = ref(false)
+const wholeWord = ref(false)
+const allPages = ref(false)
+const index = ref(0)
+const status = ref('')
+
+const matches = computed(() => {
+  if (!open.value || !query.value) return []
+  void editor.state.sceneVersion
+  return findTextMatches(editor.graph, query.value, {
+    pageId: allPages.value ? undefined : editor.state.currentPageId,
+    matchCase: matchCase.value, wholeWord: wholeWord.value,
+  })
+})
+const current = computed(() => matches.value[index.value])
+
+watch(matches, results => {
+  if (index.value >= results.length) index.value = 0
+})
+watch([open, query, matchCase, wholeWord, allPages], () => {
+  index.value = 0
+  return navigate(0)
+})
+
+function navigate(step: number) {
+  status.value = ''
+  const count = matches.value.length
+  if (!count) return
+  index.value = (index.value + step + count) % count
+  return focusTextMatch(editor, matches.value[index.value]!)
+}
+
+function replace(action: 'Replace' | 'Replace all') {
+  const targets = action === 'Replace' ? [current.value!] : matches.value
+  const { replaced, skippedLocked } = replaceTextMatches(editor, targets, replacement.value, action)
+  if (action === 'Replace') {
+    // A case change can leave a match inside the replacement. Advance past it.
+    const target = targets[0]!
+    const end = target.start + replacement.value.length
+    while (current.value?.nodeId === target.nodeId && current.value.start < end) index.value++
+    return navigate(0)
+  }
+  status.value = `Replaced ${replaced}.`
+  if (skippedLocked) {
+    const layers = new Set(targets.filter(match => match.locked).map(match => match.nodeId)).size || skippedLocked
+    status.value += ` ${layers} locked layer${layers === 1 ? '' : 's'} skipped.`
+  }
+}
+
+function show() {
+  if (!open.value) {
+    open.value = true
+    dialog.value!.show()
+  }
+  field.value!.focus()
+  field.value!.select()
+}
+
+function close() {
+  open.value = false
+  status.value = ''
+  dialog.value!.close()
+  opener.value!.focus()
+}
+
+function keydown(event: KeyboardEvent) {
+  if ((event.target as Element)?.closest?.('dialog:modal')) return
+  if (event.key === 'Escape' && open.value) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    close()
+  } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    event.stopPropagation()
+    show()
+  }
+}
+
+onMounted(() => window.addEventListener?.('keydown', keydown, { capture: true }))
+onUnmounted(() => window.removeEventListener?.('keydown', keydown, { capture: true }))
+</script>
+
+<template>
+  <div class="toolbar-group">
+    <button ref="opener" class="icon-button" aria-label="Find and replace" title="Find and replace (Ctrl/⌘+F)"
+      aria-haspopup="dialog" aria-keyshortcuts="Control+F Meta+F" @click="show">
+      <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+    </button>
+    <dialog ref="dialog" role="dialog" aria-labelledby="find-title">
+      <div class="panel-header">
+        <h2 id="find-title">Find and replace</h2>
+        <button class="icon-button" aria-label="Close" title="Close (Esc)" @click="close">
+          <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="panel-body">
+        <label>Find
+          <input ref="field" v-model="query" class="title-field" autofocus
+            @keydown.enter.prevent="navigate($event.shiftKey ? -1 : 1)">
+        </label>
+        <div class="row">
+          <output>{{ current ? `${index + 1} of ${matches.length}` : 'No matches' }}{{ current?.locked ? ' · Locked' : '' }}</output>
+          <button class="icon-button" aria-label="Previous" title="Previous (Shift+Enter)" :disabled="!current" @click="navigate(-1)">
+            <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+          </button>
+          <button class="icon-button" aria-label="Next" title="Next (Enter)" :disabled="!current" @click="navigate(1)">
+            <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        </div>
+        <label>Replace
+          <input v-model="replacement" class="title-field">
+        </label>
+        <div class="row options">
+          <label><input v-model="matchCase" type="checkbox"> Match case</label>
+          <label><input v-model="wholeWord" type="checkbox"> Whole word</label>
+          <label><input v-model="allPages" type="checkbox"> All pages</label>
+        </div>
+        <div class="row">
+          <button class="button-secondary" :disabled="!current || current.locked" @click="replace('Replace')">Replace</button>
+          <button class="button-secondary" :disabled="!current" @click="replace('Replace all')">Replace all</button>
+        </div>
+        <div role="status">{{ status }}</div>
+      </div>
+    </dialog>
+  </div>
+</template>
+
+<style scoped>
+dialog {
+  position: fixed; z-index: 1; inset: calc(var(--height-topbar) + var(--space-2)) var(--gutter-dialog) auto auto;
+  width: min(var(--width-dock) + var(--width-card-min), 100% - 2 * var(--gutter-dialog));
+  max-height: calc(100dvh - var(--height-topbar) - var(--space-8)); overflow: auto;
+  box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: var(--radius-panel);
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow);
+}
+/* The toolbar can wrap to several rows on a phone. */
+@supports (top: anchor(bottom)) {
+  :global(.topbar) { anchor-name: --find-topbar; }
+  dialog {
+    top: calc(anchor(--find-topbar bottom) + var(--space-2));
+    max-height: calc(100dvh - anchor-size(--find-topbar height) - var(--space-8));
+  }
+}
+svg { fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
+label { display: grid; gap: var(--space-1); }
+.title-field { width: 100%; box-sizing: border-box; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-2); }
+output { margin-right: auto; font-variant-numeric: var(--font-numeric); }
+.options { justify-content: space-between; }
+.options label { display: flex; align-items: center; min-height: var(--touch-min); gap: var(--space-2); }
+input[type=checkbox] {
+  appearance: none; width: var(--space-4); height: var(--space-4); margin: 0; border-radius: var(--space-1);
+  background: var(--page); border: var(--stroke-width) solid var(--edge);
+}
+input:checked { background: var(--accent); border-color: var(--accent); }
+input:checked::after {
+  content: ''; display: block; width: var(--space-1); height: var(--space-2); margin: auto;
+  border: solid var(--on-accent); border-width: 0 var(--focus-ring-width) var(--focus-ring-width) 0; transform: rotate(45deg);
+}
+[role=status]:empty { margin-top: calc(-1 * var(--space-3)); }
+</style>

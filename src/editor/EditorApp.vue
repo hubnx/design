@@ -12,6 +12,7 @@ import { createAutosaveController } from '../storage/autosave.ts'
 import DesignerControls from './DesignerControls.vue'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
+import FindReplace from './FindReplace.vue'
 import MemoryMeter from './MemoryMeter.vue'
 import MissingFonts from './MissingFonts.vue'
 import { parseEditorLaunch } from './route.ts'
@@ -241,6 +242,7 @@ async function openTemplate(id: string) {
           <button type="button" class="button-quiet" @click="runHistory(historyError.action)">Retry</button>
         </span>
       </div>
+      <FindReplace v-if="editable" />
       <div class="toolbar-group toolbar-actions">
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
