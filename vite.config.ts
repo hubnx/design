@@ -2,10 +2,12 @@
 import { execFileSync } from 'node:child_process'
 import { hash } from 'node:crypto'
 import { globSync, readdirSync, readFileSync } from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig, runnerImport, type Plugin } from 'vite'
+import { defineConfig, runnerImport, type Plugin, type ViteDevServer } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
+import { renderThumbnails } from './scripts/render-template-thumbnails.ts'
 import { JOBS, getJob } from './src/jobs.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
@@ -13,6 +15,7 @@ import { startContent } from './src/pages/start-content.ts'
 import { templateTree } from './src/engine/template-tree.ts'
 import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
+import { templatePath } from './src/templates/paths.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
@@ -32,30 +35,69 @@ export const noticesAtSource = () => {
   return Object.fromEntries(files.map((name) => [name.slice(0, -4).replace('__', '/'), readFileSync(folder + name, 'utf8')]))
 }
 
-function readMetadata() {
-  return Object.fromEntries(globSync('templates/**/*.jsx').map(file =>
-    ['/' + file.replaceAll('\\', '/'), parseTemplateMeta(readFileSync(file, 'utf8'))]))
+function readMetadata(root = page('.')) {
+  const entries: Record<string, ReturnType<typeof parseTemplateMeta>> = {}
+  const files: string[] = []
+  const warnings: string[] = []
+  for (const file of globSync('templates/**/*.jsx', { cwd: root })) {
+    const path = '/' + file.replaceAll('\\', '/')
+    files.push(path)
+    try {
+      templatePath(path.slice('/templates/'.length))
+      entries[path] = parseTemplateMeta(readFileSync(join(root, file), 'utf8'))
+    } catch (error) {
+      warnings.push(`design.template.skipped: ${file}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return { entries, files, warnings }
 }
 
-let metadata: ReturnType<typeof readMetadata> | undefined
-const templateMetadata: Plugin = {
-  name: 'design-template-metadata',
-  resolveId(id) {
-    if (id === 'virtual:template-meta') return '\0' + id
-  },
-  load(id) {
-    if (id !== '\0virtual:template-meta') return
-    metadata ??= readMetadata()
-    for (const path of Object.keys(metadata)) this.addWatchFile(page('.' + path))
-    return `export default ${JSON.stringify(metadata)}`
-  },
-  watchChange(file) {
-    if (file.endsWith('.jsx')) {
+const isTemplateFile = (root: string, file: string) => {
+  const rel = relative(join(root, 'templates'), file)
+  return !rel.startsWith('..') && !isAbsolute(rel) && rel.endsWith('.jsx')
+}
+
+export function createTemplateMetadataPlugin(
+  options: { root?: string; refreshThumbnails?: (root: string) => Promise<unknown> } = {},
+): Plugin {
+  let root = options.root ?? page('.')
+  let metadata: ReturnType<typeof readMetadata> | undefined
+  let devServer: ViteDevServer | undefined
+  let refresh = Promise.resolve()
+  const refreshThumbnails = options.refreshThumbnails ?? ((dir: string) => renderThumbnails(dir))
+  return {
+    name: 'design-template-metadata',
+    configResolved(config) {
+      if (!options.root) root = config.root
+    },
+    configureServer(server) {
+      if (!server.config.server.middlewareMode) devServer = server
+    },
+    resolveId(id) {
+      if (id === 'virtual:template-meta') return '\0' + id
+    },
+    load(id) {
+      if (id !== '\0virtual:template-meta') return
+      metadata ??= readMetadata(root)
+      for (const path of metadata.files) this.addWatchFile(join(root, path.slice(1)))
+      for (const warning of metadata.warnings) this.warn(warning)
+      return `export default ${JSON.stringify(metadata.entries)}`
+    },
+    async watchChange(file) {
+      if (!isTemplateFile(root, file)) return
       metadata = undefined
       catalogue = undefined
-    }
-  },
+      if (!devServer || (this.environment && this.environment.name !== 'client')) return
+      const mod = devServer.moduleGraph.getModuleById('\0virtual:template-meta')
+      if (mod) devServer.moduleGraph.invalidateModule(mod)
+      refresh = refresh.then(() => refreshThumbnails(root), () => refreshThumbnails(root))
+        .catch((error) => { console.error('design.thumbnail.failed', file, error) })
+      await refresh
+    },
+  }
 }
+
+const templateMetadata = createTemplateMetadataPlugin()
 
 // `/templates/x.jsx?tree` is the template as a plain tree, built here in Node: the browser never turns JSX text into
 // a tree itself, because that runs `new Function`, which the site's content policy refuses (src/engine/template-tree.ts).

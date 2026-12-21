@@ -1,4 +1,4 @@
-import { headlessRenderer, headlessRenderNodes } from '@open-pencil/core/io/formats/raster'
+import { exportBounds, headlessRenderer, headlessRenderNodes } from '@open-pencil/core/io/formats/raster'
 import { computeAllLayouts, installTextMeasurer } from '@open-pencil/core/layout'
 import { installTextInkMeasurer, prepareGraphFonts } from '@open-pencil/core/text'
 import { SceneGraph } from '@open-pencil/scene-graph'
@@ -20,7 +20,11 @@ export async function renderTemplateThumbnail(source: string): Promise<Uint8Arra
   const { changed, issues } = await prepareGraphFonts(graph, ids)
   if (issues.length) throw new Error(`Missing fonts for ${root.name}: ${issues.map((face) => face.family).join(', ')}`)
   if (changed) computeAllLayouts(graph, page.id)
-  const scale = Math.min(1, 480 / Math.max(root.width, root.height))
+  const bounds = exportBounds(graph, ids, true)
+  const longest = bounds ? Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) : 0
+  if (!(longest > 0)) throw new Error(`Could not render thumbnail for ${root.name}`)
+  let scale = Math.min(1, 480 / longest)
+  if (Math.ceil(longest * scale) > 480) scale *= 1 - Number.EPSILON
   const render = (format: 'WEBP' | 'PNG') =>
     headlessRenderNodes(graph, page.id, ids, { scale, format, quality: 82, useAbsoluteBounds: true })
   const bytes = await render('WEBP') ?? await render('PNG')

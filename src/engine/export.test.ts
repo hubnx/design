@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createEditor } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
@@ -300,4 +301,65 @@ test('selecting a frame and its child clears only the selected root', async () =
   expect(data).not.toContain('#FF0000')
   expect(data).toContain('<rect')
   expect(data).toContain('fill="#0000FF"')
+})
+
+test('missing pictures in hidden layers block .fig and missing vector-region pictures block exports', async () => {
+  const { editor, graph, frame } = design()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const hidden = graph.createNode('RECTANGLE', frame.id, {
+    name: 'Hidden photo', visible: false, fills: [{ ...ink, type: 'IMAGE', imageHash: 'lost-hidden' }],
+  })
+  await exportDesign(editor, { format: 'png', scope: 'page' })
+  await expect(exportDesign(editor, { format: 'fig', scope: 'document' })).rejects.toThrow(/Hidden photo/)
+  graph.deleteNode(hidden.id)
+
+  graph.createNode('VECTOR', frame.id, {
+    name: 'Masked emblem',
+    vectorNetwork: {
+      vertices: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }],
+      segments: [
+        { start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        { start: 1, end: 2, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        { start: 2, end: 0, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+      ],
+      regions: [{ windingRule: 'NONZERO', loops: [[0, 1, 2]], fills: [{ ...ink, type: 'IMAGE', imageHash: 'lost-region' }] }],
+    },
+  })
+  await expect(exportDesign(editor, { format: 'png', scope: 'page' })).rejects.toThrow(/Masked emblem/)
+  await expect(exportDesign(editor, { format: 'fig', scope: 'document' })).rejects.toThrow(/Masked emblem/)
+})
+
+test('JPG background matches the export bounds at offset fractional widths without an uncovered edge', async () => {
+  const graph = new SceneGraph()
+  const editor = createEditor({ graph })
+  graph.createNode('FRAME', editor.state.currentPageId, {
+    x: 100, y: 0, width: 100.4, height: 100, fills: [{ ...background, visible: false }],
+  })
+  const size = downloadDimensions(editor, 'page', 3)
+  expect(size).toEqual({ width: 302, height: 300 })
+  const { data } = await exportDesign(editor, { format: 'jpg', scope: 'page', scale: 3 })
+  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(data as Uint8Array)!
+  expect([image.width, image.height]).toEqual([302, 300])
+  const rightMiddle = (150 * image.width + (image.width - 1)) * 4
+  expect([...image.data.slice(rightMiddle, rightMiddle + 4)]).toEqual([255, 255, 255, 255])
+})
+
+test('.fig embedded thumbnail hides layout grids while leaving them on the design', async () => {
+  const graph = new SceneGraph()
+  const editor = createEditor({ graph })
+  const frame = graph.createNode('FRAME', editor.state.currentPageId, {
+    width: 200, height: 100,
+    fills: [{ ...background, color: { r: 1, g: 1, b: 1, a: 1 } }],
+    layoutGrids: [{
+      pattern: 'COLUMNS', count: 1, alignment: 'STRETCH', gutterSize: 0, offset: 0, visible: true, color: background.color,
+    }],
+  })
+  const { data } = await exportDesign(editor, { format: 'fig', scope: 'document' })
+  const thumbnail = execFileSync('python3', [
+    '-c', 'import io, sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read("thumbnail.png"))',
+  ], { input: Buffer.from(data as Uint8Array) })
+  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(new Uint8Array(thumbnail))!
+  const center = (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) * 4
+  expect([...image.data.slice(center, center + 4)]).toEqual([255, 255, 255, 255])
+  expect(frame.layoutGrids[0].visible).toBe(true)
 })

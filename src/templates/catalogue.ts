@@ -8,15 +8,19 @@ export { thumbnailUrl } from './paths.ts'
 
 // Each template as a tree, built from its JSX at build time (vite.config.ts › templateTrees; template-tree.ts says why).
 const trees = import.meta.glob<TemplateTree>('/templates/**/*.jsx', { query: '?tree', import: 'default' })
-const catalogue = Object.entries(trees).map(([path, loadTree]) => ({
-  ...templatePath(path.slice('/templates/'.length)), ...metadata[path], loadTree,
-}))
+const catalogue = Object.entries(trees).flatMap(([path, loadTree]) => {
+  const meta = metadata[path]
+  return meta ? [{ ...templatePath(path.slice('/templates/'.length)), ...meta, loadTree }] : []
+})
 
 export const getTemplate = (id: string) => catalogue.find((template) => template.id === id)
 
 const opening = Object.entries(OPENS_WITH).flatMap(([job, slugs]) => slugs.map((slug) => `${job}/${slug}`))
 const listed = [
-  ...opening.map((id) => getTemplate(id)!),
+  ...opening.flatMap((id) => {
+    const template = getTemplate(id)
+    return template ? [template] : []
+  }),
   ...catalogue.filter(({ id }) => !opening.includes(id) && !UNLISTED.includes(id)),
 ]
 

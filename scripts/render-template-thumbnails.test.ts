@@ -27,6 +27,27 @@ test('skip requires matching content and output, removed sources lose their prev
   expect(existsSync(output)).toBe(false)
 })
 
+test('font and renderer changes invalidate cached thumbnails', async ({ onTestFinished }) => {
+  const root = mkdtempSync(join(tmpdir(), 'design-thumbnails-env-'))
+  onTestFinished(() => rmSync(root, { recursive: true }))
+  mkdirSync(join(root, 'templates/flyer'), { recursive: true })
+  mkdirSync(join(root, 'public/fonts/demo'), { recursive: true })
+  mkdirSync(join(root, 'src/engine'), { recursive: true })
+  const font = join(root, 'public/fonts/demo/Demo.ttf')
+  const renderer = join(root, 'src/engine/node-thumbnails.ts')
+  writeFileSync(join(root, 'templates/flyer/test.jsx'), 'same')
+  writeFileSync(font, 'font-v1')
+  writeFileSync(renderer, 'renderer-v1')
+  const draw = vi.fn(async (source: string) => Buffer.from(source))
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 1, skipped: 0 })
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 0, skipped: 1 })
+  writeFileSync(font, 'font-v2')
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 1, skipped: 0 })
+  writeFileSync(renderer, 'renderer-v2')
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 1, skipped: 0 })
+  expect(draw).toHaveBeenCalledTimes(3)
+})
+
 test('CanvasKit renders a template with local fonts and icons without fetching', async ({ onTestFinished }) => {
   const fetch = vi.fn(() => { throw new Error('Unexpected network request') })
   vi.stubGlobal('fetch', fetch)

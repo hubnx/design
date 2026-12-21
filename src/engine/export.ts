@@ -88,39 +88,65 @@ export function downloadDimensions(editor: Editor, scope: DesignExportOptions['s
 
 class MissingPicture extends Error {}
 
-function checkPictures(graph: Editor['graph'], id: string) {
+function checkPictures(graph: Editor['graph'], id: string, { includeHidden }: { includeHidden: boolean }) {
   const node = graph.getNode(id)!
-  if (!node.visible || !node.opacity) return
-  for (const fill of node.fills) {
-    if (fill.type === 'IMAGE' && paintShows(fill) && (!fill.imageHash || !graph.images.get(fill.imageHash)?.length)) {
+  if (!includeHidden && (!node.visible || !node.opacity)) return
+  const fills = [
+    ...node.fills,
+    ...(node.vectorNetwork?.regions.flatMap(region => region.fills ?? []) ?? []),
+  ]
+  for (const fill of fills) {
+    if (fill.type === 'IMAGE' && (includeHidden || paintShows(fill))
+      && (!fill.imageHash || !graph.images.get(fill.imageHash)?.length)) {
       throw new MissingPicture(`The picture on “${node.name}” is missing. Replace it and try again.`)
     }
   }
-  for (const child of node.childIds) checkPictures(graph, child)
+  for (const child of node.childIds) checkPictures(graph, child, { includeHidden })
+}
+
+// Largest span at `min` whose raster size stays at `pixels`, avoiding an extra uncovered edge pixel.
+function paperSpan(min: number, pixels: number, scale: number) {
+  let span = pixels / scale
+  while (Math.ceil(((min + span) - min) * scale) > pixels) {
+    span -= Math.max(Math.abs(min) + span, 1) * Number.EPSILON
+  }
+  return span
+}
+
+function hideLayoutGrids(graph: Editor['graph']) {
+  const hidden: Array<{ visible: boolean }> = []
+  for (const node of graph.getAllNodes()) {
+    // Empty lists fall back to the original grids on imported layers.
+    for (const grid of node.layoutGrids) {
+      if (grid.visible) {
+        grid.visible = false
+        hidden.push(grid)
+      }
+    }
+  }
+  return hidden
 }
 
 function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequest {
   const { format, scope, fileName, scale = 1 } = options
   if (format === 'fig') {
-    checkPictures(editor.graph, editor.graph.rootId)
+    checkPictures(editor.graph, editor.graph.rootId, { includeHidden: true })
     return { graph: editor.graph, target: { scope: 'document' }, fileName }
   }
 
   const nodeIds = exportLayers(editor, scope)
   if (!nodeIds.length) throw new Error('Nothing to export')
   const graph = exportGraph(editor, nodeIds, options)
-  for (const id of nodeIds) checkPictures(graph, id)
-  for (const node of graph.getAllNodes()) {
-    // Empty lists fall back to the original grids on imported layers.
-    for (const grid of node.layoutGrids) grid.visible = false
-  }
+  for (const id of nodeIds) checkPictures(graph, id, { includeHidden: false })
+  hideLayoutGrids(graph)
   if (format === 'jpg') {
     const bounds = exportBounds(graph, nodeIds)
     if (!bounds) throw new Error('Nothing to export')
     const pageId = editor.state.currentPageId
     const { width, height } = rasterSize(bounds, scale)
     const paper = graph.createNode('RECTANGLE', pageId, {
-      x: bounds.minX, y: bounds.minY, width: width / scale, height: height / scale,
+      x: bounds.minX, y: bounds.minY,
+      width: paperSpan(bounds.minX, width, scale), height: paperSpan(bounds.minY, height, scale),
       fills: [{ type: 'SOLID', color: WHITE, opacity: 1, visible: true }],
     })
     graph.insertChildAt(paper.id, pageId, 0)
@@ -168,7 +194,17 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     function write(quality?: number) {
       const args = raster ? { ...raster, quality } : settings
       return raster || format === 'fig'
-        ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, args, { renderer, canvasKit }))
+        ? withHeadlessExport((renderer, canvasKit) => {
+            if (format !== 'fig') return io.exportContent(format, request, args, { renderer, canvasKit })
+            const renderScene = renderer.renderSceneToCanvas
+            renderer.renderSceneToCanvas = function (canvas, graph, pageId, overlays) {
+              const hidden = hideLayoutGrids(graph)
+              try { return renderScene.call(this, canvas, graph, pageId, overlays) }
+              finally { for (const grid of hidden) grid.visible = true }
+            }
+            return io.exportContent(format, request, args, { renderer, canvasKit })
+              .finally(() => { renderer.renderSceneToCanvas = renderScene })
+          })
         : io.exportContent(format, request, args)
     }
     // The small preview in a .fig can show a picture that Undo brought back only while the file was written, and nothing in
