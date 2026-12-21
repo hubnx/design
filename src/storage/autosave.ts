@@ -317,6 +317,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       })
       return opened ? bytes : null
     } catch (error) {
+      if (error instanceof Error && error.name === 'FigTooLargeError') return refuse('design.open.failed', error, error.message)
       return refuse('design.open.failed', error, error instanceof UnreadableFileError ? CANNOT_OPEN_FILE : 'Couldn’t open this file. Try again.')
     }
   }

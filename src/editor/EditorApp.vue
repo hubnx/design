@@ -12,6 +12,7 @@ import { createAutosaveController } from '../storage/autosave.ts'
 import DesignerControls from './DesignerControls.vue'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
+import MemoryMeter from './MemoryMeter.vue'
 import { parseEditorLaunch } from './route.ts'
 import { createViewController } from './view.ts'
 import './easy.css'
@@ -233,6 +234,7 @@ async function openTemplate(id: string) {
     <span>{{ cannotAdd }}</span>
     <button type="button" class="button-quiet" @click="cannotAdd = ''">Dismiss</button>
   </div>
+  <MemoryMeter />
   <main class="editor-main" :data-view="view.effective">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>

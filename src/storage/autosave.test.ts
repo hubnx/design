@@ -300,6 +300,25 @@ describe('loss-proof saving, Open and Save as file', () => {
     tabB.dispose()
   })
 
+  test('Open explains the 100 MB limit and keeps the original message for corrupt files', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const editor = makeEditor()
+    const original = editor.graph
+    const store = createBrowserStore(createStubIndexedDB().idb)
+    const controller = createAutosaveController(editor, { store, initialTitle: 'Original' })
+    controller.markReady()
+
+    const large = { name: 'large.fig', arrayBuffer: async () => new ArrayBuffer(engine.MAX_IMPORT_BYTES + 1) }
+    expect(await controller.openFile(large)).toBe(false)
+    expect(controller.state.openError).toBe('This file is too large to open in the browser (over 100 MB). Split it into smaller files and try again.')
+    expect(controller.state).toMatchObject({ phase: 'ready', title: 'Original', id: null })
+    expect(editor.graph).toBe(original)
+
+    expect(await controller.openFile(fileFromBytes('broken.fig', new Uint8Array([1, 2, 3])))).toBe(false)
+    expect(controller.state.openError).toBe('Design can’t open this file. Try a valid .fig, SVG, PNG, JPG or WebP file.')
+    controller.dispose()
+  })
+
   test('a corrupt Open leaves the current design and its autosaving running untouched', async () => {
     vi.useFakeTimers()
     const { replaceState } = stubBrowserWindow()

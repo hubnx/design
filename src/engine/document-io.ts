@@ -2,6 +2,7 @@ import type { Editor, EditorUndoStep } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
+import { FigTooLargeError, MAX_IMPORT_BYTES } from './memory-budget.ts'
 import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
@@ -139,6 +140,7 @@ export function guardEdits(editor: Editor) {
 }
 
 export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuffer, options: OpenOptions = {}): Promise<boolean> {
+  if (bytes.byteLength > MAX_IMPORT_BYTES) throw new FigTooLargeError()
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   if (!view.byteLength) throw new UnreadableFileError('This file is empty.')
   // Copy into a tight ArrayBuffer and parse completely before swapping, so corrupt files leave the editor untouched.
