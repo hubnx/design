@@ -10,6 +10,7 @@ import { paintShows } from '@open-pencil/scene-graph/paints'
 import { sizePDFsForPaper } from './pdf-paper.ts'
 import { withoutUnusedPictures } from './prune-images.ts'
 import { drawAlikeEverywhere } from './svg-shapes.ts'
+import { figFontNotice } from './user-fonts.ts'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
 export type DownloadFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'fig'
@@ -184,7 +185,10 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     async function encode(quality?: number) {
       const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, writeFig, true) : write(quality))
       const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
-      return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
+      const messages = [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []]
+      const notice = format === 'fig' && figFontNotice(request.graph)
+      if (notice) messages.push(notice)
+      return { data: content, mimeType, extension, warnings: messages }
     }
 
     let result = await encode(quality)

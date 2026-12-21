@@ -7,6 +7,7 @@ import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
+import FontFileButton from './FontFileButton.vue'
 
 const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
 const editor = useEditor()
@@ -105,6 +106,7 @@ function runBarAction(request: BarAction) {
           {{ textToolActive ? 'Cancel text tool' : 'Add text' }}
         </button>
         <p class="panel-hint">{{ textToolActive ? 'Click or tap the canvas to place text.' : 'Click or tap text on the canvas to edit it.' }}</p>
+        <FontFileButton />
         <div v-if="panelError" class="inline-error" role="alert">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ panelError.message }}</span>

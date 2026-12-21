@@ -33,7 +33,7 @@ const editor = vi.hoisted(() => ({
     pencilState: null
     hostRestrictions: { readOnly: boolean }
   },
-  graph: { closest: () => undefined },
+  graph: { closest: () => undefined, getNode: () => undefined },
   runTextEditStep: (change: () => void) => change(),
   flushNudge: () => {},
   undo: {
@@ -852,4 +852,40 @@ test('a failed text edit’s Retry goes with its design, whose layer ids the nex
   await nextTick()
   expect(error()).toBe('')
   expect(button('Retry')).toBeUndefined()
+})
+
+test('a missing face names the font, offers Open font file and clears when the file is picked', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { editor, root, button } = await mountWithText()
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+  const { graph, page } = engine.createDesignEditor()
+  graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Titillium Web', fontWeight: 900 })
+  editor.replaceGraph(graph)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Titillium Web Black. Font missing.'), { timeout: 10_000 })
+  expect(button('Open font file')).toBeDefined()
+  expect(button('Use fonts on this computer')).toBeUndefined()
+  const input = findAll(root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
+  input.files = [new File([readFileSync('public/fonts/titilliumweb/TitilliumWeb-Black.ttf')], 'renamed.ttf')]
+  await (input.onChange as () => Promise<void>)()
+  await vi.waitFor(() => expect(textContent(root)).not.toContain('Font missing.'), { timeout: 10_000 })
+})
+
+test('the Text panel asks for computer fonts only on a press and lists the result', async () => {
+  const { button, root } = await mountWithText()
+  const fonts = await import('../engine/user-fonts.ts')
+  Object.assign(window, { queryLocalFonts: vi.fn() })
+  const request = vi.spyOn(fonts, 'useComputerFonts').mockImplementation(async () => {
+    fonts.computerFontFamilies.value = ['Example Sans']
+  })
+  onTestFinished(() => { fonts.computerFontFamilies.value = [] })
+  click(button('Text'))
+  await nextTick()
+  expect(request).not.toHaveBeenCalled()
+  click(button('Use fonts on this computer'))
+  await nextTick()
+  expect(request).toHaveBeenCalledOnce()
+  expect(textContent(root)).toContain('Example Sans')
 })

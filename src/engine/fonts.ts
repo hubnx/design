@@ -1,9 +1,9 @@
-// Fonts come only from our own site. OpenPencil asks outside font servers for a family it lacks (Google Fonts,
+// Fonts come from this device or our own site. OpenPencil asks outside font servers for a family it lacks (Google Fonts,
 // Bunny, Fontsource, Fontshare); those calls are turned off, and our OFL families answer instead, offered to the
 // engine's one font manager as a host's installed fonts are. That reaches every path that loads a font (the editor,
 // the JSX renderer, the canvas), where the editor's own loadFont option reached only the editor (Gate 0, check 7).
 // Anything else falls back to the engine's bundled fonts (Inter, Caveat), and Inter stands in for what's left.
-import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS, fontManager, standardFace } from '@open-pencil/core/text'
+import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS, fontManager, standardFace, type HostFontFamily, type HostFontLoader } from '@open-pencil/core/text'
 import { fontCatalogue, type FontFace } from './font-catalogue.ts'
 
 const styleWeights: ReadonlyArray<readonly [RegExp, number]> = [
@@ -64,8 +64,17 @@ export async function loadOurFont(family: string, style: string, read = download
   return (await read(face.file))?.slice(0) ?? null
 }
 
-export function keepFontsOnOurSite(read = download): void {
+export function setFontFamilies(device: HostFontFamily[]): void {
+  const catalogue = new Map(Object.entries(fontCatalogue).map(([family, faces]) => [family, familyFaces(faces)]))
+  for (const { family, faces } of device) {
+    const other = (catalogue.get(family) ?? []).filter(face => !faces.some(item => item.style === face.style))
+    catalogue.set(family, [...faces, ...other])
+  }
+  fontManager.setHostFontCatalog(Array.from(catalogue, ([family, faces]) => ({ family, faces })))
+}
+
+export function keepFontsOnOurSite(read = download, device?: HostFontLoader): void {
   fontManager.setOnlineFontProviders(Object.fromEntries(Object.keys(DEFAULT_WEB_FONT_PROVIDER_SETTINGS).map((id) => [id, false])))
-  fontManager.setHostFontCatalog(Object.entries(fontCatalogue).map(([family, faces]) => ({ family, faces: familyFaces(faces) })))
-  fontManager.setHostFontLoader((family, style) => loadOurFont(family, style, read))
+  setFontFamilies([])
+  fontManager.setHostFontLoader(async (family, style) => await device?.(family, style) ?? loadOurFont(family, style, read))
 }

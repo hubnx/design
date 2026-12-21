@@ -4,6 +4,7 @@ import {
   blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
   type Editor, type OpenableFile,
 } from '../engine/index.ts'
+import { figFontNotice } from '../engine/user-fonts.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
@@ -379,6 +380,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         }
         forgetExports(({ graph }, id) => graph === item.graph && id <= known)
         state.filesSaved++
+        state.notice ??= figFontNotice(item.graph) ?? null
         return true
       } catch (error) {
         return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
