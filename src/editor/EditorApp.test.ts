@@ -4,6 +4,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { createDesignEditor, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import * as easy from '../engine/easy.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -115,7 +116,7 @@ function mount(search: string) {
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: noop, getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        tag, children: [], focus: noop, scrollIntoView: noop, getBoundingClientRect: () => ({ left: 0, top: 0 }),
         addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
       }
       if (tag === 'canvas-root') canvas = node
@@ -376,6 +377,7 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
 const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
 
 async function mountWithText(search = '') {
+  resetFixture()
   const design = engine.createDesignEditor()
   const { editor, page } = design
   // Initialise the engine's text editor without a drawing surface in Node.
@@ -448,9 +450,16 @@ test('Enter respects text and ancestor locks', async () => {
   expect(ignore(enter)).toBe(true)
 })
 
-test('Escape inside the text panel bypasses canvas deselection', async () => {
+test('Tab enters the controls from the page and keeps sibling navigation on the canvas', async () => {
   const { ignore } = await mountWithText()
-  const target = { closest: (selector: string) => selector === '#easy-text-panel' }
+  const tab = (tagName: string) => ignore({ key: 'Tab', target: { tagName } } as unknown as KeyboardEvent)
+  expect(tab('BODY')).toBe(true)
+  expect(tab('CANVAS')).toBe(false)
+})
+
+test('Escape inside a tool panel bypasses canvas deselection', async () => {
+  const { ignore } = await mountWithText()
+  const target = { closest: (selector: string) => selector === '.easy-panel' }
   expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
   expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
 })
@@ -484,4 +493,74 @@ test('canvas text errors use the selection bar log, message and Retry', async ()
   expect(error()).toContain('Couldn’t open text for editing.')
   click(button('Retry'))
   expect(editor.state.editingTextId).toBe(title.id)
+})
+
+test('the selection bar finishes typing before a size change and shows font failures with Retry', async () => {
+  const { editor, page, root, button, error } = await mountWithText()
+  const text = editor.graph.createNode('TEXT', page.id, { text: 'Before', fontSize: 20, fontFamily: 'Inter' })
+  editor.select([text.id])
+  editor.startTextEditing(text.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('After', text)
+  editor.updateTextEditNode(text.id, { text: editor.textEditor!.state!.text })
+  const settings = easy.easySelection(editor, text.id)!
+  const load = vi.spyOn(settings, 'setFont').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce()
+  vi.spyOn(easy, 'easySelection').mockReturnValue(settings)
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  selectedNode.value = text
+  selectedCount.value = 1
+  await nextTick()
+  const size = findAll(root, node => node['aria-label'] === 'Font size in px')[0]!
+  expect(size.value).toBe(20)
+  const changeSize = size.onChange as (event: object) => void
+  changeSize({ target: { valueAsNumber: 36, validity: { valid: true } } })
+  await nextTick()
+  expect(text.fontSize).toBe(36)
+  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Edit text', 'Font size 36 px'])
+  click(button('Undo'))
+  expect(text.fontSize).toBe(20)
+  expect(text.text).toBe('After')
+  click(button('Undo'))
+  expect(text.text).toBe('Before')
+  const font = findAll(root, node => node.tag === 'select')[0]!
+  expect(textContent(font)).toContain('Inter')
+  const changeFont = font.onChange as (event: object) => void
+  const target = { value: 'Lora' }
+  changeFont({ target })
+  await vi.waitFor(() => expect(error()).toContain('Font missing. Choose a replacement.'), { timeout: 10_000 })
+  expect(target.value).toBe('Inter')
+  expect(log).toHaveBeenCalledWith('design.easy.font_failed', expect.any(Error))
+  click(button('Retry'))
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
+test('Uploads and Colours share one panel and cancellation keeps the selected picture and history', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const canvas = findAll(root, node => node.tag === 'canvas-root')[0]
+  click(button('Uploads'))
+  await nextTick()
+  expect(button('Add picture').disabled).toBe(false)
+  const shape = editor.graph.createNode('RECTANGLE', page.id, {
+    fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 0.5 }, visible: true, opacity: 1 }],
+  })
+  editor.select([shape.id])
+  selectedNode.value = shape
+  selectedCount.value = 1
+  click(button('Colours'))
+  await nextTick()
+  expect(button('Add picture')).toBeUndefined()
+  const panel = findAll(root, node => node.id === 'easy-colours-panel')[0]!
+  const colour = findAll(panel, node => node.type === 'color')[0]!
+  expect(textContent(panel)).toContain('Fill colour')
+  const change = colour.onChange as (event: object) => void
+  change({ target: { value: '#ff0000' } })
+  await nextTick()
+  expect(shape.fills[0]?.color).toEqual({ r: 1, g: 0, b: 0, a: 0.5 })
+  const fileInput = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  fileInput.click = vi.fn()
+  click(button('Replace picture'))
+  expect(fileInput.click).toHaveBeenCalledOnce()
+  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
+  expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
+  expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
 })

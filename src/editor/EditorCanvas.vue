@@ -2,7 +2,8 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
-import { installEasyInput, isLocked } from './easy-input.ts'
+import { isLocked } from '../engine/easy.ts'
+import { installEasyInput } from './easy-input.ts'
 
 const props = defineProps<{ dialogOpen: boolean; editable: boolean; editText: (id: string) => void }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
@@ -13,8 +14,9 @@ useEditorKeyboard({
   active: () => !props.dialogOpen && !!editor.textEditor,
   ignore(event) {
     const target = event.target as Element | null
+    if (event.key === 'Tab' && target?.tagName === 'BODY') return true
     // The engine listens on window in capture, before the panel can stop Escape.
-    if (event.key === 'Escape' && target?.closest('#easy-text-panel')) return true
+    if (event.key === 'Escape' && target?.closest('.easy-panel')) return true
     const selected = event.key === 'Enter' && editor.getSelectedNode()
     return target?.tagName === 'SELECT' || Boolean(selected && isLocked(editor, selected.id))
   },
