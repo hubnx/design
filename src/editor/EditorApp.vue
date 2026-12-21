@@ -98,7 +98,7 @@ function openSaved(id: string) {
 async function openTemplate(id: string) {
   failure.value = null
   const template = getTemplate(id)
-  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link or choose another template.' }; return }
+  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Changes aren’t being saved. Check the link or choose another template.' }; return }
   try {
     await loadTemplateIntoGraph(graph, page.id, await template.loadSource())
     editor.zoomToFit()
@@ -106,7 +106,7 @@ async function openTemplate(id: string) {
   } catch (error) {
     storage.markFailed()
     console.error('design.template.load_failed', template.id, error)
-    failure.value = { message: `Couldn’t open “${template.title}”. Reload the page or choose another template.`, retry: () => openTemplate(id) }
+    failure.value = { message: `Couldn’t open “${template.title}”. Changes aren’t being saved. Reload the page or choose another template.`, retry: () => openTemplate(id) }
   }
 }
 </script>

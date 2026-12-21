@@ -195,7 +195,38 @@ test.each([
     else expect(editor.zoomToFit).toHaveBeenCalledTimes(1)
   }, { timeout: 10_000 }) // vi.waitFor gives up after 1 s whatever testTimeout says (audio's trap, music d9fa7fb)
   expect(load).toHaveBeenCalledTimes(renders)
-  if (error) expect(editor.zoomToFit).not.toHaveBeenCalled()
+  if (error) {
+    expect(editor.zoomToFit).not.toHaveBeenCalled()
+    expect(message()).toContain('Changes aren’t being saved')
+  }
+})
+
+test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait for %s to finish loading', async search => {
+  resetFixture()
+  const { idb } = createStubIndexedDB()
+  await createBrowserStore(idb).save({ id: 'draft', name: 'Draft', job: null, bytes: new Uint8Array([1]), expectedRevision: 0 })
+  vi.stubGlobal('indexedDB', idb)
+  const pending = Promise.withResolvers<void>()
+  const start = search.startsWith('?doc') ? openFigBytes : load
+  start.mockReturnValueOnce(pending.promise)
+  const { app, ready, root } = mount(search)
+  onTestFinished(() => {
+    pending.resolve()
+    app.unmount()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  const disabled = () => {
+    const group = findAll(root, node => node['aria-label'] === 'File')[0]!
+    return findAll(group, node => node.tag === 'button' || node.tag === 'input').map(node => node.disabled)
+  }
+  const initial = disabled()
+  ready()
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  expect(disabled()).toEqual([true, true, true, true])
+  expect(initial).toEqual([true, true, true, true])
+  pending.resolve()
+  await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
 })
 
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {

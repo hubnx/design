@@ -5,6 +5,24 @@ import { openFigBytes, serializeDocument } from './document-io.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
+test('an active text session ends on the old graph before a same-id layer is opened', async () => {
+  const editor = createEditor()
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  const layer = editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'On disk' })
+  const bytes = await serializeDocument(editor)
+  editor.startTextEditing(layer.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('In progress', layer)
+
+  await openFigBytes(editor, bytes)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(layer.text).toBe('In progress')
+  editor.commitTextEdit()
+  expect(editor.graph.getNode(layer.id)?.text).toBe('On disk')
+})
+
 test('serializeDocument and openFigBytes round-trip a design, release old resources and fit the view', async () => {
   const source = createEditor()
   source.state.documentName = 'Bake Sale'

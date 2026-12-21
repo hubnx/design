@@ -77,7 +77,7 @@ afterEach(() => {
 
 test('FileControls edits the title, shows status and errors with Retry, opens/saves files and handles Ctrl/Cmd+S', async () => {
   const state = reactive<AutosaveState>({
-    id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, error: null, errorKind: null,
+    phase: 'ready', saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, error: null, errorKind: null,
   })
   const storage = {
     state,
@@ -110,10 +110,14 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
 
   // Save error shows icon, words and Retry.
   state.status = 'error'
-  state.error = 'Changes haven’t been saved in this browser.'
-  state.errorKind = 'save'
+  state.saveError = 'Changes haven’t been saved in this browser.'
+  state.errorKind = 'export'
+  state.error = 'Couldn’t save the file. Try again.'
   await nextTick()
-  const alert = findAll(root, (n) => n.role === 'alert')[0]!
+  const alerts = findAll(root, (n) => n.role === 'alert')
+  expect(alerts).toHaveLength(2)
+  expect(textContent(alerts[1])).toContain(state.error)
+  const alert = alerts[0]!
   expect(textContent(alert)).toContain('Changes haven’t been saved in this browser.')
   expect(findAll(alert, (n) => n.tag === 'svg')).toHaveLength(1)
   const retry = findAll(alert, (n) => n.tag === 'button' && textContent(n) === 'Retry')[0]!
@@ -137,6 +141,10 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   expect(ctrlS.preventDefault).toHaveBeenCalledTimes(1)
   const cmdS = keydown({ key: 'S', metaKey: true })
   expect(cmdS.preventDefault).toHaveBeenCalledTimes(1)
+  expect(storage.saveNow).toHaveBeenCalledTimes(3)
+
+  state.phase = 'loading'
+  keydown({ key: 's', ctrlKey: true })
   expect(storage.saveNow).toHaveBeenCalledTimes(3)
 
   // Unmount removes keydown listener.
