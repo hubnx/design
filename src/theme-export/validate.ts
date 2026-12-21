@@ -1,0 +1,228 @@
+import { contrastRatio, pictureChecks, type PictureLuminance } from './contrast.ts'
+
+export type ThemeFiles = Record<string, string | Uint8Array>
+type Pictures = Record<string, PictureLuminance>
+type Result = { ok: true } | { ok: false; errors: string[] }
+type Fields = Record<string, unknown>
+
+const schemes = ['light', 'dark']
+const pairs = [
+  ['text', 'background'], ['text', 'surface'],
+  ['muted', 'background'], ['muted', 'surface'],
+  ['on-accent', 'accent'], ['accent', 'background'],
+] as const
+const colours = new Set(pairs.flat())
+const normalContrast = 4.5
+const fontPath = /^fonts\/[^/]+\.woff2$/i
+const picturePath = /\.(png|jpe?g|webp|svg)$/i
+const megabyte = 1_000_000
+const encoder = new TextEncoder()
+const woff2 = encoder.encode('wOF2')
+
+function isLicence(value: unknown) {
+  return typeof value === 'string' && /^[a-z0-9.+-]+$/i.test(value)
+}
+
+function isObject(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function localPath(path: string) {
+  return path.length > 0 && !/^\/|\.\.|:|\/\/|\\|\bwww\./i.test(path)
+}
+
+function checkReference(label: string, path: unknown, files: ThemeFiles, errors: string[]): path is string {
+  if (typeof path !== 'string' || !localPath(path)) {
+    errors.push(`${label}: expected a path inside the theme folder, got ${path}`)
+    return false
+  }
+  if (!Object.hasOwn(files, path)) {
+    errors.push(`${label}: missing file ${path}`)
+    return false
+  }
+  return true
+}
+
+const unsafeSvg = /<(?:script|style|foreignObject)|\son[\w-]+\s*=|@import|(?:\b(?:href|src)\s*=|\burl\s*\()\s*["']?\s*(?:https?:|\/\/|data:)/gi
+
+function checkFiles(files: ThemeFiles, errors: string[]) {
+  let total = 0
+  const fonts: string[] = []
+  for (const [path, contents] of Object.entries(files)) {
+    const bytes = typeof contents === 'string' ? encoder.encode(contents) : contents
+    total += bytes.byteLength
+    if (!localPath(path)) errors.push(`${path}: path must stay inside the theme folder`)
+    if (/(^|\/)preview\.png$|\.css$/i.test(path)) errors.push(`${path}: forbidden theme file`)
+    if (fontPath.test(path)) {
+      fonts.push(path)
+      if (!woff2.every((byte, index) => bytes[index] === byte)) errors.push(`${path}: must start with wOF2`)
+    }
+    if (path.startsWith('images/') && !picturePath.test(path)) {
+      errors.push(`${path}: picture must be PNG, JPEG, WebP or SVG`)
+    }
+    if (picturePath.test(path) && bytes.byteLength > 5 * megabyte) errors.push(`${path}: picture exceeds 5 MB`)
+    if (/\.svg$/i.test(path)) {
+      const svg = typeof contents === 'string' ? contents : new TextDecoder().decode(contents)
+      for (const match of svg.matchAll(unsafeSvg)) {
+        errors.push(`${path}: SVG must be inert, found ${match[0].trim()}`)
+      }
+    }
+  }
+  if (fonts.length > 4) errors.push(`fonts: at most 4 woff2 files allowed, found ${fonts.join(', ')}`)
+  if (total > 10 * megabyte) errors.push(`theme folder exceeds 10 MB (${total} bytes)`)
+}
+
+function checkFonts(fonts: Fields, files: ThemeFiles, errors: string[]) {
+  for (const role of ['heading', 'body', 'mono']) {
+    const font = fonts[role]
+    if (font === undefined) continue
+    const label = `fonts.${role}`
+    if (!isObject(font) || typeof font.family !== 'string' || !font.family) {
+      errors.push(`${label}: missing font family`)
+      continue
+    }
+    const { family, file, licence, lineHeight } = font
+    if (family !== 'system' || file !== undefined) {
+      if (checkReference(`${label}.file`, file, files, errors) && !fontPath.test(file)) {
+        errors.push(`${label}.file: ${file} must be fonts/*.woff2`)
+      }
+    }
+    if (licence === 'OFL-1.1') checkReference(label, `fonts/${family}-OFL.txt`, files, errors)
+    if (family === 'system') continue
+    if (!isLicence(licence)) errors.push(`${label}: ${family} needs an SPDX licence identifier`)
+    if (lineHeight !== undefined && (typeof lineHeight !== 'number' || lineHeight < 0.8 || lineHeight > 2)) {
+      errors.push(`${label}: ${family} lineHeight must be between 0.8 and 2.0`)
+    }
+  }
+}
+
+function checkRatio(pair: string, ratio: number, minimum: number, errors: string[], end = '') {
+  if (ratio >= minimum) return
+  // A near miss must not read as "4.50:1, needs 4.5:1".
+  const rounded = ratio.toFixed(2)
+  const value = Number(rounded) >= minimum ? ratio : rounded
+  errors.push(`${pair} is ${value}:1${end}, needs ${minimum}:1`)
+}
+
+function checkSchemes(values: Fields, errors: string[]) {
+  const text: Record<string, string> = {}
+  for (const name of schemes) {
+    const scheme = values[name]
+    if (name === 'dark' && scheme === undefined) continue
+    if (!isObject(scheme)) {
+      errors.push(`schemes.${name}: expected a colour scheme`)
+      continue
+    }
+    const valid: Record<string, string> = {}
+    for (const colour of colours) {
+      const value = scheme[colour]
+      if (typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)) valid[colour] = value
+      else errors.push(`${name}: ${colour} must be #rrggbb`)
+    }
+    if (valid.text) text[name] = valid.text
+    for (const [foreground, background] of pairs) {
+      if (!valid[foreground] || !valid[background]) continue
+      const ratio = contrastRatio(valid[foreground], valid[background])
+      checkRatio(`${name}: ${foreground} on ${background}`, ratio, normalContrast, errors)
+    }
+  }
+  return text
+}
+
+type Context = {
+  files: ThemeFiles
+  pictures: Pictures
+  text: Record<string, string>
+  required: number
+  errors: string[]
+}
+
+function checkBackground(label: string, background: unknown, context: Context) {
+  if (background === undefined || background === 'accent' || background === 'background') return
+  const { files, text, errors } = context
+  function checkPath(field: string, path: unknown): path is string {
+    if (!checkReference(field, path, files, errors)) return false
+    if (!picturePath.test(path)) {
+      errors.push(`${field}: ${path} must be PNG, JPEG, WebP or SVG`)
+      return false
+    }
+    return true
+  }
+  if (isObject(background)) {
+    for (const name of schemes) {
+      const path = background[name]
+      if (checkPath(`${label}.background.${name}`, path) && text[name]) {
+        checkPicture(label, name, path, context)
+      }
+    }
+  } else if (checkPath(`${label}.background`, background)) {
+    for (const name of Object.keys(text)) checkPicture(label, name, background, context)
+  }
+}
+
+function checkPicture(label: string, name: string, path: string, context: Context) {
+  const { pictures, text, required, errors } = context
+  const pair = `${label}: ${name} text on ${path}`
+  const picture = pictures[path]
+  if (!picture || !(0 <= picture.p5 && picture.p5 <= picture.p95 && picture.p95 <= 1)) {
+    errors.push(`${pair} needs picture luminance 0 ≤ p5 ≤ p95 ≤ 1`)
+    return
+  }
+  for (const { end, contrast, minimum } of pictureChecks(text[name]!, picture, required)) {
+    checkRatio(pair, contrast, minimum, errors, ` at its ${end}`)
+  }
+}
+
+function checkLayouts(layouts: Fields, context: Context) {
+  const { errors } = context
+  for (const [name, layout] of Object.entries(layouts)) {
+    const label = `layouts.${name}`
+    if (!['title', 'section', 'content', 'picture', 'quote'].includes(name)) {
+      errors.push(`${label}: unknown layout`)
+      continue
+    }
+    if (!isObject(layout)) {
+      errors.push(`${label}: expected a layout object`)
+      continue
+    }
+    for (const key of Object.keys(layout)) {
+      if (!['align', 'fit', 'background'].includes(key)) errors.push(`${label}.${key}: unknown layout property`)
+    }
+    if (layout.align !== undefined && layout.align !== 'left' && layout.align !== 'center' && layout.align !== 'right') {
+      errors.push(`${label}.align: expected left, center or right`)
+    }
+    if (layout.fit !== undefined && layout.fit !== 'contain' && layout.fit !== 'cover') {
+      errors.push(`${label}.fit: expected contain or cover`)
+    }
+    checkBackground(label, layout.background, context)
+  }
+}
+
+export function validateTheme(files: ThemeFiles, pictures: Pictures = {}): Result {
+  const json = files['theme.json']
+  let theme: unknown
+  if (typeof json !== 'string') return { ok: false, errors: ['theme.json: expected a JSON string'] }
+  try {
+    theme = JSON.parse(json)
+  } catch {
+    return { ok: false, errors: ['theme.json: unreadable JSON'] }
+  }
+  if (!isObject(theme)) return { ok: false, errors: ['theme.json: expected a theme object'] }
+
+  const errors: string[] = []
+  if (theme.format !== 1) errors.push('theme.json: format must be 1')
+  if (!isLicence(theme.licence)) {
+    errors.push('theme.json: licence must be a non-empty SPDX identifier')
+  }
+  checkFiles(files, errors)
+  if (isObject(theme.fonts)) checkFonts(theme.fonts, files, errors)
+  else if (theme.fonts !== undefined) errors.push('theme.json: fonts must be an object')
+  const text = checkSchemes(isObject(theme.schemes) ? theme.schemes : {}, errors)
+  // Format 1 does not bind sizes to layouts. Only relax contrast when all text is large.
+  const sizes = isObject(theme.sizes) ? theme.sizes : {}
+  const points = ['title', 'heading', 'body', 'small'].map(key => sizes[key]).filter(size => typeof size === 'number')
+  const required = points.length && Math.min(...points) >= 24 ? 3 : normalContrast
+  if (isObject(theme.layouts)) checkLayouts(theme.layouts, { files, pictures, text, required, errors })
+  else if (theme.layouts !== undefined) errors.push('theme.json: layouts must be an object')
+  return errors.length ? { ok: false, errors } : { ok: true }
+}

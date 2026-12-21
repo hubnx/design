@@ -1,25 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { type ESTree, parseSync } from 'vite'
 import { expect, test } from 'vitest'
+import { contrastRatio } from '../src/theme-export/contrast.ts'
 
 const rules = readFileSync(new URL('../docs/templates.md', import.meta.url), 'utf8')
 const fontTable = rules.split('## The fonts')[1].split('\n## ')[0]
 const fonts = [...fontTable.matchAll(/^\| (.+?) \|/gm)].slice(1).map((row) => row[1])
-
-function luminance(hex: string) {
-  expect(hex).toMatch(/^#[0-9a-f]{6}$/i)
-  const [red, green, blue] = hex.slice(1).match(/../g)!.map((pair) => {
-    const channel = parseInt(pair, 16) / 255
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-}
-
-function contrast(foreground: string, background: string) {
-  const a = luminance(foreground)
-  const b = luminance(background)
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-}
 
 function layerProps({ name, attributes }: ESTree.JSXOpeningElement) {
   if (name.type !== 'JSXIdentifier') throw new Error('Expected a layer name')
@@ -47,7 +33,10 @@ function checkLayer(element: ESTree.JSXElement, inheritedBackground = '') {
   if (tag === 'Text') {
     const size = Number(props.get('size'))
     expect(size, layer).toBeGreaterThan(0)
-    expect(contrast(props.get('color') ?? '', background), layer).toBeGreaterThanOrEqual(size >= 24 ? 3 : 4.5)
+    const color = props.get('color') ?? ''
+    expect(color).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(background).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(contrastRatio(color, background), layer).toBeGreaterThanOrEqual(size >= 24 ? 3 : 4.5)
   }
 
   for (const child of element.children) {

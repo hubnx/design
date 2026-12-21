@@ -1,0 +1,186 @@
+import { expect, test } from 'vitest'
+import { validateTheme, type ThemeFiles } from './validate.ts'
+
+const paper = 'images/paper.svg'
+const darkPaper = 'images/paper-dark.svg'
+const pictures = { [paper]: { p5: 0.8, p95: 1 }, [darkPaper]: { p5: 0, p95: 0.1 } }
+const font = new Uint8Array([119, 79, 70, 50, 0])
+const light = {
+  background: '#fbf8f1', text: '#1f1d1a', muted: '#5c574f',
+  accent: '#9a3412', 'on-accent': '#ffffff', surface: '#f1ece1',
+}
+const dark = {
+  background: '#000000', text: '#ffffff', muted: '#cccccc',
+  accent: '#ffcc00', 'on-accent': '#000000', surface: '#111111',
+}
+const heading = { family: 'Lora', file: 'fonts/Lora.woff2', licence: 'OFL-1.1', weight: 600, lineHeight: 1.05 }
+const theme = {
+  format: 1, name: 'Paper', author: 'Hub Nexus', licence: 'CC-BY-4.0', aspect: '16:9',
+  fonts: {
+    heading,
+    body: { family: 'Inter', file: 'fonts/Inter.woff2', licence: 'OFL-1.1' },
+    mono: { family: 'system' },
+  },
+  schemes: { light },
+  sizes: { title: 64, heading: 44, body: 28, small: 20 },
+  spacing: { margin: 72, gap: 24 },
+  layouts: {
+    title: { align: 'center' }, section: { align: 'left', background: 'accent' },
+    content: { align: 'left' }, picture: { fit: 'contain' },
+    quote: { align: 'center', background: { light: paper, dark: darkPaper } },
+  },
+}
+
+function folder(changes: Record<string, unknown> = {}): ThemeFiles {
+  return {
+    'theme.json': JSON.stringify({ ...theme, ...changes }),
+    'fonts/Lora.woff2': font, 'fonts/Inter.woff2': font,
+    'fonts/Lora-OFL.txt': 'Lora notice', 'fonts/Inter-OFL.txt': 'Inter notice',
+    [paper]: '<svg><use href="#grain" fill="url(#paper)"/></svg>',
+    [darkPaper]: '<svg/>',
+  }
+}
+
+function failures(files: ThemeFiles, measurements = pictures) {
+  const result = validateTheme(files, measurements)
+  if (result.ok) throw new Error('Expected validation to fail')
+  return result.errors.join('\n')
+}
+
+test('Paper passes with its fonts, notices and both background files', () => {
+  expect(validateTheme(folder(), pictures)).toEqual({ ok: true })
+  expect(validateTheme(folder({ schemes: { light, dark } }), pictures)).toEqual({ ok: true })
+})
+
+test('unknown metadata is ignored and flat layouts need no picture measurements', () => {
+  const files = folder({
+    future: true, fonts: { ...theme.fonts, heading: { ...heading, future: true } },
+    schemes: { light: { ...light, future: true }, future: {} },
+    layouts: { content: { background: 'background', align: 'right', fit: 'cover' } },
+  })
+  expect(validateTheme(files)).toEqual({ ok: true })
+})
+
+test.each([undefined, '{', new Uint8Array()])('unreadable theme.json produces just one error (%s)', json => {
+  const files = folder()
+  if (json === undefined) delete files['theme.json']
+  else files['theme.json'] = json
+  expect(validateTheme(files)).toEqual({ ok: false, errors: [expect.stringContaining('theme.json')] })
+})
+
+test.each([
+  [{ format: 2 }, /format.*1/],
+  [{ format: '1' }, /format.*1/],
+  [{ licence: '' }, /licence.*SPDX/],
+  [{ licence: 'CC BY' }, /licence.*SPDX/],
+  [{ schemes: { dark } }, /schemes.light/],
+  [{ schemes: { light: { ...light, 'on-accent': undefined } } }, /light: on-accent.*#rrggbb/],
+  [{ schemes: { light, dark: { ...dark, muted: '#abc' } } }, /dark: muted.*#rrggbb/],
+  [{ layouts: { extra: {} } }, /layouts.extra.*unknown/],
+  [{ layouts: [] }, /layouts.*object/],
+  [{ layouts: { title: { padding: 1 } } }, /layouts.title.padding.*unknown/],
+  [{ layouts: { picture: { fit: 'fill' } } }, /layouts.picture.fit.*contain/],
+  [{ layouts: { content: { align: 'justify' } } }, /layouts.content.align.*left/],
+  [{ layouts: { quote: { background: { light: paper } } } }, /layouts.quote.background.dark.*path/],
+  [{ fonts: { heading: { ...heading, file: undefined } } }, /fonts.heading.file.*path/],
+  [{ fonts: { heading: { ...heading, file: '../Lora.woff2' } } }, /fonts.heading.file.*inside/],
+  [{ fonts: { heading: { ...heading, file: paper } } }, /fonts.heading.file.*woff2/],
+  [{ fonts: { mono: { family: 'system', file: 'fonts/Other.woff2' } } }, /missing file fonts\/Other.woff2/],
+  [{ fonts: { heading: { ...heading, licence: undefined } } }, /fonts.heading.*licence/],
+  [{ fonts: { heading: { ...heading, licence: 'OFL 1.1' } } }, /fonts.heading.*SPDX/],
+  [{ fonts: { heading: { ...heading, lineHeight: 2.5 } } }, /fonts.heading.*lineHeight.*2.0/],
+  [{ fonts: { heading: { ...heading, lineHeight: 0.79 } } }, /fonts.heading.*lineHeight.*0.8/],
+] as const)('rejects invalid metadata %j', (changes, rule) => {
+  expect(failures(folder(changes))).toMatch(rule)
+})
+
+test('all six contrast errors name their pair and scheme alongside unrelated errors', () => {
+  const grey = Object.fromEntries(Object.keys(dark).map(key => [key, '#aaaaaa']))
+  const errors = failures(folder({ format: 2, schemes: { light, dark: grey } }))
+  expect(errors).toContain('format')
+  for (const pair of ['text on background', 'text on surface', 'muted on background',
+    'muted on surface', 'on-accent on accent', 'accent on background']) {
+    expect(errors).toContain(`dark: ${pair} is 1.00:1, needs 4.5:1`)
+  }
+})
+
+test('flat colours fail at 4.48 and pass just above 4.5 without a picture margin', () => {
+  function onWhite(colour: string) {
+    const white = { ...light, background: '#ffffff', surface: '#ffffff', muted: colour, accent: colour }
+    return folder({ schemes: { light: white } })
+  }
+  const errors = failures(onWhite('#777777'))
+  expect(errors).toContain('light: muted on surface is 4.48:1')
+  expect(errors).toContain('light: accent on background is 4.48:1')
+  expect(failures(onWhite('#777773'))).toContain('light: muted on surface is 4.496')
+  expect(validateTheme(onWhite('#767676'), pictures)).toEqual({ ok: true })
+})
+
+test.each(['fonts/Inter.woff2', 'fonts/Lora-OFL.txt', paper, darkPaper])('requires referenced %s', path => {
+  const files = folder()
+  delete files[path]
+  expect(failures(files)).toContain('missing file ' + path)
+})
+
+test('only woff2 files count toward the limit of four', () => {
+  const files = { ...folder(), 'fonts/A.woff2': font, 'fonts/B.woff2': font }
+  expect(validateTheme(files, pictures)).toEqual({ ok: true })
+  expect(failures({ ...files, 'fonts/C.woff2': font })).toMatch(/at most 4.*C.woff2/)
+  expect(failures({ ...files, 'fonts/A.woff2': 'wOFF' })).toMatch(/A.woff2.*wOF2/)
+})
+
+test.each(['preview.png', 'images/theme.css', 'images/sunset.gif'])('refuses %s', path => {
+  expect(failures({ ...folder(), [path]: '' })).toContain(path)
+})
+
+test('counts UTF-8 bytes, with inclusive limits for each picture and the whole folder', () => {
+  const files = folder()
+  files['fonts/Inter-OFL.txt'] = '© Inter'
+  files['images/a.png'] = new Uint8Array(5_000_000)
+  const used = Object.values(files).reduce((sum, content) => sum + Buffer.byteLength(content), 0)
+  files['images/b.jpeg'] = new Uint8Array(10_000_000 - used)
+  expect(validateTheme(files, pictures)).toEqual({ ok: true })
+  files['images/a.png'] = new Uint8Array(5_000_001)
+  const errors = failures(files)
+  expect(errors).toMatch(/a.png.*5 MB/)
+  expect(errors).toMatch(/folder.*10 MB/)
+})
+
+test.each(['<script/>', '<STYLE>', '<foreignObject>', '<g onload = "x">', '@import',
+  '<use xlink:href="https://example.org">', "<image src='//example.org'>", 'url( http://a )', 'url("data:a")',
+])('rejects active SVG content %s even in an unused binary file', source => {
+  const files = { ...folder(), 'images/extra.svg': new TextEncoder().encode(source) }
+  expect(failures(files)).toMatch(/extra.svg.*inert/)
+})
+
+test.each(['../paper.svg', '/paper.svg', 'https://a/paper.svg', '//a/paper.svg', 'data:image/png', 'file:paper.svg'])(
+  'checks picture paths before lookup (%s)', background => {
+    const errors = failures(folder({ layouts: { title: { background } } }))
+    expect(errors).toMatch(/layouts.title.background.*inside/)
+    expect(errors).toContain(background)
+  },
+)
+
+test('body text fails at p5 by 0.1, while text of 24 pt and above passes', () => {
+  const schemes = { light: { ...light, text: '#000000' } }
+  const measurements = { ...pictures, [paper]: { p5: 0.18, p95: 1 } }
+  expect(failures(folder({ schemes }), measurements)).toContain(
+    'layouts.quote: light text on images/paper.svg is 4.60:1 at its darkest 5%, needs 4.7:1',
+  )
+  const files = folder({ schemes, sizes: { ...theme.sizes, small: 24 } })
+  expect(validateTheme(files, measurements)).toEqual({ ok: true })
+  expect(failures(files, { ...pictures, [paper]: { p5: 0.105, p95: 1 } })).toMatch(/3.10:1.*needs 3.2:1/)
+})
+
+test('a shared picture must pass for both schemes, including white text at p95', () => {
+  const files = folder({ schemes: { light, dark }, layouts: { content: { background: paper } } })
+  expect(failures(files)).toMatch(/layouts.content: dark text on images\/paper.svg.*brightest 5%/)
+  expect(validateTheme(files)).toMatchObject({ ok: false, errors: [expect.stringContaining('p5'), expect.stringContaining('p95')] })
+})
+
+test('both failing percentiles are reported and out-of-range measurements fail', () => {
+  const errors = failures(folder(), { ...pictures, [paper]: { p5: 0, p95: 0.1 } })
+  expect(errors).toContain('darkest 5%')
+  expect(errors).toContain('brightest 5%')
+  expect(failures(folder(), { ...pictures, [paper]: { p5: 0.8, p95: 2 } })).toMatch(/paper.svg.*luminance/)
+})
