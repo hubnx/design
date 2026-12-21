@@ -1,11 +1,12 @@
 // @vitest-environment vue-client
-import { createRenderer, nextTick, reactive, ref, markRaw } from 'vue'
+import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
+import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -102,85 +103,11 @@ vi.mock('../engine/index.ts', () => ({
   CanvasSurface: 'canvas-surface',
 }))
 
-type Node = {
-  tag?: string
-  text?: string
-  children: Node[]
-  [key: string]: unknown
-}
-
-function textContent(node: Node | undefined): string {
-  if (!node) return ''
-  return (node.text ?? '') + node.children.map(textContent).join('')
-}
-
-function findAll(root: Node, predicate: (node: Node) => boolean): Node[] {
-  const out: Node[] = []
-  if (predicate(root)) out.push(root)
-  for (const child of root.children) out.push(...findAll(child, predicate))
-  return out
-}
-
-function click(button: Node, detail = 0) {
-  const activate = button.onClick as (event: { detail: number }) => void
-  activate({ detail })
-}
-
 function mount(search: string) {
   let url = '/editor/' + search
   const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search, pathname: '/editor/' }, history }))
-  const root: Node = { tag: 'root', children: [] }
-  let canvas: Node | undefined
-  const noop = () => {}
-
-  const renderer = createRenderer<Node, Node>({
-    createElement(tag) {
-      const node: Node = {
-        tag, children: [], focus: noop, scrollIntoView: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
-        addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
-      }
-      if (tag === 'canvas-root') canvas = node
-      return node
-    },
-    patchProp(element, key, _, value) { element[key] = value },
-    setElementText(element, text) { element.text = text },
-    createText: (text) => ({ text, children: [] }),
-    createComment: () => ({ children: [] }),
-    setText(node, text) { node.text = text },
-    insert(child, parent, anchor) {
-      const existing = parent.children.indexOf(child)
-      if (existing >= 0) parent.children.splice(existing, 1)
-      const anchorIndex = anchor ? parent.children.indexOf(anchor) : -1
-      if (anchorIndex >= 0) parent.children.splice(anchorIndex, 0, child)
-      else parent.children.push(child)
-      child.parent = parent
-    },
-    remove(child) {
-      const parent = child?.parent as Node | undefined
-      if (!parent) return
-      const index = parent.children.indexOf(child)
-      if (index >= 0) parent.children.splice(index, 1)
-      child.parent = undefined
-    },
-    parentNode: (node) => (node?.parent as Node | null) ?? null,
-    nextSibling(node) {
-      const parent = node?.parent as Node | undefined
-      if (!parent) return null
-      const index = parent.children.indexOf(node)
-      return index >= 0 ? (parent.children[index + 1] ?? null) : null
-    },
-  })
-
-  const app = renderer.createApp(EditorApp)
-  app.mount(root)
-  return {
-    app,
-    root,
-    ready: () => ((canvas?.onReady ?? canvas?.onReadyOnce) as () => void)?.(),
-    error: () => textContent(findAll(root, (node) => node.role === 'alert')[0]),
-    url: () => url,
-  }
+  return { ...mountComponent(EditorApp), url: () => url }
 }
 
 function resetFixture() {

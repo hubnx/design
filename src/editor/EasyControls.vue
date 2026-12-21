@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
+import FontPairingsSection from './FontPairingsSection.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 
@@ -108,6 +109,7 @@ function runBarAction(request: BarAction) {
           <span>{{ panelError.message }}</span>
           <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action, panelError.point)">Retry</button>
         </div>
+        <FontPairingsSection :canvas-ready="canvasReady" />
       </div>
       <div v-else class="panel-body">
         <EasySettings :key="[design, openPanel, openPanel === 'Uploads' ? editor.state.currentPageId : selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
