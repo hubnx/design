@@ -541,7 +541,7 @@ test('a slow upload shows Cancel, then progress at five seconds, and Cancel stop
 
 test('Escape inside a tool panel bypasses canvas deselection', async () => {
   const { ignore } = await mountWithText()
-  const target = { closest: (selector: string) => selector === '.easy-panel' }
+  const target = { closest: (selector: string) => selector.split(', ').includes('.easy-panel') }
   expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
   expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
 })

@@ -57,6 +57,7 @@ function addText(action: ToolAction) {
 }
 
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
+defineExpose({ editText })
 
 function runBarAction(request: BarAction) {
   const { action } = request
@@ -134,5 +135,4 @@ function runBarAction(request: BarAction) {
       <button type="button" class="button-quiet" @click="runBarAction(barError.request)">Retry</button>
     </div>
   </div>
-  <slot :editText="editText" />
 </template>

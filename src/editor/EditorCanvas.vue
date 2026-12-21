@@ -4,8 +4,9 @@ import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { isLocked } from '../engine/easy.ts'
 import { installEasyInput } from './easy-input.ts'
+import type { EditorView } from './view.ts'
 
-const props = defineProps<{ dialogOpen: boolean; editable: boolean; editText: (id: string) => void }>()
+const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
@@ -17,9 +18,9 @@ useEditorKeyboard({
     // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
     if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
     // The engine listens on window in capture, before the panel can stop Escape.
-    if (event.key === 'Escape' && target?.closest('.easy-panel')) return true
+    if (event.key === 'Escape' && target?.closest('.easy-panel, #designer-properties')) return true
     const selected = event.key === 'Enter' && editor.getSelectedNode()
-    return target?.tagName === 'SELECT' || Boolean(selected && isLocked(editor, selected.id))
+    return target?.tagName === 'SELECT' || target?.tagName === 'INPUT' || Boolean(selected && isLocked(editor, selected.id))
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
@@ -27,9 +28,9 @@ useEditorKeyboard({
   ],
 })
 
-// The engine's Enter selects every child, which Tab can't narrow to one; open onto the topmost alone.
+// In Easy the engine's Enter, which selects every child, leaves Tab no single one to move from; open onto the topmost alone.
 function openLayer() {
-  if (editor.state.selectedIds.size > 1) return false
+  if (props.view !== 'easy' || editor.state.selectedIds.size > 1) return false
   const parent = editor.getSelectedNode()?.id ?? editor.state.currentPageId
   const top = editor.graph.getChildren(parent).findLast(child => child.visible)
   if (!top) return false
@@ -38,7 +39,9 @@ function openLayer() {
 
 let stopEasyInput: (() => void) | undefined
 onMounted(() => {
-  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, { enabled: () => props.editable && !props.dialogOpen, editText: props.editText })
+  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, {
+    enabled: () => props.editable && !props.dialogOpen && props.view === 'easy', editText: props.editText,
+  })
 })
 onUnmounted(() => stopEasyInput?.())
 </script>
