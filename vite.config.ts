@@ -10,6 +10,7 @@ import { JOBS, getJob } from './src/jobs.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
+import { editorPreloadPlugin } from './scripts/engine-preload-plugin.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const jobIcons = {
@@ -74,6 +75,7 @@ export default defineConfig({
   plugins: [
     vue(),
     templateMetadata,
+    editorPreloadPlugin(),
     {
       name: 'design-job-pages',
       configResolved(config) {
