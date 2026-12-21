@@ -1,0 +1,111 @@
+import { expect, test } from 'vitest'
+import { auditDesign, createDesignEditor, DESIGN_PLUGIN_ID, getAltText, openFigBytes, serializeDocument, setAltText } from './index.ts'
+
+function solid(grey: number, opacity = 1, a = 1) {
+  const channel = grey / 255
+  return { type: 'SOLID' as const, color: { r: channel, g: channel, b: channel, a }, opacity, visible: true }
+}
+const image = { ...solid(0), type: 'IMAGE' as const }
+
+test('descriptions and decorative marks round-trip in .fig and each edit undoes in one step', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  const other = [{ pluginId: 'another', key: 'alt-text', value: 'Untouched' },
+    { pluginId: DESIGN_PLUGIN_ID, key: 'reflow-flip', value: '1' }]
+  const photo = graph.createNode('RECTANGLE', page.id, { name: 'Photo', fills: [image], pluginData: other })
+  const border = graph.createNode('RECTANGLE', page.id, { name: 'Border', fills: [image] })
+  const text = 'a'.repeat(250)
+  setAltText(editor, photo.id, { text: '  ' + text + 'b  ' })
+  setAltText(editor, border.id, { decorative: true })
+  expect(getAltText(photo)).toEqual({ text, decorative: false })
+  expect(getAltText(border)).toEqual({ text: '', decorative: true })
+  expect(photo.pluginData).toEqual(expect.arrayContaining(other))
+  expect(editor.undo.peekUndo()?.label).toBe('Update alt text')
+
+  const target = createDesignEditor().editor
+  await openFigBytes(target, await serializeDocument(editor))
+  const reopened = target.graph.getChildren(target.state.currentPageId)
+  for (const layer of [photo, border]) {
+    expect(getAltText(reopened.find(node => node.name === layer.name)!)).toEqual(getAltText(layer))
+  }
+  editor.undoAction()
+  expect(getAltText(border).decorative).toBe(false)
+  expect(getAltText(photo).text).toBe(text)
+  editor.undoAction()
+  expect(photo.pluginData).toEqual(other)
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test('only visible pictures on the audited page need a description or decorative mark', () => {
+  const { editor, graph, page } = createDesignEditor()
+  const photo = graph.createNode('RECTANGLE', page.id, { name: 'Lake', fills: [image, image] })
+  const frame = graph.createNode('FRAME', page.id, { visible: false })
+  graph.createNode('RECTANGLE', frame.id, { fills: [image] })
+  graph.createNode('RECTANGLE', page.id, { visible: false, fills: [image] })
+  graph.createNode('RECTANGLE', page.id, { fills: [{ ...image, opacity: 0 }, { ...image, visible: false }] })
+  graph.createNode('RECTANGLE', graph.addPage('Second').id, { fills: [image] })
+  const pictures = () => auditDesign(graph, page.id).pictures
+  expect(pictures()).toEqual([{ nodeId: photo.id, nodeName: 'Lake' }])
+  setAltText(editor, photo.id, { text: ' Lake in winter ' })
+  expect(getAltText(photo).text).toBe('Lake in winter')
+  expect(pictures()).toEqual([])
+  setAltText(editor, photo.id, { decorative: true })
+  expect(getAltText(photo)).toEqual({ text: '', decorative: true })
+  expect(pictures()).toEqual([])
+  setAltText(editor, photo.id, { text: '  ' })
+  expect(pictures()).toHaveLength(1)
+  editor.undoAction()
+  expect(getAltText(photo).decorative).toBe(true)
+})
+
+test('AA uses unrounded contrast and the large and bold size boundaries', () => {
+  const { graph, page } = createDesignEditor()
+  const frame = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  const group = graph.createNode('GROUP', frame.id)
+  function sample(grey: number, fontSize = 16, fontWeight = 400) {
+    return graph.createNode('TEXT', group.id, { name: 'Heading', text: 'Hi', fontSize, fontWeight, fills: [solid(grey)] })
+  }
+  const light = sample(153)
+  sample(144, 24, 700) // 3.2 : 1
+  sample(144, 24)
+  sample(144, 18.67, 700)
+  const small = sample(144, 18.66, 700)
+  const large = sample(153, 24)
+  sample(117) // 4.6 : 1
+  const near = sample(120) // 4.4 : 1
+  const borderline = sample(119) // rounds to 4.5
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast.map(issue => issue.nodeId)).toEqual([light.id, small.id, large.id, near.id, borderline.id])
+  expect(contrast[0]).toMatchObject({ nodeName: 'Heading', required: 4.5 })
+  expect(contrast[0]!.ratio).toBeCloseTo(2.85, 2)
+  expect(contrast[2]!.required).toBe(3)
+})
+
+test('opacity and colour alpha are composited before measuring, with no guesses behind pictures or gradients', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  for (const fill of [solid(0, 0.5), solid(0, 1, 0.5)]) {
+    graph.createNode('TEXT', paper.id, { fills: [solid(255, 0), fill] })
+  }
+  graph.createNode('TEXT', paper.id, { opacity: 0.5, fills: [solid(0)] })
+  for (const fill of [image, { ...solid(255), type: 'GRADIENT_LINEAR' as const }]) {
+    const cover = graph.createNode('FRAME', paper.id, { fills: [fill] })
+    graph.createNode('TEXT', cover.id, { fills: [solid(153)] })
+  }
+  graph.createNode('TEXT', page.id, { fills: [solid(153)] })
+  graph.createNode('TEXT', paper.id, { visible: false, fills: [solid(153)] })
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast).toHaveLength(3)
+  for (const issue of contrast) expect(issue.ratio).toBeCloseTo(3.98, 2)
+})
+
+test('the nearest background can be translucent only when the colour behind it is known', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  for (const parent of [page, paper]) {
+    const shade = graph.createNode('FRAME', parent.id, { fills: [solid(0, 0.5)] })
+    graph.createNode('TEXT', shade.id, { fills: [solid(255)] })
+  }
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast).toHaveLength(1)
+  expect(contrast[0]!.ratio).toBeCloseTo(3.98, 2)
+})

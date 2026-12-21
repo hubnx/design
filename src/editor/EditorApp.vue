@@ -9,6 +9,7 @@ import DownloadDialog from '../download/DownloadDialog.vue'
 import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
+import AccessibilityCheck from './AccessibilityCheck.vue'
 import DesignerControls from './DesignerControls.vue'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
@@ -242,6 +243,7 @@ async function openTemplate(id: string) {
         </span>
       </div>
       <div class="toolbar-group toolbar-actions">
+        <AccessibilityCheck />
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
