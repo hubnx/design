@@ -3,6 +3,7 @@ import { computed, nextTick, onUnmounted, ref, useId, useTemplateRef, watch } fr
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, editField, isLocked, startText, type FieldInput } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
+import ElementsPanel from './ElementsPanel.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
 import LayersButton from './LayersButton.vue'
@@ -14,7 +15,7 @@ const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
 const emit = defineEmits<{ announce: [message: string] }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
-const tools = ['Text', 'Uploads', 'Colours'] as const
+const tools = ['Elements', 'Text', 'Uploads', 'Colours'] as const
 const panels = [...tools, 'Layers'] as const
 type Tool = typeof panels[number]
 const openPanel = computed(() => props.view.isFolded('left') ? null : panels.find(panel => panel === props.view.panel) ?? null)
@@ -144,14 +145,16 @@ function runBarAction(request: BarAction) {
       <button v-for="tool in tools" ref="buttons" :key="tool" type="button" class="rail-tool" :class="{ active: openPanel === tool }"
         :aria-pressed="openPanel === tool" :aria-controls="openPanel === tool ? `easy-${tool.toLowerCase()}-panel` : undefined" :title="tool" @click="togglePanel(tool)">
         <svg class="icon-rail" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path v-if="tool === 'Text'" d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6" />
+          <path v-if="tool === 'Elements'" d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1ZM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1Zm17 3.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0Z" />
+          <path v-else-if="tool === 'Text'" d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6" />
           <path v-else-if="tool === 'Uploads'" d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
           <path v-else d="M11 7L6 2m12.992 10H2.041m19.104 6.38A3.34 3.34 0 0 1 20 16.5a3.3 3.3 0 0 1-1.145 1.88c-.575.46-.855 1.02-.855 1.595A2 2 0 0 0 20 22a2 2 0 0 0 2-2.025c0-.58-.285-1.13-.855-1.595M8.5 4.5l2.148-2.148a1.205 1.205 0 0 1 1.704 0l7.296 7.296a1.205 1.205 0 0 1 0 1.704l-7.592 7.592a3.615 3.615 0 0 1-5.112 0l-3.888-3.888a3.615 3.615 0 0 1 0-5.112L5.67 7.33"/>
         </svg>
         <span class="rail-caption">{{ tool }}</span>
       </button>
     </nav>
-    <section v-if="openPanel && openPanel !== 'Layers'" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
+    <ElementsPanel v-if="openPanel === 'Elements'" :canvas-ready="canvasReady" @close="closePanel" />
+    <section v-else-if="openPanel && openPanel !== 'Layers'" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
       <div class="panel-header">
         <h2 id="easy-panel-title">{{ openPanel }}</h2>
         <button type="button" class="icon-button compact" :aria-label="`Close ${openPanel} panel`" title="Close" @click="closePanel">
