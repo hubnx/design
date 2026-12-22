@@ -1,5 +1,5 @@
 // The browser's copy, cut and paste, and files dropped on the page. The engine leaves them all to the app.
-import { CannotAddFile, createLayerClipboard, type Taken } from '../engine/clipboard.ts'
+import { CannotAddFiles, createLayerClipboard, type Taken } from '../engine/clipboard.ts'
 import type { Editor } from '../engine/index.ts'
 import { classifyOpenFile } from '../open-formats.ts'
 
@@ -24,7 +24,7 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, open
     const { editingTextId, penState, nodeEditState, pencilState } = editor.state
     return !enabled() || inField(event) || Boolean(editingTextId || penState || nodeEditState || pencilState)
   }
-  /** Words picked on the page, in an alert for example, are what a person means to copy. */
+  /** Words picked on the page, in an alert for example, are what a person means to copy. Pasting goes to the design all the same: it is the only place on the page that takes it. */
   const hasPickedWords = () => window.getSelection?.()?.isCollapsed === false
 
   async function attempt(event: string, message: (error: unknown) => string, run: () => Promise<unknown>) {
@@ -66,8 +66,12 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, open
     void attempt('design.paste_failed', cannotAdd('Couldn’t paste that. Copy it again and retry.'), () => layers.paste(brought))
   }
 
-  const cannotAdd = (otherwise: string) => (error: unknown) =>
-    error instanceof CannotAddFile ? `Couldn’t add “${error.message}”. Add a PNG, JPG, WebP or SVG file.` : otherwise
+  const cannotAdd = (otherwise: string) => (error: unknown) => {
+    if (!(error instanceof CannotAddFiles)) return otherwise
+    const names = error.names.slice(0, 3).map(name => `“${name}”`)
+    if (error.names.length > 3) names.push(`${error.names.length - 3} more`)
+    return `Couldn’t add ${new Intl.ListFormat('en').format(names)}. Add a PNG, JPG, WebP or SVG file.`
+  }
 
   /** Safari and Chrome offer Copy, Cut and Paste in their menus only where a page says it takes them. */
   function offer(event: Event) {
