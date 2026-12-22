@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, toRefs, useTemplateRef } from 'vue'
-import { downloadDimensions, exportDesign, isRaster, useEditor } from '../engine/index.ts'
+import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor } from '../engine/index.ts'
 import { buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
 
 defineEmits<{ close: [] }>()
@@ -8,6 +8,8 @@ const editor = useEditor()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 onMounted(() => dialog.value!.showModal())
 
+// Before the size and the selection are read: ending a path selects it. Download tries again if this fails.
+try { keepOpenPath(editor) } catch (cause) { console.error('design.path.keep_failed', cause) }
 const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(editor.state.selectedIds.size)))
 const busy = ref(false)
 const error = ref('')

@@ -3,7 +3,7 @@ import { createRenderer, nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { createDesignEditor, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { createDesignEditor, keepOpenPath, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
 import EditorApp from './EditorApp.vue'
 
@@ -118,7 +118,7 @@ function mount(search: string) {
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: noop, scrollIntoView: noop, getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        tag, children: [], focus: noop, scrollIntoView: noop, showModal: noop, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
         addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
       }
       if (tag === 'canvas-root') canvas = node
@@ -314,6 +314,18 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   app.unmount()
   expect(state.listeners.get('history:changed')?.size ?? 0).toBe(0)
   expect(editor.dispose).toHaveBeenCalledTimes(1)
+})
+
+test('opening Download ends a path in progress first, so its size and selection count it', async () => {
+  resetFixture()
+  const { app, root, ready } = mount('')
+  onTestFinished(() => { app.unmount(); vi.unstubAllGlobals() })
+  ready()
+  expect(keepOpenPath).not.toHaveBeenCalled()
+  click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
+  await nextTick()
+  expect(findAll(root, node => node.tag === 'dialog')).toHaveLength(1)
+  expect(keepOpenPath).toHaveBeenCalledExactlyOnceWith(editor)
 })
 
 test('Easy Text panel opens on press, activates the engine Text tool and keeps Download as the sole main fill', async () => {
