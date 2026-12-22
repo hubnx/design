@@ -26,16 +26,25 @@ export function isRaster(format: DownloadFormat) {
   return io.getFormat(format)?.category === 'raster'
 }
 
+/** The page's layers. The only frame on a page is the design, so what lies beside it stays out, as in print. */
+function pageLayers({ graph, state }: Editor) {
+  // Undoing Add page removes the page on screen a moment before the engine opens another.
+  const layers = graph.getNode(state.currentPageId)?.childIds ?? []
+  const shown = layers.filter((id) => graph.getNode(id)!.visible)
+  const frames = shown.filter((id) => graph.getNode(id)!.type === 'FRAME')
+  const design = frames.length === 1 && shown.length > 1 && exportBounds(graph, frames)
+  if (!design) return [...layers]
+  return shown.filter((id) => {
+    const layer = exportBounds(graph, [id])
+    // One that reaches over the design's edge is still seen on it.
+    return !layer || layer.minX < design.maxX && layer.maxX > design.minX && layer.minY < design.maxY && layer.maxY > design.minY
+  })
+}
+
 function exportLayers(editor: Editor, scope: DesignExportOptions['scope']) {
   const { currentPageId, selectedIds } = editor.state
-  // Undoing Add page removes the page on screen a moment before the engine opens another.
+  if (scope !== 'selection' || !selectedIds.size) return pageLayers(editor)
   const page = editor.graph.getNode(currentPageId)!
-  if (scope !== 'selection' || !selectedIds.size) {
-    const layers = page?.childIds ?? []
-    const frames = layers.filter((id) => { const { type, visible } = editor.graph.getNode(id)!; return type === 'FRAME' && visible })
-    // The only frame on a page is the design. What lies beside it is no part of it, as in print and in Canva.
-    return frames.length === 1 ? frames : [...layers]
-  }
 
   // Stop at each selected root so its descendants are painted only once.
   function selectedRoots(id: string): string[] {
@@ -63,10 +72,10 @@ export function downloadDimensions(editor: Editor, scope: DesignExportOptions['s
   const nodeIds = exportLayers(editor, scope)
   const graph = options?.transparent && options.format === 'png' ? exportGraph(editor, nodeIds, options) : editor.graph
   const bounds = exportBounds(graph, nodeIds)
-  const size: { width: number; height: number; leavesOut?: true } | undefined = bounds && rasterSize(bounds, scale)
-  const shown = editor.graph.getChildren(editor.state.currentPageId).filter(({ visible }) => visible)
   // The dialog says so when something beside the design stays out.
-  return size && scope === 'page' && shown.length > nodeIds.length ? { ...size, leavesOut: true as const } : size
+  const leavesOut = scope === 'page'
+    && editor.graph.getChildren(editor.state.currentPageId).some(({ id, visible }) => visible && !nodeIds.includes(id))
+  return bounds && { ...rasterSize(bounds, scale), ...leavesOut && { leavesOut } }
 }
 
 class MissingPicture extends Error {}

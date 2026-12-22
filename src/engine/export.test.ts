@@ -59,8 +59,8 @@ test.each(['fig', 'svg'] as const)('a .%s holds a path still being drawn, and no
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const exportContent = vi.spyOn(IORegistry.prototype, 'exportContent')
   editor.setTool('PEN')
-  editor.penAddVertex(300, 0)
-  editor.penAddVertex(340, 40)
+  editor.penAddVertex(100, 0)
+  editor.penAddVertex(140, 40)
   vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => { throw new Error('Path') })
   await expect(exportDesign(editor, { format, scope: 'page' })).rejects.toThrow('path or text in progress')
   expect(exportContent).not.toHaveBeenCalled()
@@ -84,16 +84,21 @@ test('transparent SVG removes only root fills and leaves the design and history 
   expect(editor.undo.canUndo).toBe(false)
 })
 
-test('a page with one frame downloads as that frame, and says when something lies beside it', async () => {
+test('what lies beside a page\'s only frame stays out of its download, and the size says so', async () => {
   const { editor, graph, frame, pageId } = design()
-  const beside = graph.createNode('RECTANGLE', pageId, { x: 300, width: 40, height: 40, fills: [{ ...ink, color: { r: 0, g: 1, b: 0, a: 1 } }] })
+  const green = { ...ink, color: { r: 0, g: 1, b: 0, a: 1 } }
+  const beside = graph.createNode('RECTANGLE', pageId, { x: 300, width: 40, height: 40, fills: [green] })
   expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100, leavesOut: true })
   expect((await exportDesign(editor, { format: 'svg', scope: 'page' })).data).not.toContain('#00FF00')
   // Nobody misses a hidden layer.
   graph.updateNode(beside.id, { visible: false })
   expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100 })
-  graph.updateNode(beside.id, { visible: true })
+  // One that reaches over the edge is seen on the design.
+  graph.updateNode(beside.id, { visible: true, x: 180 })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 220, height: 100 })
+  expect((await exportDesign(editor, { format: 'svg', scope: 'page' })).data).toContain('#00FF00')
   // With two frames, or none, nothing says which layers are the design.
+  graph.updateNode(beside.id, { x: 300 })
   const second = graph.createNode('FRAME', pageId, { x: 400, width: 50, height: 50 })
   expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 450, height: 100 })
   graph.deleteNode(second.id)
