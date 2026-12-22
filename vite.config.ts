@@ -88,6 +88,8 @@ const appearanceUrl = '/' + appearanceFile
 
 export default defineConfig({
   appType: 'mpa',
+  // The engine's background workers are bundles of their own, under the same policy.
+  worker: { plugins: () => [textToCodePlugin()] },
   plugins: [
     vue(),
     textToCodePlugin(),

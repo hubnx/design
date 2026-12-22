@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, vi } from 'vitest'
-import { decodeWithoutText, textToCode } from './text-to-code-plugin.ts'
+import { decodeWithoutText, newPlaces, textToCode } from './text-to-code-plugin.ts'
 
 // The decoder and the font as the engine has them: neither is our own dependency.
 const engine = createRequire(createRequire(import.meta.url).resolve('@open-pencil/core'))
@@ -32,15 +32,30 @@ test('the WOFF2 decoder gives the same font while text can’t become code', asy
 })
 
 test('a changed decoder stops the build instead of shipping one the policy refuses', () => {
+  const source = readFileSync(decoder, 'utf8')
+  expect(() => decodeWithoutText(source.replaceAll('AQ', 'AR'))).toThrow('woff2-encoder changed')
   expect(() => decodeWithoutText('export default (font) => font')).toThrow('woff2-encoder changed')
 })
 
-test('a new place that turns text into code is found, the known ones that never run are not', () => {
-  for (const code of ['new Function("a","return a")', 'x=Function(`return ${y}`)', 'eval(text)', 'make(Function,args)']) {
-    expect(textToCode(code), code).toHaveLength(1)
-  }
+test('every way text becomes code is found, and asking what something is isn’t one', () => {
   for (const code of [
-    'Function(`React`,`__helpers`,`x`)', 'try{Function(`return true`),a=!0}catch{}', 'window[errorType]||eval(errorType)',
-    'e instanceof Function', 'typeof Function', 'isFunction(x)', 'a.eval(x)', 'reEval(x)', 'function(){}',
+    'new Function("a", "return a")', 'x = Function(`return ${y}`)', 'eval(text)', 'make(Function, args)', 'Function()',
+    'function run(code) { const result = eval(code); return result + 1 }', 'window.eval(text)', 'globalThis.Function(body)',
+    'self["eval"](text)', 'console.log(...eval(code))', 'const make = Function', 'Function.apply(null, given)',
+    'Function("return true")()', 'class Made extends Function {}', 'setTimeout("run()", 5)', 'window.setInterval(`run(${id})`)',
+  ]) expect(textToCode(code), code).toHaveLength(1)
+  for (const code of [
+    'e instanceof Function', 'typeof Function', 'kind !== Function', 'Function.prototype.call.bind(f)', 'isFunction(x)',
+    'this.Function(name)', 'a.eval(x)', 'reEval(x)', 'const props = { type: Function }', 'const node = { Function: 1 }',
+    'const shown = "eval(x) and new Function(y)"', 'const shown = `eval(x)`', 'setTimeout(run, 5)', 'setTimeout(() => "text")',
   ]) expect(textToCode(code), code).toEqual([])
+})
+
+test('a known place is excused once, in its own module', () => {
+  const zip = '/app/node_modules/.pnpm/jszip@3.10.1/node_modules/jszip/dist/jszip.min.js'
+  const place = 'run = new Function("" + e)'
+  expect(newPlaces([[zip, place], ['/app/src/empty.ts', null]])).toEqual([])
+  expect(newPlaces([[zip, `${place}; ${place}`]])).toEqual([`${zip}: new Function("" + e)`])
+  expect(newPlaces([[zip, 'new Function("" + other)']])).toEqual([`${zip}: new Function("" + other)`])
+  expect(newPlaces([['/app/src/run.ts', place]])).toEqual(['/app/src/run.ts: new Function("" + e)'])
 })
