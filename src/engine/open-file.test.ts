@@ -1,8 +1,11 @@
 // @vitest-environment vue-client
 import { createEditor } from '@open-pencil/core'
+import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import { expect, test, vi } from 'vitest'
 import { createDesignEditor, mountEditor } from '../../tests/helpers/mount-editor.ts'
 import { JOBS } from '../jobs.ts'
+import { openFigBytes, UnreadableFileError } from './document-io.ts'
+import { readAsFig } from './open-file.ts'
 
 function launch(search: string) {
   const editor = createEditor()
@@ -41,4 +44,40 @@ test('a failed canvas start reports the error without creating a frame', async (
   await vi.waitFor(() => expect(error()).toContain(failure.message), { timeout: 10_000 })
   expect(log).toHaveBeenCalledWith('canvas-init-failed', failure)
   expect(layers()).toHaveLength(0)
+})
+
+// 3 × 2 px
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR42mP4z8DwH4YZkDkAm34L9Q9fJiIAAAAASUVORK5CYII='), c => c.charCodeAt(0))
+const svg = (inside: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">${inside}</svg>`
+
+async function openDesign() {
+  const editor = createEditor()
+  vi.spyOn(editor, 'renderer', 'get').mockReturnValue(await headlessRenderer())
+  editor.select([editor.createShape('RECTANGLE', 0, 0, 10, 10)])
+  const now = () => ({
+    graph: editor.graph, layers: [...editor.graph.nodes.keys()], pictures: editor.graph.images.size,
+    selected: [...editor.state.selectedIds], undo: editor.undo.peekUndo(), redo: editor.undo.canRedo,
+  })
+  const before = now()
+  return { editor, expectUntouched: () => expect(now()).toEqual(before) }
+}
+
+test.each([
+  { name: 'Cover.PNG', content: PNG, size: { width: 3, height: 2 }, pictures: [PNG] },
+  { name: 'Mark.svg', content: svg('<rect width="120" height="80" fill="#b4470a"/>'), size: { width: 120, height: 80 }, pictures: [] },
+])('$name is read as a design of its own, holding only itself', async ({ name, content, size, pictures }) => {
+  const { editor, expectUntouched } = await openDesign()
+  const opened = createEditor()
+  await openFigBytes(opened, await readAsFig(editor, new File([content], name)))
+  expect(opened.graph.getChildren(opened.state.currentPageId)).toEqual([expect.objectContaining(size)])
+  expect([...opened.graph.images.values()]).toEqual(pictures)
+  expectUntouched()
+})
+
+test.each([
+  ['broken.svg', '<svg'], ['blank.svg', svg('')], ['broken.png', 'PNG'], ['empty.png', ''], ['notes.txt', 'Hello'],
+])('%s can’t be read, and the open design keeps its layers, Undo and selection', async (name, content) => {
+  const { editor, expectUntouched } = await openDesign()
+  await expect(readAsFig(editor, new File([content], name))).rejects.toBeInstanceOf(UnreadableFileError)
+  expectUntouched()
 })

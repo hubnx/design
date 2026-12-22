@@ -1,14 +1,26 @@
 import { readFileSync } from 'node:fs'
-import { afterAll, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, expect, test, vi } from 'vitest'
+import { parseEditorLaunch } from './editor/route.ts'
 import { JOBS } from './jobs.ts'
+import { CANNOT_OPEN_FILE, OPEN_FILE_ACCEPT } from './open-formats.ts'
+import { createPendingFileStore } from './pending-file.ts'
+import { createBrowserStore } from './storage/browser-store.ts'
+import { createStubIndexedDB } from './storage/stub-idb.ts'
 
 const html = readFileSync('index.html', 'utf8')
+type FakeElement = { tag: string; className: string; href: string; innerHTML: string; textContent: string; children: FakeElement[] }
 function createElement(tag: string) {
-  const children: unknown[] = []
-  return { tag, href: '', innerHTML: '', children, append: (...items: unknown[]) => children.push(...items) }
+  const children: FakeElement[] = []
+  return {
+    tag, className: '', href: '', innerHTML: '', textContent: '', children, remove() {},
+    append(...items: ReturnType<typeof createElement>[]) {
+      children.push(...items)
+      for (const item of items) item.remove = () => { children.splice(children.indexOf(item), 1) }
+    },
+  }
 }
 const links: ReturnType<typeof createElement>[] = []
-const errors = { 'width-error': { innerHTML: '' }, 'height-error': { innerHTML: '' } }
+const errors = { 'width-error': { innerHTML: '' }, 'height-error': { innerHTML: '' }, 'open-error': { innerHTML: '' } }
 function numberField(error: keyof typeof errors) {
   return Object.assign(new EventTarget(), {
     valueAsNumber: NaN, ariaInvalid: null, focus: vi.fn(),
@@ -19,16 +31,41 @@ const width = numberField('width-error')
 const height = numberField('height-error')
 const form = Object.assign(new EventTarget(), { querySelectorAll: () => [width, height] })
 
+const picker = Object.assign(new EventTarget(), { accept: '', value: '', files: [] as File[], click: vi.fn() })
+const openButton = new EventTarget()
+const dropZone = { dataset: {} as DOMStringMap, querySelector: (tag: string) => tag === 'input' ? picker : openButton }
+const status = { textContent: '' }
+const main = createElement('main')
+const assign = vi.fn<(url: string) => void>()
+const stub = createStubIndexedDB()
+const files = createPendingFileStore(stub.idb)
+vi.stubGlobal('indexedDB', stub.idb)
+vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign } }))
+
 vi.stubGlobal('document', {
   querySelector(selector: string) {
     if (selector === 'main.start nav[aria-label="Design jobs"]') return { append: (link: typeof links[number]) => links.push(link) }
     if (selector === 'main.start form') return form
+    if (selector === 'main.start .drop-zone') return dropZone
+    if (selector === 'main.start') return main
     throw new Error('Unexpected selector ' + selector)
   },
-  getElementById: (id: keyof typeof errors) => errors[id],
+  getElementById: (id: keyof typeof errors | 'open-status') => id === 'open-status' ? status : errors[id],
   createElement,
 })
 await import('./pages/start-shell.ts')
+
+const pick = (...chosen: File[]) => { picker.files = chosen; picker.dispatchEvent(new Event('change')) }
+function fire(type: string, detail: object = {}) {
+  const event = Object.assign(new Event(type, { cancelable: true }), detail)
+  window.dispatchEvent(event)
+  return event
+}
+const holding = (...held: File[]) => ({ types: [held.length ? 'Files' : 'text/plain'], files: held, dropEffect: 'none' })
+const comeBack = () => fire('pageshow', { persisted: true })
+const leaves = (times = 1) => vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(times), { timeout: 10_000 })
+
+afterEach(() => { comeBack(); vi.useRealTimers(); vi.restoreAllMocks(); assign.mockClear() })
 afterAll(() => { vi.unstubAllGlobals() })
 
 test('the main job navigation has one focusable link per job in catalogue order', () => {
@@ -69,4 +106,108 @@ test('invalid dimensions block submission and report both errors until corrected
   height.valueAsNumber = 720
   expect(submit()).toBe(true)
   expect(errors['height-error'].innerHTML).toBe('')
+})
+
+test.each([
+  { way: 'Open', bring: (...brought: File[]) => pick(...brought) },
+  { way: 'a drop', bring: (...brought: File[]) => fire('drop', { dataTransfer: holding(...brought) }) },
+  { way: 'a paste', bring: (...brought: File[]) => fire('paste', { clipboardData: holding(...brought) }) },
+])('$way hands its first file to the editor, once', async ({ bring }) => {
+  const event = bring(new File(['<svg/>'], 'Mark.SVG'), new File(['2'], 'second.png'))
+  expect(event?.defaultPrevented ?? true).toBe(true)
+  await leaves()
+  const launch = parseEditorLaunch(new URL(assign.mock.lastCall![0], 'https://design.hubnx.com').search)
+  const key = launch.kind === 'import' ? launch.key : ''
+  const file = await files.take(key)
+  expect(file?.name).toBe('Mark.SVG')
+  expect(await file?.text()).toBe('<svg/>')
+  expect(await files.take(key)).toBeNull()
+})
+
+test('Open lists what the editor can open, and the zone lights up only under a file', () => {
+  openButton.dispatchEvent(new Event('click'))
+  expect(picker.click).toHaveBeenCalledOnce()
+  expect(picker.accept).toBe(OPEN_FILE_ACCEPT)
+  const over = holding(new File(['1'], 'a.png'))
+  expect(fire('dragover', { dataTransfer: holding() }).defaultPrevented).toBe(false)
+  expect(dropZone.dataset.dragOver).toBeUndefined()
+  expect(fire('dragover', { dataTransfer: over }).defaultPrevented).toBe(true)
+  expect(over.dropEffect).toBe('copy')
+  expect(dropZone.dataset.dragOver).toBe('true')
+  fire('dragleave', { relatedTarget: null })
+  expect(dropZone.dataset.dragOver).toBeUndefined()
+})
+
+test('dropped and pasted text, and cells pasted in a size field, go their usual way', () => {
+  const cell = { clipboardData: holding(new File(['1'], 'image.png')) }
+  const inField = new Event('paste', { cancelable: true })
+  Object.defineProperty(inField, 'target', { value: { tagName: 'INPUT' } })
+  window.dispatchEvent(Object.assign(inField, cell))
+  for (const event of [inField, fire('paste', { clipboardData: holding() }), fire('drop', { dataTransfer: holding() })]) {
+    expect(event.defaultPrevented).toBe(false)
+  }
+  expect(status.textContent).toBe('')
+})
+
+test('a file it can’t open and storage that refuses each say so, and the next file still opens', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const alert = errors['open-error']
+  pick(new File(['Hello'], 'notes.txt', { type: 'text/plain' }))
+  expect(alert.innerHTML).toContain(CANNOT_OPEN_FILE)
+  stub.failNextWrite = new Error('Quota')
+  pick(new File(['fig'], 'Poster.fig'))
+  await vi.waitFor(() => expect(alert.innerHTML).toContain('browser storage'), { timeout: 10_000 })
+  expect(assign).not.toHaveBeenCalled()
+  pick(new File(['fig'], 'Poster.fig'))
+  expect(alert.innerHTML).toBe('')
+  await leaves()
+})
+
+test('of two quick files only the first is stored and opened, until the person is back or the editor didn’t load', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  const before = stub.transactions.length
+  pick(new File(['1'], 'first.png'))
+  fire('drop', { dataTransfer: holding(new File(['2'], 'second.png')) })
+  expect(status.textContent).toBe('Opening…')
+  await vi.waitUntil(() => assign.mock.calls.length)
+  pick(new File(['3'], 'third.png'))
+  expect(stub.transactions.length).toBe(before + 1)
+  vi.advanceTimersByTime(10_000)
+  expect(status.textContent).toBe('')
+  pick(new File(['4'], 'fourth.png'))
+  await vi.waitUntil(() => assign.mock.calls.length > 1)
+  comeBack()
+  pick(new File(['5'], 'fifth.png'))
+  await vi.waitUntil(() => assign.mock.calls.length > 2)
+})
+
+test('a file whose editor never loaded is deleted after a day', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  await files.put('old', new File(['1'], 'Old.fig'))
+  vi.setSystemTime(86_400_000)
+  await files.put('recent', new File(['2'], 'Recent.fig'))
+  vi.setSystemTime(86_400_001)
+  await files.take('any')
+  expect(await files.take('old')).toBeNull()
+  expect((await files.take('recent'))?.name).toBe('Recent.fig')
+})
+
+test('Recent lists the saved designs, newest first, and again when Back returns to the page', async () => {
+  const lists = () => main.children.filter(child => child.className === 'recent')
+  const designs = createBrowserStore(stub.idb)
+  const design = { bytes: new Uint8Array([1]), expectedRevision: 0 }
+  expect(lists()).toHaveLength(0)
+  await designs.save({ ...design, id: 'old 1', name: 'Older', job: 'flyer', updatedAt: 1_000 })
+  comeBack()
+  await vi.waitFor(() => expect(lists()).toHaveLength(1), { timeout: 10_000 })
+  await designs.save({ ...design, id: 'new', name: '<b>Newer</b>', job: null, updatedAt: 90_000_000 })
+  comeBack()
+  await vi.waitFor(() => expect(lists()[0]?.children[1]?.children).toHaveLength(2), { timeout: 10_000 })
+  expect(lists()).toHaveLength(1)
+  const [heading, list] = lists()[0]!.children
+  expect(heading!.textContent).toBe('Recent')
+  expect(list!.children.map(card => [card.href, ...card.children.map(line => line.textContent)])).toEqual([
+    ['/editor/?doc=new', '<b>Newer</b>', expect.not.stringContaining('·')],
+    ['/editor/?doc=old%201', 'Older', expect.stringMatching(/^Flyer · /)],
+  ])
 })

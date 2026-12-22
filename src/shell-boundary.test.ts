@@ -21,7 +21,15 @@ test('the boundary catches directory imports as well as files', () => {
 })
 
 test('plain pages and their scripts stay free of Vue and OpenPencil', () => {
-  for (const file of [...plainPages, ...globSync('src/pages/**/*.ts'), 'src/jobs.ts', 'src/size.ts']) {
+  for (const file of [
+    ...plainPages,
+    ...globSync('src/pages/**/*.ts'),
+    'src/jobs.ts',
+    'src/size.ts',
+    'src/open-formats.ts',
+    'src/pending-file.ts',
+    'src/storage/browser-store.ts',
+  ]) {
     expect(readFileSync(file, 'utf8'), file).not.toMatch(editorCode)
   }
 })

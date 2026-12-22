@@ -1084,3 +1084,27 @@ test('a failed export keeps its Retry when another file opens, fails to open or 
   expect(release).toHaveBeenCalledWith(first)
   controller.dispose()
 })
+
+test('an SVG opened over a design is a new design: none of the other’s pictures or Undo steps come along', async () => {
+  const { editor, controller, store } = readyDesign()
+  editor.graph.images.set('photo', new Uint8Array([1]))
+  editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8"/></svg>'
+  expect(await controller.openFile(new File([svg], 'Mark.svg'))).toBe(true)
+  expect(controller.state).toMatchObject({ id: 'second', title: 'Mark', status: 'saved', notice: null })
+  expect(editor.undo.canUndo).toBe(false)
+  const [first, second] = [makeEditor(), makeEditor()]
+  await engine.openFigBytes(first, (await store.load('first'))!.bytes)
+  await engine.openFigBytes(second, (await store.load('second'))!.bytes)
+  expect(first.graph.getChildren(first.state.currentPageId)).toMatchObject([{ width: 10, height: 10 }])
+  expect(second.graph.getChildren(second.state.currentPageId)).toMatchObject([{ width: 12, height: 8 }])
+  expect(second.graph.images.size).toBe(0)
+  controller.dispose()
+})
+
+test('a .fig with nothing on its page opens and says so', async () => {
+  const { controller } = readyDesign()
+  expect(await controller.openFile(fileFromBytes('Blank.fig', await serializeDocument(makeEditor())))).toBe(true)
+  expect(controller.state).toMatchObject({ phase: 'ready', status: 'saved', notice: '“Blank” is open, but there’s nothing on its page.' })
+  controller.dispose()
+})

@@ -15,7 +15,7 @@ export interface BrowserStore {
   list(): Promise<DesignMeta[]>
 }
 
-const finish = <T>(tx: IDBTransaction, value: () => T) => new Promise<T>((resolve, reject) => {
+export const finish = <T>(tx: IDBTransaction, value: () => T) => new Promise<T>((resolve, reject) => {
   tx.oncomplete = () => resolve(value())
   tx.onerror = () => reject(tx.error ?? new Error('Browser storage request failed.'))
   tx.onabort = () => reject(tx.error ?? new Error('Browser storage request was aborted.'))

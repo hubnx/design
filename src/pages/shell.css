@@ -83,17 +83,49 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
   font-variant-numeric: var(--font-numeric);
 }
 .start [aria-invalid="true"] { border-color: var(--wrong); }
-.start [role="alert"] { display: flex; gap: var(--space-1); color: var(--wrong); }
+.start [role="alert"] { display: flex; align-items: center; gap: var(--space-1); color: var(--wrong); }
 .start [role="alert"] svg { flex: none; width: var(--icon-row); height: var(--icon-row); }
-.start button {
+.start form button {
   padding: 0 var(--space-4);
   border: 0;
   color: var(--on-accent);
   background: var(--accent);
   font-weight: var(--weight-medium);
+  cursor: pointer;
 }
-.start button:hover { background: var(--accent-hover); }
-.start button:active { background: var(--accent-pressed); }
+.start form button:hover { background: var(--accent-hover); }
+.start form button:active { background: var(--accent-pressed); }
+.start .button-secondary {
+  padding: 0 var(--space-4);
+  border: 0;
+  color: var(--ink);
+  background: var(--surface-2);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.start .button-secondary:hover { box-shadow: inset 0 0 0 var(--stroke-width) var(--muted); }
+.start .button-secondary:active { box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink); }
+
+.start .open-section, .start .recent { margin-top: var(--space-12); }
+.start :is(.open-section, .recent) h2 { margin-bottom: var(--space-4); }
+.start .drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: var(--stroke-width) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.start .drop-zone[data-drag-over="true"] {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 var(--focus-ring-width) var(--accent);
+}
+.start .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.start .drop-zone p { margin: 0; }
+.start .muted { color: var(--muted); font-size: var(--text-caption); }
+.start .drop-zone [role="alert"]:empty { display: none; }
 
 @media (width < 900px) {
   main.start { padding: var(--space-6) var(--space-4) var(--space-12); }
@@ -102,7 +134,7 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
     /* Two equal columns until each would be narrower than a card. */
     grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--width-card-min), 50% - var(--space-2))), 1fr));
   }
-  .start button { grid-column: 1 / -1; }
+  .start form button { grid-column: 1 / -1; }
   .start input { font-size: var(--text-phone-input); }
 }
 @media (width < 900px), (any-pointer: coarse) {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
@@ -52,7 +53,8 @@ onUnmounted(() => {
     <input class="title-field" type="text" aria-label="Design title" :disabled="disabled" :value="storage.state.title"
       @input="storage.setTitle(($event.target as HTMLInputElement).value)" @blur="storage.commitTitle()"
       @keydown.enter="($event.target as HTMLInputElement).blur()">
-    <span v-if="storage.state.status === 'saved'" class="save-status saved" role="status">
+    <span v-if="storage.state.phase === 'loading'" class="save-status" role="status">Opening…</span>
+    <span v-else-if="storage.state.status === 'saved'" class="save-status saved" role="status">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
       <span>Saved</span>
     </span>
@@ -71,7 +73,7 @@ onUnmounted(() => {
       </span>
       <button type="button" class="button-quiet" @click="storage.dismissNotice()">Dismiss</button>
     </span>
-    <input ref="fileInput" type="file" accept=".fig" :disabled="cannotOpen" hidden @change="onFileChange">
+    <input ref="fileInput" type="file" :accept="OPEN_FILE_ACCEPT" :disabled="cannotOpen" hidden @change="onFileChange">
     <button type="button" class="button-secondary" :disabled="cannotOpen" @click="pickFile">Open</button>
     <button type="button" class="button-secondary" :disabled="disabled" @click="storage.saveAsFile()">Save as file</button>
   </div>

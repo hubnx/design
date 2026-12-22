@@ -1,42 +1,48 @@
-import { JOBS, type Job } from '../jobs.ts'
+import { getJob, JOBS, type Job } from '../jobs.ts'
+import { CANNOT_OPEN_FILE, classifyOpenFile, OPEN_FILE_ACCEPT } from '../open-formats.ts'
+import { createPendingFileStore } from '../pending-file.ts'
 import { isPixelSize } from '../size.ts'
+import { createBrowserStore, type DesignMeta } from '../storage/browser-store.ts'
 import './shell.css'
 
 declare const __JOB_ICONS__: Record<Job['slug'], string>
 
+function createCard(href: string, title: string, detail: string, icon = '') {
+  const link = document.createElement('a')
+  link.href = href
+  link.className = 'design-card'
+  link.innerHTML = icon
+  const name = document.createElement('span')
+  name.textContent = title
+  const small = document.createElement('small')
+  small.textContent = detail
+  link.append(name, small)
+  return link
+}
+
+function setAlert(alert: HTMLElement, message: string) {
+  if (alert.textContent?.trim() === message) return
+  alert.innerHTML = message && `
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
+    </svg>${message}`
+}
+
 const jobIcons = __JOB_ICONS__
 const jobs = document.querySelector('main.start nav[aria-label="Design jobs"]')!
 for (const job of JOBS) {
-  const link = document.createElement('a')
-  link.href = job.path
-  link.className = 'design-card'
-  link.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24">${jobIcons[job.slug]}</svg>`
-  const name = document.createElement('span')
-  name.textContent = job.title
-  const size = document.createElement('small')
-  size.textContent = `${job.defaultWidth} × ${job.defaultHeight} px`
-  link.append(name, size)
-  jobs.append(link)
+  jobs.append(createCard(job.path, job.title, `${job.defaultWidth} × ${job.defaultHeight} px`,
+    `<svg aria-hidden="true" viewBox="0 0 24 24">${jobIcons[job.slug]}</svg>`))
 }
 
 function validate(input: HTMLInputElement) {
   const value = input.valueAsNumber
   const valid = isPixelSize(value)
   input.ariaInvalid = String(!valid)
-  const error = document.getElementById(input.getAttribute('aria-describedby')!)!
-  if (valid) {
-    error.innerHTML = ''
-    return true
-  }
-  const message = value > Number.MAX_SAFE_INTEGER
+  setAlert(document.getElementById(input.getAttribute('aria-describedby')!)!, valid ? '' : value > Number.MAX_SAFE_INTEGER
     ? `Enter a whole number up to ${Number.MAX_SAFE_INTEGER} px.`
-    : 'Enter a whole number of at least 1 px.'
-  if (error.textContent?.trim() === message) return false
-  error.innerHTML = `
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
-    </svg>${message}`
-  return false
+    : 'Enter a whole number of at least 1 px.')
+  return valid
 }
 
 const form = document.querySelector<HTMLFormElement>('main.start form')!
@@ -52,4 +58,99 @@ form.addEventListener('submit', (event) => {
     event.preventDefault()
     invalid[0].focus()
   }
+})
+
+const dropZone = document.querySelector<HTMLElement>('main.start .drop-zone')!
+const picker = dropZone.querySelector('input')!
+const openStatus = document.getElementById('open-status')!
+const openError = document.getElementById('open-error')!
+const pendingFiles = createPendingFileStore()
+
+// The first file on its way to the editor is the one that opens: another would race it, or stay in storage.
+let opening = false
+function setOpening(next: boolean) {
+  opening = next
+  openStatus.textContent = next ? 'Opening…' : ''
+}
+
+async function openInEditor(file: File | undefined) {
+  if (!file || opening) return
+  setAlert(openError, '')
+  if (!classifyOpenFile(file)) {
+    console.error('design.start.unsupported_file', file.name, file.type)
+    setAlert(openError, CANNOT_OPEN_FILE)
+    return
+  }
+  setOpening(true)
+  try {
+    const key = crypto.randomUUID()
+    await pendingFiles.put(key, file)
+    window.location.assign(`/editor/?import=${key}`)
+    // Still here: the editor didn't load, or the person stopped it.
+    setTimeout(setOpening, 10_000, false)
+  } catch (error) {
+    console.error('design.start.stage_failed', error)
+    setOpening(false)
+    setAlert(openError, 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
+  }
+}
+
+picker.accept = OPEN_FILE_ACCEPT
+dropZone.querySelector('button')!.addEventListener('click', () => picker.click())
+picker.addEventListener('change', () => {
+  const file = picker.files?.[0]
+  picker.value = ''
+  void openInEditor(file)
+})
+const holdsFiles = ({ dataTransfer }: DragEvent) => dataTransfer?.types.includes('Files')
+window.addEventListener('dragover', event => {
+  if (!holdsFiles(event)) return
+  event.preventDefault()
+  event.dataTransfer!.dropEffect = 'copy'
+  dropZone.dataset.dragOver = 'true'
+})
+window.addEventListener('dragleave', event => { if (!event.relatedTarget) delete dropZone.dataset.dragOver })
+window.addEventListener('drop', event => {
+  delete dropZone.dataset.dragOver
+  if (!holdsFiles(event)) return
+  event.preventDefault()
+  void openInEditor(event.dataTransfer!.files[0])
+})
+window.addEventListener('paste', event => {
+  const file = event.clipboardData?.files[0]
+  // Spreadsheet cells carry a picture of themselves too. In a size field, their text is what's wanted.
+  if (!file || (event.target as Partial<Element>).tagName === 'INPUT') return
+  event.preventDefault()
+  void openInEditor(file)
+})
+
+const designs = createBrowserStore()
+let recent: HTMLElement | undefined
+async function showRecent() {
+  let saved: DesignMeta[]
+  try { saved = await designs.list() } catch (error) { console.error('design.start.recent_failed', error); return }
+  recent?.remove()
+  recent = undefined
+  if (!saved.length) return
+  const heading = document.createElement('h2')
+  heading.textContent = 'Recent'
+  const list = document.createElement('nav')
+  list.className = 'card-grid'
+  list.ariaLabel = 'Recent designs'
+  const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+  list.append(...saved.map(({ id, name, job, updatedAt }) => createCard(
+    `/editor/?doc=${encodeURIComponent(id)}`, name, [job && getJob(job)?.title, day.format(updatedAt)].filter(Boolean).join(' · '),
+  )))
+  recent = document.createElement('section')
+  recent.className = 'recent'
+  recent.append(heading, list)
+  document.querySelector('main.start')!.append(recent)
+}
+void showRecent()
+
+// Back can bring this page as it was left.
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return
+  setOpening(false)
+  void showRecent()
 })

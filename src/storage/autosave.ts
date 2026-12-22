@@ -1,7 +1,10 @@
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
-import { endEdits, openFigBytes, serializeDocument, UnreadableFileError, type Editor } from '../engine/index.ts'
+import {
+  endEdits, isEmptyDesign, openFigBytes, readAsFig, serializeDocument, UnreadableFileError, type Editor, type OpenableFile,
+} from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
+import { CANNOT_OPEN_FILE, titleFromOpenFile } from '../open-formats.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
@@ -16,7 +19,6 @@ export interface AutosaveState {
   id: string | null; title: string; job: Job['slug'] | null
   status: SaveStatus; notice: string | null
 }
-interface OpenedFile { name: string; arrayBuffer(): Promise<ArrayBuffer> }
 export interface AutosaveOptions {
   store?: BrowserStore; initialTitle?: string; initialJob?: Job['slug'] | null; createId?: () => string
 }
@@ -25,7 +27,6 @@ export interface AutosaveOptions {
 interface FileExport { graph: Editor['graph']; state: { documentName: string } }
 
 const cleanTitle = (name: string) => name.trim() || 'Untitled'
-const titleFromFileName = (name: string) => cleanTitle(name.replace(/\.fig$/i, ''))
 
 function updateDocumentUrl(id: string) {
   if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
@@ -234,7 +235,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     })
   }
 
-  async function openFile(file: OpenedFile): Promise<boolean> {
+  async function openFile(file: OpenableFile): Promise<boolean> {
     const from = state.phase
     if (disposed || from === 'loading') return false
     state.openError = null
@@ -256,8 +257,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       if (!wanted()) return false
       if (!bytes) { state.phase = from; return false }
       clearTimers()
-      const nextTitle = titleFromFileName(file.name)
-      state.id = null; state.title = nextTitle; state.job = null; state.notice = null; state.loadError = null
+      const nextTitle = titleFromOpenFile(file.name)
+      state.id = null; state.title = nextTitle; state.job = null; state.loadError = null
+      state.notice = isEmptyDesign(editor) ? `“${nextTitle}” is open, but there’s nothing on its page.` : null
       editor.state.documentName = nextTitle
       revision = 0
       state.phase = 'ready'
@@ -268,15 +270,17 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
 
   /** Puts a file in place of the open design. Without its bytes the open design stays, and the reason shows. */
-  async function swapIn(file: OpenedFile, wanted: () => boolean): Promise<Uint8Array | null> {
+  async function swapIn(file: OpenableFile, wanted: () => boolean): Promise<Uint8Array | null> {
     const refuse = (event: string, error: unknown, reason: string) => {
       console.error(event, error)
       if (wanted()) state.openError = reason
       return null
     }
     let bytes: Uint8Array
-    try { bytes = new Uint8Array(await file.arrayBuffer()) }
-    catch (error) { return refuse('design.open.read_failed', error, 'Couldn’t read that file. Try choosing it again.') }
+    try { bytes = await readAsFig(editor, file) } catch (error) {
+      return refuse('design.open.read_failed', error, error instanceof UnreadableFileError
+        ? CANNOT_OPEN_FILE : 'Couldn’t read that file. Try choosing it again.')
+    }
     if (!wanted()) return null
     try {
       const opened = await openFigBytes(editor, bytes, {
@@ -290,8 +294,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       })
       return opened ? bytes : null
     } catch (error) {
-      return refuse('design.open.failed', error, error instanceof UnreadableFileError
-        ? 'Design can’t open this file. Try a valid .fig file.' : 'Couldn’t open this file. Try again.')
+      return refuse('design.open.failed', error, error instanceof UnreadableFileError ? CANNOT_OPEN_FILE : 'Couldn’t open this file. Try again.')
     }
   }
 

@@ -85,6 +85,17 @@ export function createStubIndexedDB(): StubIdbControls {
                 })
                 return req
               },
+              delete(key: IDBValidKey) {
+                if (mode !== 'readwrite') throw new Error('Readonly transaction')
+                const req: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                  result: undefined, onsuccess: null, onerror: null,
+                }
+                pendingOps.push(() => {
+                  store.data.delete(key)
+                  req.onsuccess?.()
+                })
+                return req
+              },
               getAll() {
                 const req: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
                   result: undefined, onsuccess: null, onerror: null,

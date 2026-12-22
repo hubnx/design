@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
+import { createPendingFileStore } from '../pending-file.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
 import FileControls from '../storage/FileControls.vue'
@@ -82,6 +83,7 @@ function onReady() {
   canvasReady.value = true
   if (launch.kind === 'document') return openSaved(launch.id)
   if (launch.kind === 'template') return openTemplate(launch.template)
+  if (launch.kind === 'import') return openImported(launch.key)
   const size = launch.kind === 'job'
     ? { width: launch.job.defaultWidth, height: launch.job.defaultHeight }
     : launch.size
@@ -93,6 +95,16 @@ function onReady() {
     } catch (error) { return showFailure(error) }
   }
   storage.markReady({ title: initialTitle, job: initialJob })
+}
+
+async function openImported(key: string) {
+  let file: File | null = null
+  try { file = await createPendingFileStore().take(key) }
+  catch (error) { console.error('design.import.read_failed', error) }
+  storage.markFailed() // Open takes over from here, whether this file opens or not
+  if (!file) failure.value = { message: 'That file is no longer waiting to open. Choose it again with Open.' }
+  // Its key works once. A saved design has put its own address there; anything else would fail on reload.
+  if (!file || !(await storage.openFile(file))) window.history.replaceState(null, '', window.location.pathname)
 }
 
 function openSaved(id: string) {
