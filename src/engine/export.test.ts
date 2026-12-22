@@ -43,7 +43,7 @@ test.each(['fig', 'svg'] as const)('a .%s holds a path still being drawn, and no
   editor.penAddVertex(300, 0)
   editor.penAddVertex(340, 40)
   vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => { throw new Error('Path') })
-  await expect(exportDesign(editor, { format, scope: 'page' })).rejects.toThrow('path in progress')
+  await expect(exportDesign(editor, { format, scope: 'page' })).rejects.toThrow('path or text in progress')
   expect(exportContent).not.toHaveBeenCalled()
   await exportDesign(editor, { format, scope: 'page' })
   const { graph } = exportContent.mock.calls[0]![1]
