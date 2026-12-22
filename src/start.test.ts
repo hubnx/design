@@ -264,6 +264,14 @@ test('“Opening…” goes after ten seconds, and never for a file that came la
   expect(status.textContent).toBe('')
 })
 
+test('a file left for a day also goes when Back returns to the page', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  await files.put('old', new File(['1'], 'Old.fig'))
+  vi.setSystemTime(86_400_001)
+  comeBack()
+  await vi.waitFor(async () => expect(await stored()).toEqual([]), { timeout: 10_000 })
+})
+
 test('a file whose editor never loaded is gone after a day, also for its own editor', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: 0 })
   await files.put('old', new File(['1'], 'Old.fig'))

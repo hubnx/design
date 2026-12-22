@@ -3,15 +3,10 @@ import type { Job } from '../jobs.ts'
 export const DB_NAME = 'hubnx-design'
 export const DB_VERSION = 1
 
-export interface DesignMeta {
-  id: string; name: string; job: Job['slug'] | null; updatedAt: number; revision: number
-  /** Its pictures that came from another program's .fig, which are never cut from it. */
-  outsidePictures?: string[]
-}
+export interface DesignMeta { id: string; name: string; job: Job['slug'] | null; updatedAt: number; revision: number }
 export interface StoredDesign { meta: DesignMeta; bytes: Uint8Array }
 export interface SaveInput {
   id: string; name: string; job: Job['slug'] | null; bytes: Uint8Array; expectedRevision: number; updatedAt?: number
-  outsidePictures?: string[]
 }
 export type SaveResult = { status: 'saved'; meta: DesignMeta } | { status: 'conflict'; currentRevision: number }
 export interface BrowserStore {
@@ -71,7 +66,6 @@ export function createBrowserStore(idb: IDBFactory | undefined = globalThis.inde
         if (currentRevision !== input.expectedRevision) { result = { status: 'conflict', currentRevision }; return }
         const meta: DesignMeta = {
           id: input.id, name: input.name, job: input.job, updatedAt: input.updatedAt ?? Date.now(), revision: currentRevision + 1,
-          outsidePictures: input.outsidePictures,
         }
         metaStore.put(meta)
         bytesStore.put(input.bytes, input.id)

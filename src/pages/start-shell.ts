@@ -151,9 +151,6 @@ window.addEventListener('paste', event => {
   void openInEditor(file)
 })
 
-// A file whose editor never loaded goes after a day, also if no other file is ever opened.
-void pendingFiles.clean().catch((error: unknown) => console.error('design.start.clean_failed', error))
-
 const designs = createBrowserStore()
 let recent: HTMLElement | undefined
 async function showRecent() {
@@ -176,11 +173,17 @@ async function showRecent() {
   recent.append(heading, list)
   document.querySelector('main.start')!.append(recent)
 }
-void showRecent()
 
-// Back can bring this page as it was left.
+function refresh() {
+  void showRecent()
+  // A file whose editor never loaded goes after a day, also if no other file is ever opened.
+  void pendingFiles.clean().catch((error: unknown) => console.error('design.start.clean_failed', error))
+}
+refresh()
+
+// Back can bring this page as it was left, days ago too.
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return
   setComing('')
-  void showRecent()
+  refresh()
 })

@@ -4,15 +4,12 @@ import { serializeDocument, UnreadableFileError } from './document-io.ts'
 
 export type OpenableFile = Pick<File, 'name' | 'arrayBuffer'> & { type?: string }
 
-/**
- * The file as .fig bytes: its own, or those of a new design holding the picture or SVG, which has no picture from
- * another program's file (`outside`, for openFigBytes). The open design isn't touched.
- */
-export async function readAsFig(editor: Editor, file: OpenableFile): Promise<{ bytes: Uint8Array; outside?: [] }> {
+/** The file as .fig bytes: its own, or those of a new design holding the picture or SVG. The open design isn't touched. */
+export async function readAsFig(editor: Editor, file: OpenableFile): Promise<Uint8Array> {
   const format = classifyOpenFile(file)
   if (!format) throw new UnreadableFileError('Design doesn’t open this type of file.')
   const bytes = new Uint8Array(await file.arrayBuffer())
-  if (format.kind === 'fig') return { bytes }
+  if (format.kind === 'fig') return bytes
 
   const documentName = titleFromOpenFile(file.name)
   const placing = createEditor()
@@ -23,7 +20,7 @@ export async function readAsFig(editor: Editor, file: OpenableFile): Promise<{ b
     const placed = await placing.placeFiles([new File([bytes], file.name || documentName, { type: format.mime })], 0, 0)
       .catch((cause: unknown) => { throw new UnreadableFileError('This file can’t be placed.', { cause }) })
     if (!placed) throw new UnreadableFileError('This file is damaged, or draws nothing.')
-    return { bytes: await serializeDocument({ graph: placing.graph, state: { documentName } }), outside: [] }
+    return await serializeDocument({ graph: placing.graph, state: { documentName } })
   } finally {
     placing.dispose()
   }

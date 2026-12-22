@@ -14,7 +14,6 @@ export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 export { blankPageNotice, readAsFig, type OpenableFile } from './open-file.ts'
-export { outsidePictures } from './prune-images.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
 export type { TemplateTree } from './template-tree.ts'

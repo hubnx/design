@@ -149,7 +149,36 @@ test('a saved design opened again drops the picture that is then replaced', asyn
   expect(await savedPictures(store, 'mine')).toEqual([next])
 })
 
-test('another program’s pictures stay through saving, opening again and a copy, and only those', async () => {
+/** A file chosen with Open whose layer “One” then shows another picture: that one, and the pictures saved with it. */
+async function openAndReplace(bytes: Uint8Array, id: number) {
+  const store = newStore()
+  const { editor, controller } = designIn(store, 'opened')
+  controller.markReady()
+  expect(await controller.openFile(new File([bytes.slice()], 'Downloaded.fig'))).toBe(true)
+  const next = editor.storeImage(picture(id))
+  paint(editor, 'One', next)
+  await controller.saveNow()
+  return { next, pictures: await savedPictures(store, 'opened') }
+}
+
+test('a design kept as a file and opened from there also drops the picture that is then replaced', async () => {
+  const { editor, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const old = editor.storeImage(picture(1))
+  addPainted(editor, page.id, 'One', old)
+  const file = await serializeDocument(editor)
+  const { next, pictures } = await openAndReplace(file, 2)
+  expect(pictures).toEqual([next])
+
+  // An archive that ends in a comment is one we can't read, so nothing says that its picture is ours.
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const commented = new Uint8Array([...file, 104, 105])
+  commented[file.length - 2] = 2
+  const unread = await openAndReplace(commented, 2)
+  expect(unread.pictures).toEqual([old, unread.next].sort())
+})
+
+test('another program’s pictures stay through saving, opening again, a copy and a file, and only those', async () => {
   const source = createDesignEditor()
   onTestFinished(() => source.editor.dispose())
   const [shown, unread] = [1, 2].map(id => source.editor.storeImage(picture(id)))
@@ -174,7 +203,8 @@ test('another program’s pictures stay through saving, opening again and a copy
   await store.save({ ...meta, bytes, expectedRevision: meta.revision })
   await controller.saveNow()
   expect(await savedPictures(store, 'copy')).toEqual([shown!, unread!, next].sort())
-  expect((await store.load('copy'))!.meta.outsidePictures?.sort()).toEqual([shown!, unread!].sort())
+  const kept = await openAndReplace((await store.load('copy'))!.bytes, 5)
+  expect(kept.pictures).toEqual([shown!, unread!, kept.next].sort())
 })
 
 /** A design of the person's own, opened again from the store, whose second page isn't loaded. */

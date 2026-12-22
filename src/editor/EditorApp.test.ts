@@ -82,9 +82,8 @@ vi.mock('../engine/index.ts', () => ({
   keepOpenText: vi.fn(),
   endEdits: vi.fn(),
   openFigBytes,
-  readAsFig: async (_: unknown, file: File) => ({ bytes: new Uint8Array(await file.arrayBuffer()) }),
+  readAsFig: async (_: unknown, file: File) => new Uint8Array(await file.arrayBuffer()),
   blankPageNotice: () => null,
-  outsidePictures: () => [],
   UnreadableFileError: class extends Error {},
   serializeDocument,
   loadTemplateIntoGraph: load,
@@ -305,6 +304,29 @@ test.each([
   expect(control('Design title')).toMatchObject({ value: opens ? 'Poster' : 'Untitled', disabled: !opens })
   expect(control('Open').disabled).toBe(false)
   expect(editor.setReadOnly.mock.lastCall).toEqual([!opens])
+})
+
+test('a file handed over while storage can’t be read says so, and Retry opens it', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
+  await createPendingFileStore(stub.idb).put('key', new File(['fig'], 'Poster.fig'))
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); openFigBytes.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  stub.failNextOpen = new Error('Storage is off')
+  ready()
+  await vi.waitFor(() => expect(error()).toContain('storage couldn’t be read'), { timeout: 10_000 })
+  // A reload asks for it again.
+  expect(url()).toBe('/editor/?import=key')
+  const button = (label: string) => findAll(root, node => node.tag === 'button' && textContent(node) === label)[0]!
+  expect(button('Open').disabled).toBe(false)
+  openFigBytes.mockResolvedValueOnce(true)
+  click(button('Retry'))
+  await vi.waitFor(() => expect(url()).toMatch(/^\/editor\/\?doc=./), { timeout: 10_000 })
+  await nextTick()
+  expect(error()).toBe('')
+  expect(findAll(root, node => node['aria-label'] === 'Design title')[0]).toMatchObject({ value: 'Poster', disabled: false })
 })
 
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
