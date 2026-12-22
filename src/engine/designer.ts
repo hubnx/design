@@ -1,9 +1,11 @@
 // Public OpenPencil SDK bindings for Designer view (src/engine/ is the only folder that imports @open-pencil/*).
-import { EDITOR_TOOLS, TOOL_SHORTCUTS, type Tool } from '@open-pencil/core'
+import { EDITOR_TOOLS, TOOL_SHORTCUTS, type Editor, type Tool } from '@open-pencil/core'
 import type { ConstraintType, SceneNode } from '@open-pencil/scene-graph'
+import { deriveVariantProperties } from '@open-pencil/scene-graph/variant-properties'
 
 export { useEditorCommands, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 export { useConstraints } from '@open-pencil/vue/controls/constraints'
+export { useLayout } from '@open-pencil/vue/controls/layout'
 export { useComponentProperties } from '@open-pencil/vue/controls/component-props'
 export { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
 export { LayerTreeRoot, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
@@ -19,7 +21,8 @@ const engineLabels = new Map<Tool, string>(EDITOR_TOOLS.map((item) => [item.key,
 /** §6 toolbar order: Move, Hand, Scale, Frame, Shape (Rectangle), Pen, Text, then other shapes and tools. */
 export const DESIGNER_TOOLS: readonly DesignerTool[] = (
   [['SELECT', 'Move'], ['HAND', 'Hand'], ['SCALE', 'Scale'], ['FRAME', 'Frame'], ['RECTANGLE', 'Shape'], ['PEN', 'Pen'], ['TEXT', 'Text'],
-    ['ELLIPSE', 'Ellipse'], ['LINE', 'Line'], ['POLYGON', 'Polygon'], ['STAR', 'Star'], ['SECTION', 'Section'], ['PENCIL', 'Pencil'], ['EYEDROPPER', 'Eyedropper'], ['COMMENT', 'Comment']] as const
+    ['ELLIPSE', 'Ellipse'], ['LINE', 'Line'], ['POLYGON', 'Polygon'], ['STAR', 'Star'], ['SECTION', 'Section'], ['PENCIL', 'Pencil'], ['EYEDROPPER', 'Eyedropper'],
+    ['SPEC', 'Spec'], ['STICKY', 'Sticky note'], ['SHAPE_WITH_TEXT', 'Shape with text'], ['CONNECTOR', 'Connector']] as const
 ).map(([key, label]) => ({ key, label: label ?? engineLabels.get(key) ?? key, shortcut: shortcuts.get(key) ?? '' }))
 
 export const CONSTRAINT_OPTIONS: Readonly<Record<'horizontal' | 'vertical', ReadonlyArray<{ value: ConstraintType; label: string }>>> = {
@@ -28,3 +31,18 @@ export const CONSTRAINT_OPTIONS: Readonly<Record<'horizontal' | 'vertical', Read
 }
 
 export const canEditNodeSize = (node: SceneNode | null) => Boolean(node && node.type !== 'CANVAS')
+
+/** The engine reads variant properties from names alone, and makes none without `/` or `Property=Value`. */
+export function nameVariants(editor: Editor, nodes: readonly SceneNode[]) {
+  if (deriveVariantProperties(nodes, () => '')) return
+  const plain = (name: string) => name.replace(/[/=,]/g, ' ').trim()
+  const set = plain(nodes[0]?.name ?? '')
+  const taken = new Set<string>()
+  for (const node of nodes) {
+    const own = plain(node.name)
+    let value = own
+    for (let n = 2; taken.has(value); n++) value = `${own} ${n}`
+    taken.add(value)
+    editor.updateNodeWithUndo(node.id, { name: `${set}/${value}` }, 'Name variant')
+  }
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { endEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { getTemplate } from '../templates/catalogue.ts'
@@ -22,6 +23,12 @@ const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
 const storage = createAutosaveController(editor, { initialTitle, initialJob })
 const view = createViewController()
+// Designer's tools have no controls in Easy, so nothing of theirs may go on running there.
+watch(() => view.effective, (next) => {
+  if (next !== 'easy') return
+  endEdits(editor)
+  editor.setTool('SELECT')
+})
 const easyControls = useTemplateRef<InstanceType<typeof EasyControls>>('easyControls')
 const designerLeft = useTemplateRef<HTMLElement>('designerLeft')
 const designerToolbar = useTemplateRef<HTMLElement>('designerToolbar')

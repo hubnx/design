@@ -2,6 +2,7 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { endEdits } from '../engine/document-io.ts'
 import { isLocked } from '../engine/easy.ts'
 import { installEasyInput } from './easy-input.ts'
 import type { EditorView } from './view.ts'
@@ -15,6 +16,8 @@ useEditorKeyboard({
   active: () => !props.dialogOpen && !!editor.textEditor,
   ignore(event) {
     const target = event.target as Element | null
+    // Arrows nudge the artwork only from the canvas or the page itself; a focused control keeps them.
+    if (event.key?.startsWith('Arrow') && target && target.tagName !== 'CANVAS' && target.tagName !== 'BODY') return true
     // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
     if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
     // The engine listens on window in capture, before the panel can stop Escape.
@@ -25,6 +28,8 @@ useEditorKeyboard({
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
+    // Declines, so the engine's own shortcut still changes the page.
+    { id: 'end-edits-on-page-key', keys: ['PageUp', 'PageDown'], run: () => { endEdits(editor); return false } },
   ],
 })
 

@@ -1,7 +1,8 @@
 /* Designer view docks, layer rows, properties and bottom toolbar (§2–§8, tokens only). */
 .editor-main[data-view="designer"] { position: relative; grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "left canvas right" "left bottom right"; }
 .editor-main[data-view="easy"] .designer-host { display: none; }
-#designer-left { grid-area: left; display: flex; min-height: var(--space-0); }
+#designer-left { grid-area: left; min-height: var(--space-0); }
+.editor-main[data-view="designer"] #designer-left { display: flex; }
 #designer-toolbar { grid-area: bottom; min-width: var(--space-0); }
 #right-panel { display: flex; min-height: var(--space-0); }
 

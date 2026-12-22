@@ -2,6 +2,8 @@
 import { createRenderer, defineComponent, h, nextTick, onMounted, onUnmounted } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import type { Editor, SceneGraph, SceneNode } from '../engine/index.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
 
 const harness = vi.hoisted(() => ({
@@ -11,6 +13,10 @@ const harness = vi.hoisted(() => ({
   graph: null as SceneGraph | null,
   page: null as SceneNode | null,
   triggerReady: null as (() => void) | null,
+  keys: null as null | {
+    ignore: (event: KeyboardEvent) => boolean
+    shortcuts: { keys: string | string[]; run: () => unknown }[]
+  },
 }))
 
 vi.mock('../engine/index.ts', async (importOriginal) => {
@@ -38,6 +44,7 @@ vi.mock('../engine/index.ts', async (importOriginal) => {
     },
     CanvasRoot,
     CanvasSurface,
+    useEditorKeyboard(options: NonNullable<typeof harness.keys>) { harness.keys = options },
   }
 })
 
@@ -377,4 +384,156 @@ test('Designer bypasses Easy canvas tap-to-edit while Easy still activates it', 
   await nextTick()
   expect(startEditSpy).not.toHaveBeenCalled()
   expect(editor.state.editingTextId).toBeNull()
+})
+
+const DESIGNER = { [VIEW_STORAGE_KEY]: 'designer' }
+const box = (name: string, x = 0) => ({ name, x, y: 0, width: 40, height: 40 })
+const enter = (node: Node | undefined, value: string) => (node!.onChange as (e: { target: { value: string } }) => void)({ target: { value } })
+
+test('the empty Designer hosts stay hidden in Easy view', () => {
+  const css = readFileSync(join(import.meta.dirname, 'designer.css'), 'utf8')
+  // An id selector outranks the rule that hides the hosts, so none may set display on its own.
+  expect(css).not.toMatch(/^#designer-(left|toolbar)\s*\{[^}]*display/m)
+  expect(css).toContain('.editor-main[data-view="easy"] .designer-host { display: none; }')
+})
+
+test('changing page ends the open path and text edit on the page they were made on', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  await nextTick()
+  const open = async (name: string, id: string) => {
+    click(button(name))
+    await vi.waitFor(() => expect(editor.state.currentPageId).toBe(id), { timeout: 10_000 })
+  }
+
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
+  await open('Page 2', page2.id)
+  expect(editor.state.penState).toBeNull()
+  expect(graph.getChildren(page.id).map((node) => node.type)).toContain('VECTOR')
+  expect(graph.getChildren(page2.id)).toEqual([])
+
+  await open('Page 1', page.id)
+  editor.select([text.id]); editor.startTextEditing(text.id)
+  await open('Page 2', page2.id)
+  expect(editor.state.editingTextId).toBeNull()
+
+  // The engine's Page Up and Down keys end them too, then go on to change the page.
+  await open('Page 1', page.id)
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
+  const pageKey = harness.keys!.shortcuts.find((shortcut) => [shortcut.keys].flat().includes('PageDown'))!
+  expect(pageKey.run()).toBe(false)
+  expect(editor.state.penState).toBeNull()
+})
+
+test('Add page is one Undo step', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  click(button('Add page'))
+  await vi.waitFor(() => expect(editor.state.currentPageId).not.toBe(page.id), { timeout: 10_000 })
+  expect(editor.undo.peekUndo()?.label).toBe('Add page')
+  editor.undoAction()
+  expect(graph.getPages()).toHaveLength(1)
+  await vi.waitFor(() => expect(editor.state.currentPageId).toBe(page.id), { timeout: 10_000 })
+})
+
+test('a failed page action is announced beside the pages, with Properties folded', async () => {
+  const { root, graph, button, click } = mountEditor(1024, 900, DESIGNER)
+  await nextTick()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(graph, 'addPage').mockImplementation(() => { throw new Error('nope') })
+  click(button('Add page'))
+  await nextTick()
+  expect(findAll(root, (n) => n.role === 'alert').map(textContent)).toEqual(['Couldn’t add a page. Try again.'])
+})
+
+test('a typed size moves constrained children, as one Undo step', async () => {
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const frame = graph.createNode('FRAME', page.id, { name: 'Card', x: 0, y: 0, width: 200, height: 120 })
+  const child = graph.createNode('RECTANGLE', frame.id, { ...box('Pinned', 140), horizontalConstraint: 'MAX' })
+  editor.select([frame.id])
+  await nextTick()
+  enter(findAll(root, (n) => n.class === 'number-input')[0], '300')
+  expect(graph.getNode(frame.id)?.width).toBe(300)
+  expect(graph.getNode(child.id)?.x).toBe(240)
+  expect(editor.undo.peekUndo()?.label).toBe('Resize width')
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.width).toBe(200)
+  expect(graph.getNode(child.id)?.x).toBe(140)
+})
+
+test('Combine as variants undoes in one step, names included', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const a = graph.createNode('COMPONENT', page.id, box('Button/Primary'))
+  const b = graph.createNode('COMPONENT', page.id, box('Button/Secondary', 60))
+  editor.select([a.id, b.id])
+  await nextTick()
+  click(button('Combine as variants'))
+  expect(editor.getSelectedNode()?.type).toBe('COMPONENT_SET')
+  editor.undoAction()
+  expect(graph.getChildren(page.id).map((node) => node.name)).toEqual(['Button/Primary', 'Button/Secondary'])
+})
+
+test('ordinarily named components combine into a variant property that Add variant extends', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const a = graph.createNode('COMPONENT', page.id, box('Rectangle 1'))
+  const b = graph.createNode('COMPONENT', page.id, box('Rectangle 2', 60))
+  editor.select([a.id, b.id])
+  await nextTick()
+  click(button('Combine as variants'))
+  await nextTick()
+  const set = editor.getSelectedNode()!
+  expect(set.name).toBe('Rectangle 1')
+  expect(set.componentPropertyDefinitions[0]?.variantOptions).toEqual(['Rectangle 1', 'Rectangle 2'])
+  click(button('Add variant'))
+  expect(graph.getChildren(set.id)).toHaveLength(3)
+  editor.undoAction(); editor.undoAction()
+  expect(graph.getChildren(page.id).map((node) => node.name)).toEqual(['Rectangle 1', 'Rectangle 2'])
+})
+
+test('commands the engine would decline for layers in different parents are not offered', async () => {
+  const { editor, graph, page, button } = mountEditor(1280, 900, DESIGNER)
+  const frame = graph.createNode('FRAME', page.id, box('Card'))
+  const inside = graph.createNode('RECTANGLE', frame.id, box('Inside'))
+  const outside = graph.createNode('RECTANGLE', page.id, box('Outside', 60))
+  editor.select([inside.id, outside.id])
+  await nextTick()
+  expect(button('Wrap in auto layout')?.disabled).toBe(true)
+  expect(button('Wrap in auto layout')?.['aria-description']).toBeTruthy()
+  expect(button('Create component')).toBeUndefined()
+  expect(button('Union')).toBeUndefined()
+  editor.select([graph.createNode('COMPONENT', page.id, box('Made', 120)).id])
+  await nextTick()
+  expect(button('Create component')).toBeUndefined()
+})
+
+test('the toolbar lists the engine tools that work on the canvas, without Comment', async () => {
+  const { editor, button, click } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  expect(button('Comment')).toBeUndefined()
+  for (const [label, tool] of [['Spec', 'SPEC'], ['Sticky note', 'STICKY'], ['Shape with text', 'SHAPE_WITH_TEXT'], ['Connector', 'CONNECTOR']]) {
+    click(button(label!))
+    expect(editor.state.activeTool).toBe(tool)
+  }
+})
+
+test.each([['switching', 1280], ['narrowing', 700]] as const)('%s to Easy ends Designer’s tool and open path', async (how, width) => {
+  const { editor, win, button, click } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
+  if (how === 'switching') click(button('Easy'))
+  else win.dispatchResize(width, 900)
+  await nextTick()
+  expect(editor.state.penState).toBeNull()
+  expect(editor.state.activeTool).toBe('SELECT')
+})
+
+test('arrow keys nudge only from the canvas or the page body', async () => {
+  mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  const ignores = (tagName: string) => harness.keys!.ignore({ key: 'ArrowLeft', target: { tagName, closest: () => null } } as unknown as KeyboardEvent)
+  expect(ignores('BUTTON')).toBe(true)
+  expect(ignores('DIV')).toBe(true)
+  expect(ignores('CANVAS')).toBe(false)
+  expect(ignores('BODY')).toBe(false)
 })

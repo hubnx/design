@@ -1,28 +1,32 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRaw, useTemplateRef, watch } from 'vue'
 import {
-  CONSTRAINT_OPTIONS, DESIGNER_TOOLS, LayerTreeRoot, canEditNodeSize,
-  useComponentProperties, useConstraints, useEditorCommands, usePageList, useVariantAuthoring,
+  CONSTRAINT_OPTIONS, DESIGNER_TOOLS, LayerTreeRoot, canEditNodeSize, nameVariants,
+  useComponentProperties, useConstraints, useEditorCommands, useLayout, usePageList, useVariantAuthoring,
   type ConstraintType, type EditorCommandId, type Tool,
 } from '../engine/designer.ts'
+import { endEdits } from '../engine/document-io.ts'
 import { isLocked } from '../engine/easy.ts'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
+import { vRove } from './rove.ts'
 import type { ViewController } from './view.ts'
 import './designer.css'
 
 const props = defineProps<{ leftHost: HTMLElement; toolbarHost: HTMLElement; rightHost: HTMLElement; canvasReady: boolean; view: ViewController }>()
 const editor = useEditor()
-const { selectedNode, selectedCount } = useSelectionState()
+const { selectedIds, selectedNode, selectedCount } = useSelectionState()
 const { pages, currentPageId, switchPage, addPage } = usePageList()
 const { commands, runCommand } = useEditorCommands()
 const constraints = useConstraints()
+const layout = useLayout()
 const componentProps = useComponentProperties()
 const variantAuthoring = useVariantAuthoring()
 const propertiesButton = useTemplateRef<HTMLButtonElement>('propertiesButton')
 const closePropertiesButton = useTemplateRef<HTMLButtonElement>('closePropertiesButton')
 const sizeError = ref('')
-const actionError = ref('')
-watch(() => selectedNode.value?.id, () => { sizeError.value = ''; actionError.value = '' })
+type ErrorPlace = 'pages' | 'layers' | 'properties'
+const actionError = ref<{ at: ErrorPlace; message: string } | null>(null)
+watch(() => selectedNode.value?.id, () => { sizeError.value = ''; actionError.value = null })
 
 // Lucide 24x24 stroke-2 paths (ISC), kept inline so the editor never pulls the full icon JSON.
 const ICONS: Partial<Record<Tool, string>> = {
@@ -39,8 +43,11 @@ const ICONS: Partial<Record<Tool, string>> = {
   STAR: 'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z',
   SECTION: 'M5 3a2 2 0 0 0-2 2m16-2a2 2 0 0 1 2 2m0 14a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1m4-18h1m-1 18h1M3 9v1m18-1v1M3 14v1m18-1v1',
   PENCIL: 'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4',
+  SPEC: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M10 9H8m8 4H8m8 4H8',
+  STICKY: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8ZM15 3v4a2 2 0 0 0 2 2h4',
+  SHAPE_WITH_TEXT: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 9V8h8v1m-4-1v8m-2 0h4',
+  CONNECTOR: 'M6 16a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM18 2a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM9 19h4a2 2 0 0 0 2-2V7a2 2 0 0 1 0-2',
   EYEDROPPER: 'm12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12M18 9l.4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4l3.4-3.4a1 1 0 1 1 3 3z',
-  COMMENT: 'M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z',
 }
 const BOOLEANS: ReadonlyArray<readonly [EditorCommandId, string]> = [
   ['selection.booleanUnion', 'Union'], ['selection.booleanSubtract', 'Subtract'],
@@ -56,18 +63,26 @@ const selectedLocked = computed(() => Boolean(selectedNode.value && isLocked(edi
 const sizeEditable = computed(() => selectedCount.value === 1 && canEditNodeSize(selectedNode.value) && !selectedLocked.value)
 const nodeSize = computed(() => { void editor.state.sceneVersion; return selectedNode.value ? { width: Math.round(selectedNode.value.width), height: Math.round(selectedNode.value.height) } : null })
 const variantControls = computed(() => componentProps.controls.value.filter((c) => c.type === 'VARIANT'))
-const hasComponentSection = computed(() =>
-  commands['selection.createComponent'].enabled.value || commands['selection.createComponentSet'].enabled.value ||
+// The engine silently declines these across parents, so they aren't offered there.
+const siblings = computed(() => {
+  void editor.state.sceneVersion
+  return new Set([...selectedIds.value].map((id) => editor.graph.getNode(id)?.parentId)).size === 1
+})
+const canComponent = computed(() => commands['selection.createComponent'].enabled.value && siblings.value &&
+  !(selectedCount.value === 1 && selectedNode.value?.type === 'COMPONENT'))
+const canCombine = computed(() => commands['selection.createComponentSet'].enabled.value && siblings.value)
+const hasComponentSection = computed(() => canComponent.value || canCombine.value ||
   commands['selection.createInstance'].enabled.value || variantAuthoring.active.value || variantControls.value.length > 0)
 const showProperties = computed(() => !props.view.isFolded('right'))
 const isOverlay = computed(() => props.view.band === 'medium')
 
-function runSafe(fn: () => unknown, message: string) {
-  actionError.value = ''
+function runSafe(fn: () => unknown, message: string, at: ErrorPlace = 'properties') {
+  actionError.value = null
+  const fail = (error: unknown) => { console.error('design.designer.action_failed', error); actionError.value = { at, message } }
   try {
     const out = fn()
-    if (out instanceof Promise) out.catch((error) => { console.error('design.designer.action_failed', error); actionError.value = message })
-  } catch (error) { console.error('design.designer.action_failed', error); actionError.value = message }
+    if (out instanceof Promise) out.catch(fail)
+  } catch (error) { fail(error) }
 }
 const invoke = (id: EditorCommandId, label: string) => runSafe(() => runCommand(id), `Couldn’t run ${label}.`)
 const kindLabel = (type: string) => type.toLowerCase().replaceAll('_', ' ')
@@ -79,6 +94,19 @@ function toggleProperties() {
   if (opening && isOverlay.value) void nextTick(() => closePropertiesButton.value?.focus())
 }
 
+function openPage(id: string) {
+  if (id === currentPageId.value) return
+  runSafe(() => { endEdits(editor); return switchPage(id) }, 'Couldn’t switch pages. Try again.', 'pages')
+}
+function newPage() {
+  runSafe(() => { endEdits(editor); editor.recordEdit({ label: 'Add page', selection: 'keep' }, () => addPage()) }, 'Couldn’t add a page. Try again.', 'pages')
+}
+function combineVariants() {
+  runSafe(() => editor.recordEdit({ label: 'Combine as variants', selection: 'restore' }, () => {
+    nameVariants(editor, editor.getSelectedNodes())
+    runCommand('selection.createComponentSet')
+  }), 'Couldn’t combine these as variants.')
+}
 function addText() {
   runSafe(() => {
     const { width, height } = editor.getViewportSize()
@@ -89,7 +117,7 @@ function addText() {
       editor.updateNodeWithUndo(created, { textAutoResize: 'WIDTH_AND_HEIGHT' }); editor.select([created]); return created
     })
     editor.startTextEditing(id)
-  }, 'Couldn’t add text.')
+  }, 'Couldn’t add text. Try again.', 'layers')
 }
 function commitSize(axis: 'width' | 'height', raw: string) {
   sizeError.value = ''
@@ -98,7 +126,12 @@ function commitSize(axis: 'width' | 'height', raw: string) {
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed < 1) { sizeError.value = 'Enter a size of at least 1 px.'; return }
   const value = Math.round(parsed)
-  if (value !== Math.round(node[axis])) runSafe(() => editor.updateNodeWithUndo(node.id, { [axis]: value }, axis === 'width' ? 'Resize width' : 'Resize height'), 'Couldn’t resize the selection.')
+  if (value === Math.round(node[axis])) return
+  // The engine's size field: children follow their constraints, paths scale and auto-layout sizing turns fixed.
+  runSafe(() => editor.undo.runBatch(`Resize ${axis}`, () => {
+    layout.updateAxisSize(axis, value)
+    layout.commitAxisSize(axis, value, node[axis])
+  }), 'Couldn’t resize the selection.')
 }
 </script>
 
@@ -114,13 +147,14 @@ function commitSize(axis: 'width' | 'height', raw: string) {
         <div class="panel-header">
           <h2 id="designer-pages-title">Pages</h2>
           <div class="header-actions">
-            <button type="button" class="icon-button compact" aria-label="Add page" title="Add page" @click="runSafe(() => addPage(), 'Couldn’t add a page.')"><svg class="icon-row" v-bind="SVG"><path d="M5 12h14m-7-7v14" /></svg></button>
+            <button type="button" class="icon-button compact" aria-label="Add page" title="Add page" @click="newPage"><svg class="icon-row" v-bind="SVG"><path d="M5 12h14m-7-7v14" /></svg></button>
             <button type="button" class="icon-button compact" aria-label="Hide Pages and Layers" aria-expanded="true" title="Hide Pages and Layers" @click="view.setFolded('left', true)"><svg class="icon-row" v-bind="SVG"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></svg></button>
           </div>
         </div>
-        <ul class="page-list" role="list">
-          <li v-for="p in pages" :key="p.id">
-            <button type="button" class="page-row" :class="{ selected: p.id === currentPageId }" :aria-current="p.id === currentPageId ? 'page' : undefined" @click="runSafe(() => switchPage(p.id), 'Couldn’t switch pages.')">
+        <div v-if="actionError?.at === 'pages'" class="inline-error" role="alert">{{ actionError.message }}</div>
+        <ul v-rove class="page-list" role="list">
+          <li v-for="p in pages" :key="p.id" data-rove-row>
+            <button data-rove="name" type="button" class="page-row" :class="{ selected: p.id === currentPageId }" :aria-current="p.id === currentPageId ? 'page' : undefined" @click="openPage(p.id)">
               <svg v-if="p.id === currentPageId" class="icon-row" v-bind="SVG"><path d="M20 6L9 17l-5-5" /></svg>
               <span class="truncate">{{ p.name }}</span>
             </button>
@@ -129,27 +163,28 @@ function commitSize(axis: 'width' | 'height', raw: string) {
       </section>
       <section class="dock-section layers-section" aria-labelledby="designer-layers-title">
         <div class="panel-header"><h2 id="designer-layers-title">Layers</h2></div>
+        <div v-if="actionError?.at === 'layers'" class="inline-error" role="alert">{{ actionError.message }}</div>
         <LayerTreeRoot v-slot="{ visibleRows, expanded, selectedIds, actions }">
           <div v-if="visibleRows.length === 0" class="empty-layers">
             <h3>No layers yet</h3><p>Add text or a picture.</p>
             <button type="button" class="button-secondary" :disabled="!canvasReady" :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'" @click="addText">Add text</button>
           </div>
-          <ul v-else class="layer-list" role="list">
-            <li v-for="row in visibleRows" :key="row.node.id" class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
+          <ul v-else v-rove class="layer-list" role="list">
+            <li v-for="row in visibleRows" :key="row.node.id" data-rove-row class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
               :style="{ paddingInlineStart: `calc(var(--space-2) + ${row.level - 1} * var(--space-3))` }">
-              <button v-if="row.hasChildren" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
+              <button v-if="row.hasChildren" data-rove="expand" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
                 :aria-expanded="expanded.includes(row.node.id)" @click="actions.toggleExpand(row.node.id)">
                 <svg class="icon-row" v-bind="SVG"><path :d="expanded.includes(row.node.id) ? 'm6 9 6 6 6-6' : 'm9 18 6-6-6-6'" /></svg>
               </button>
-              <button type="button" class="icon-button compact" :aria-label="row.node.visible ? `Hide ${row.node.name}` : `Show ${row.node.name}`" :aria-pressed="!row.node.visible" @click="editor.toggleNodeVisibility(row.node.id)">
+              <button data-rove="eye" type="button" class="icon-button compact" :aria-label="row.node.visible ? `Hide ${row.node.name}` : `Show ${row.node.name}`" :aria-pressed="!row.node.visible" @click="editor.toggleNodeVisibility(row.node.id)">
                 <svg class="icon-row" v-bind="SVG"><path :d="row.node.visible ? 'M2.062 12.348a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 19.876 0a1 1 0 0 1 0 .696a10.75 10.75 0 0 1-19.876 0M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z' : 'M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 4.446-5.143M2 2l20 20'" /></svg>
               </button>
               <span class="layer-thumb" aria-hidden="true">{{ row.node.type.slice(0, 1) }}</span>
-              <button type="button" class="layer-select" :title="row.node.name" :aria-current="selectedIds.has(row.node.id) ? 'true' : undefined"
+              <button data-rove="name" type="button" class="layer-select" :title="row.node.name" :aria-current="selectedIds.has(row.node.id) ? 'true' : undefined"
                 @click="actions.select(row.node.id, { additive: $event.metaKey || $event.ctrlKey, range: $event.shiftKey })">
                 <span class="layer-name truncate">{{ row.node.name }}</span><span class="layer-kind">{{ kindLabel(row.node.type) }}</span>
               </button>
-              <button type="button" class="icon-button compact" :aria-label="row.node.locked ? `Unlock ${row.node.name}` : `Lock ${row.node.name}`" :aria-pressed="row.node.locked" @click="editor.toggleNodeLock(row.node.id)">
+              <button data-rove="lock" type="button" class="icon-button compact" :aria-label="row.node.locked ? `Unlock ${row.node.name}` : `Lock ${row.node.name}`" :aria-pressed="row.node.locked" @click="editor.toggleNodeLock(row.node.id)">
                 <svg class="icon-row" v-bind="SVG"><rect width="18" height="11" x="3" y="11" rx="2" /><path :d="row.node.locked ? 'M7 11V7a5 5 0 0 1 10 0v4' : 'M7 11V7a5 5 0 0 1 9.9-1'" /></svg>
               </button>
             </li>
@@ -173,7 +208,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
         </button>
       </div>
       <div class="panel-body">
-        <div v-if="actionError" class="inline-error" role="alert">{{ actionError }}</div>
+        <div v-if="actionError?.at === 'properties'" class="inline-error" role="alert">{{ actionError.message }}</div>
         <div v-if="selectedCount === 0" class="prop-group">
           <h3 class="prop-heading">Page</h3>
           <div class="prop-summary">{{ currentPage?.name || 'Page' }}</div>
@@ -204,7 +239,8 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           </div>
           <div class="prop-group">
             <h3 class="prop-heading">Auto layout</h3>
-            <button type="button" class="button-secondary panel-action" :disabled="!commands['selection.wrapInAutoLayout'].enabled.value"
+            <button type="button" class="button-secondary panel-action" :disabled="!commands['selection.wrapInAutoLayout'].enabled.value || !siblings"
+              :aria-description="siblings ? undefined : 'Select layers in the same group or frame.'"
               @click="invoke('selection.wrapInAutoLayout', 'Wrap in auto layout')">Wrap in auto layout</button>
           </div>
           <div v-if="constraints.active.value" class="prop-group">
@@ -218,8 +254,8 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           </div>
           <div v-if="hasComponentSection" class="prop-group">
             <h3 class="prop-heading">Components</h3>
-            <button v-if="commands['selection.createComponent'].enabled.value" type="button" class="button-secondary panel-action" @click="invoke('selection.createComponent', 'Create component')">Create component</button>
-            <button v-if="commands['selection.createComponentSet'].enabled.value" type="button" class="button-secondary panel-action" @click="invoke('selection.createComponentSet', 'Combine as variants')">Combine as variants</button>
+            <button v-if="canComponent" type="button" class="button-secondary panel-action" @click="invoke('selection.createComponent', 'Create component')">Create component</button>
+            <button v-if="canCombine" type="button" class="button-secondary panel-action" @click="combineVariants">Combine as variants</button>
             <button v-if="commands['selection.createInstance'].enabled.value" type="button" class="button-secondary panel-action" @click="invoke('selection.createInstance', 'Create instance')">Create instance</button>
             <button v-if="variantAuthoring.active.value" type="button" class="button-secondary panel-action" @click="runSafe(() => variantAuthoring.addVariant(), 'Couldn’t add a variant.')">Add variant</button>
             <label v-for="control in variantControls" :key="control.id" class="field-label">{{ control.name }}
@@ -229,7 +265,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
               </select>
             </label>
           </div>
-          <div v-if="commands['selection.booleanUnion'].enabled.value" class="prop-group">
+          <div v-if="commands['selection.booleanUnion'].enabled.value && siblings" class="prop-group">
             <h3 class="prop-heading">Boolean operations</h3>
             <div class="boolean-grid">
               <button v-for="[id, label] in BOOLEANS" :key="id" type="button" class="button-secondary" @click="invoke(id, label)">{{ label }}</button>
@@ -241,15 +277,15 @@ function commitSize(axis: 'width' | 'height', raw: string) {
   </Teleport>
 
   <Teleport :to="toRaw(toolbarHost)">
-    <div class="designer-toolbar" role="toolbar" aria-label="Designer tools">
+    <div v-rove class="designer-toolbar" role="toolbar" aria-label="Designer tools">
       <div class="designer-tools-scroll">
-        <button v-for="tool in DESIGNER_TOOLS" :key="tool.key" type="button" class="designer-tool" :class="{ active: editor.state.activeTool === tool.key }"
+        <button v-for="tool in DESIGNER_TOOLS" :key="tool.key" data-rove="tool" type="button" class="designer-tool" :class="{ active: editor.state.activeTool === tool.key }"
           :aria-pressed="editor.state.activeTool === tool.key" :title="tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label" @click="editor.setTool(tool.key)">
           <svg class="icon-toolbar" v-bind="SVG"><path :d="ICONS[tool.key]" /></svg>
           <span class="rail-caption">{{ tool.label }}</span>
         </button>
       </div>
-      <button v-if="isOverlay" ref="propertiesButton" type="button" class="button-secondary properties-pin" :class="{ selected: showProperties }"
+      <button v-if="isOverlay" ref="propertiesButton" data-rove="tool" type="button" class="button-secondary properties-pin" :class="{ selected: showProperties }"
         :aria-expanded="showProperties" aria-controls="designer-properties" @click="toggleProperties">Properties</button>
     </div>
   </Teleport>
