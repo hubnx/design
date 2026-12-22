@@ -8,8 +8,8 @@ const emit = defineEmits<{ announce: [message: string] }>()
 const saveLabels = { saving: 'Saving…', saved: 'Saved', unsaved: 'Unsaved changes', idle: '', error: '' }
 watch(() => {
   const { status, saveError, openError, exportErrors, notice } = props.storage.state
-  return [saveLabels[status], saveError, openError, exportErrors.map(e => e.message).join(" "), notice].filter(Boolean).join(' ')
-}, message => emit('announce', message))
+  return [saveLabels[status], saveError, openError, exportErrors.map(e => e.message).join(' '), notice]
+}, message => emit('announce', message.filter(Boolean).join(' ')))
 
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 
@@ -22,7 +22,7 @@ const alerts = computed(() => {
   if (saveError) alerts.push({ key: 'save', message: saveError, label: 'Retry', act: () => void props.storage.saveNow() })
   if (openError) alerts.push({ key: 'open', message: openError, label: 'Open', act: pickFile })
   for (const { id, message } of exportErrors) {
-    alerts.push({ key: id, message, label: 'Retry', act: () => void props.storage.retryExport(id), dismiss: () => props.storage.dismissExport(id) })
+    alerts.push({ key: id, message, label: 'Retry', act: () => saveAsFile(id), dismiss: () => props.storage.dismissExport(id) })
   }
   return alerts
 })
@@ -36,9 +36,8 @@ function onFileChange(event: Event) {
   if (file) void props.storage.openFile(file)
 }
 
-async function saveAsFile() {
-  emit('announce', '')
-  if (await props.storage.saveAsFile()) {
+async function saveAsFile(id?: number) {
+  if (await (id === undefined ? props.storage.saveAsFile() : props.storage.retryExport(id))) {
     emit('announce', window.showSaveFilePicker ? 'File saved.' : 'Download started.')
   }
 }
@@ -88,6 +87,6 @@ onUnmounted(() => {
     </span>
     <input ref="fileInput" type="file" aria-label="Open design" :accept="OPEN_FILE_ACCEPT" :disabled="cannotOpen" hidden @change="onFileChange">
     <button type="button" class="button-secondary" :disabled="cannotOpen" @click="pickFile">Open</button>
-    <button type="button" class="button-secondary" :disabled="disabled" @click="storage.saveAsFile()">Save as file</button>
+    <button type="button" class="button-secondary" :disabled="disabled" @click="saveAsFile()">Save as file</button>
   </div>
 </template>

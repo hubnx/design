@@ -137,7 +137,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   ;(dismissFile.onClick as () => void)()
   expect(storage.dismissExport).toHaveBeenCalledExactlyOnceWith(7)
   await nextTick()
-  expect(findAll(root, (n) => n.role === 'alert')).toHaveLength(1)
+  expect(findAll(root, (n) => n.class === 'inline-error')).toHaveLength(1)
 
   // Conflict notice shows words and Dismiss.
   state.notice = 'Saved as “Flyer (copy)” because another tab updated the original.'

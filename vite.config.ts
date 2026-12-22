@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, runnerImport, type Plugin } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
+import { canvasTextLabel } from './src/engine/canvas-text.ts'
 import { JOBS, getJob } from './src/jobs.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
@@ -93,6 +94,7 @@ export default defineConfig({
   plugins: [
     vue(),
     textToCodePlugin(),
+    canvasTextLabel,
     templateMetadata,
     templateTrees,
     {
@@ -180,6 +182,8 @@ export default defineConfig({
   // 165–347 s. Six workers ran all 301 tests in 32 s at the same load (12-20). Meet's 20 s floor (048ba6a) stays met; the
   // limit only catches a hang, since no test here measures speed.
   test: {
+    // Run the canvas text session through the same label transform as the browser.
+    server: { deps: { inline: ['@open-pencil/vue/dist/canvas/text-edit'] } },
     setupFiles: ['./tests/helpers/orphan-watchdog.ts'],
     maxWorkers: 6,
     testTimeout: 60_000,

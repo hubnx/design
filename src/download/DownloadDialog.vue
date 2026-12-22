@@ -107,17 +107,19 @@ async function download() {
           </template>
         </template>
       </fieldset>
-      <div aria-live="polite">
-        <slot />
-        <div v-if="error" class="download-error">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
-          </svg>
-          {{ error }}
+      <div>
+        <div aria-live="polite">
+          <slot />
+          <div v-if="error" class="download-error">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
+            </svg>
+            {{ error }}
+          </div>
+          <template v-if="warnings.length">Downloaded with changes
+            <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
+          </template>
         </div>
-        <template v-if="warnings.length">Downloaded with changes
-          <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
-        </template>
         <button class="download" :disabled="busy || !!unfinished">{{ busy ? 'Downloading…' : 'Download' }}</button>
       </div>
     </form>

@@ -45,9 +45,14 @@ const editable = computed(() => canvasReady.value && storage.state.phase === 're
 const downloadOpen = ref(false)
 const fontsOpen = ref(false)
 const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
-const announcement = ref('')
+// Vue batches a synchronous clear and retry. Replace just the message so the
+// existing live region sees a new child even when its text hasn't changed.
+function liveMessage(message: string) { return { message, key: Symbol() } }
+const announcement = ref(liveMessage(''))
+function announce(message: string) { announcement.value = liveMessage(message) }
+
 function openDownload() {
-  announcement.value = ''
+  announce('')
   downloadOpen.value = editable.value
 }
 
@@ -56,7 +61,7 @@ async function closeDownload(result: string) {
   await nextTick()
   // showModal normally restores the opener, including for the keyboard shortcut.
   if (document.activeElement === document.body) downloadButton.value?.focus()
-  announcement.value = result
+  announce(result)
 }
 
 // The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
@@ -68,7 +73,7 @@ const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : f
   : null))
 const undoButton = useTemplateRef<HTMLButtonElement>('undoButton')
 const redoButton = useTemplateRef<HTMLButtonElement>('redoButton')
-const historyError = ref<{ action: 'undo' | 'redo'; message: string } | null>(null)
+const historyError = ref<{ action: 'undo' | 'redo'; message: string; key: symbol } | null>(null)
 
 // OpenPencil records typing on Done or a history step. Undo can keep the same edit open.
 function editedText() {
@@ -131,7 +136,7 @@ function runHistory(action: 'undo' | 'redo') {
     }
   } catch (error) {
     console.error(`design.history.${action}_failed`, error)
-    historyError.value = { action, message: action === 'undo' ? 'Couldn’t undo that step.' : 'Couldn’t redo that step.' }
+    historyError.value = { action, ...liveMessage(action === 'undo' ? 'Couldn’t undo that step.' : 'Couldn’t redo that step.') }
   }
 }
 
@@ -209,7 +214,7 @@ async function openTemplate(id: string) {
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
-        <FileControls :storage="storage" :canvas-ready="canvasReady" @announce="announcement = $event" />
+        <FileControls :storage="storage" :canvas-ready="canvasReady" @announce="announce" />
         <div v-if="view.canChoose" class="view-choice" role="group" aria-label="Editor view">
           <button v-for="option in (['easy', 'designer'] as const)" :key="option" type="button"
             class="choice-segment" :class="{ selected: view.effective === option }"
@@ -261,7 +266,7 @@ async function openTemplate(id: string) {
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective">
-    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announcement = $event" />
+    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
       <EditorCanvas :dialog-open="downloadOpen || fontsOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
@@ -274,14 +279,14 @@ async function openTemplate(id: string) {
   </main>
   <ClearingNotice :storage="storage" />
   <div class="visually-hidden" :aria-live="downloadOpen ? undefined : 'polite'">
-    <span>{{ announcement }}</span>
-    <span>{{ historyError?.message }}</span>
+    <span :key="announcement.key">{{ announcement.message }}</span>
+    <span :key="historyError?.key">{{ historyError?.message }}</span>
     <span>{{ activeFailure?.message }}</span>
   </div>
   <div id="dialogs">
     <DownloadDialog v-if="downloadOpen" @close="closeDownload">
       <!-- Autosave can finish while the rest of the editor is inert. -->
-      <span class="visually-hidden">{{ announcement }}</span>
+      <span :key="announcement.key" class="visually-hidden">{{ announcement.message }}</span>
     </DownloadDialog>
   </div>
 </template>

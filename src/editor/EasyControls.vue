@@ -31,7 +31,9 @@ const design = ref(0)
 // What failed, or is under way, is about its own design: a layer of the next one can have the same id.
 onUnmounted(editor.onEditorEvent('graph:replaced', () => { design.value++; panelError.value = null; barError.value = null }))
 
-watch([panelError, barError], ([panel, bar]) => emit('announce', (panel ?? bar)?.message ?? ''))
+function announceError(error: { message: string } | null) { emit('announce', error?.message ?? '') }
+watch(panelError, announceError)
+watch(barError, announceError)
 
 // Native fields expose both the layer name and the current text, including inside groups.
 const textLayers = computed(() => {
@@ -40,14 +42,12 @@ const textLayers = computed(() => {
     .filter(({ node }) => node.type === 'TEXT' && !isLocked(editor, node.id))
 })
 
-// Canvas typing uses a temporary input outside the app. Give it a name and a way
+// Canvas typing uses a temporary input outside the app. Give it a way
 // out even in lists, where the engine normally consumes Tab for indentation.
 watch(() => editor.state.editingTextId, id => {
   if (!id || typeof document === 'undefined') return
   const input = document.querySelector<HTMLTextAreaElement>('[data-canvas-text-input]')
   if (!input) return
-  input.removeAttribute('aria-hidden')
-  input.setAttribute('aria-label', editor.graph.getNode(id)?.name || 'Editing text')
   input.addEventListener('keydown', event => {
     if (event.isComposing || (event.key !== 'Tab' && event.key !== 'Escape')) return
     event.preventDefault()
@@ -91,6 +91,13 @@ function addText(action: ToolAction, point?: Point) {
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
 defineExpose({ editText, addText })
 
+// Save can happen before blur. Publish each input but undo the whole visit to a field.
+let fieldSession = 0
+function enterField() {
+  fieldSession++
+  if (editingText.value) runBarAction({ action: 'commit' })
+}
+
 function runBarAction(request: BarAction) {
   const { action } = request
   barError.value = null
@@ -102,7 +109,13 @@ function runBarAction(request: BarAction) {
       })
     } else if (!isLocked(editor, request.id)) {
       if (action === 'edit') editor.startTextEditing(request.id)
-      else editor.updateNodeWithUndo(request.id, { text: request.text }, 'Edit text')
+      else {
+        const coalesceKey = `text-field-${fieldSession}`
+        editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
+          editor.updateNode(request.id, { text: request.text })
+        })
+        editor.requestRender()
+      }
     }
   } catch (error) {
     console.error('design.easy.text_edit_failed', action, error)
@@ -140,11 +153,10 @@ function runBarAction(request: BarAction) {
         </button>
         <p class="panel-hint">{{ textToolActive ? 'Click or tap the canvas to place text.' : 'Click or tap text on the canvas to edit it.' }}</p>
         <FontFileButton />
-        <!-- A repaint must not overwrite typing before the field's change event. -->
-        <label v-for="{ node } in textLayers" :key="node.id" v-memo="[node.name, node.text]" class="text-layer">
+        <label v-for="{ node } in textLayers" :key="node.id" v-memo="[node.name, node.text, canvasReady]" class="text-layer">
           {{ node.name || 'Text' }}
-          <textarea :value="node.text" @focus="editingText && runBarAction({ action: 'commit' })"
-            @change="runBarAction({ action: 'replace', id: node.id, text: ($event.target as HTMLTextAreaElement).value })"></textarea>
+          <textarea :disabled="!canvasReady" :value="node.text" @focus="enterField"
+            @input="runBarAction({ action: 'replace', id: node.id, text: ($event.target as HTMLTextAreaElement).value })"></textarea>
         </label>
         <div v-if="panelError" class="inline-error">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>

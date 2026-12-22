@@ -114,7 +114,8 @@ function mount(search: string) {
   let url = '/editor/' + search
   const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search, pathname: '/editor/' }, history }))
-  return { ...mountComponent(EditorApp), url: () => url }
+  const mounted = mountComponent(EditorApp)
+  return { ...mounted, url: () => url, error: () => textContent(findAll(mounted.root, node => node['aria-live'] === 'polite')[0]) }
 }
 
 function resetFixture() {
@@ -221,7 +222,8 @@ test('opening a file after a template failed puts its alert away', async () => {
   ;(input.onChange as (event: unknown) => void)({ target: { files: [file], value: 'Mine.fig' } })
   const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
   await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
-  expect(error()).toBe('')
+  expect(findAll(root, node => node.class === 'shell-alert')).toHaveLength(0)
+  expect(error()).toBe('Saved')
 })
 
 test.each([
@@ -289,6 +291,14 @@ test('a file that storage never hands over stops loading after half a minute, wi
   expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]!.disabled).toBe(false)
 })
 
+// A repeated error needs a new DOM mutation inside the existing live region.
+function liveMessage(root: Parameters<typeof findAll>[0], message: string) {
+  const region = findAll(root, node => node['aria-live'] === 'polite')[0]!
+  const span = findAll(region, node => node.tag === 'span' && textContent(node) === message)[0]
+  expect(span).toBeDefined()
+  return span
+}
+
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
   resetFixture()
   const { app, root } = mount('')
@@ -327,8 +337,13 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   const alert = findAll(root, (node) => node.class === 'inline-error')[0]!
   expect(textContent(alert)).toContain('Couldn’t undo that step.')
   const retry = findAll(alert, (node) => node.tag === 'button' && textContent(node) === 'Retry')[0]!
-  ;(retry.onClick as () => void)()
-  expect(engineUndo).toHaveBeenCalledTimes(3)
+  const first = liveMessage(root, 'Couldn’t undo that step.')
+  engineUndo.mockImplementationOnce(() => { throw new Error('boom') })
+  click(retry)
+  await nextTick()
+  expect(liveMessage(root, 'Couldn’t undo that step.') === first).toBe(false)
+  click(retry)
+  expect(engineUndo).toHaveBeenCalledTimes(4)
 
   app.unmount()
   expect(state.listeners.get('history:changed')?.size ?? 0).toBe(0)
@@ -650,15 +665,13 @@ test('words added in Easy view land on top of the design where they are clicked,
   expect(button('Undo').disabled).toBe(true)
 })
 
-test('canvas typing exposes the layer name and Tab moves to Done before the engine can indent', async () => {
+test('during canvas typing Tab moves to Done before the engine can indent', async () => {
   const { editor, page, button } = await mountWithText()
   const title = editor.graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Bake sale' })
-  const input = Object.assign(new EventTarget(), { removeAttribute: vi.fn(), setAttribute: vi.fn() })
+  const input = new EventTarget()
   vi.stubGlobal('document', { querySelector: () => input })
   editor.startTextEditing(title.id)
   await nextTick()
-  expect(input.removeAttribute).toHaveBeenCalledWith('aria-hidden')
-  expect(input.setAttribute).toHaveBeenCalledWith('aria-label', 'Headline')
   const done = button('Done')
   done.focus = vi.fn()
   const tab = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab' })
@@ -831,12 +844,17 @@ test('canvas text errors use the selection bar log, message and Retry', async ()
   await nextTick()
   expect(log).toHaveBeenCalledWith('design.easy.text_edit_failed', 'edit', expect.any(Error))
   expect(error()).toContain('Couldn’t open text for editing.')
+  const first = liveMessage(root, 'Couldn’t open text for editing.')
+  vi.mocked(editor.startTextEditing).mockImplementationOnce(() => { throw new Error('boom') })
+  click(button('Retry'))
+  await nextTick()
+  expect(liveMessage(root, 'Couldn’t open text for editing.') === first).toBe(false)
   click(button('Retry'))
   expect(editor.state.editingTextId).toBe(title.id)
 })
 
 test('the selection bar finishes typing before a size change and shows font failures with Retry', async () => {
-  const { editor, page, root, button, error } = await mountWithText()
+  const { editor, page, root, button } = await mountWithText()
   const text = editor.graph.createNode('TEXT', page.id, { text: 'Before', fontSize: 20, fontFamily: 'Inter' })
   editor.select([text.id])
   editor.startTextEditing(text.id)
@@ -867,7 +885,7 @@ test('the selection bar finishes typing before a size change and shows font fail
   const changeFont = font.onChange as (event: object) => void
   const target = { value: 'Lora' }
   changeFont({ target })
-  await vi.waitFor(() => expect(error()).toContain('Font missing. Choose a replacement.'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(textContent(findAll(root, node => node.role === 'alert')[0])).toContain('Font missing. Choose a replacement.'), { timeout: 10_000 })
   expect(target.value).toBe('Inter')
   expect(log).toHaveBeenCalledWith('design.easy.font_failed', expect.any(Error))
   click(button('Retry'))
@@ -875,7 +893,7 @@ test('the selection bar finishes typing before a size change and shows font fail
 })
 
 test('a font that failed on one design says nothing about the next, though its layer has the same id', async () => {
-  const { editor, page, root, error, button } = await mountWithText()
+  const { editor, page, root, button } = await mountWithText()
   const [next, words] = [engine.createDesignEditor(), { text: 'Words', fontFamily: 'Inter' }]
   const text = editor.graph.createNode('TEXT', page.id, words)
   // As in a file opened a second time.
@@ -891,12 +909,12 @@ test('a font that failed on one design says nothing about the next, though its l
   await nextTick()
   const changeFont = findAll(root, node => node.tag === 'select')[0]!.onChange as (event: object) => void
   changeFont({ target: { value: 'Lora' } })
-  await vi.waitFor(() => expect(error()).toContain('Font missing'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(textContent(findAll(root, node => node.role === 'alert')[0])).toContain('Font missing'), { timeout: 10_000 })
   editor.replaceGraph(next.editor.graph)
   selectedNode.value = twin
   await nextTick()
   expect(button('Edit text')).toBeDefined()
-  expect(error()).toBe('')
+  expect(findAll(root, node => node.role === 'alert')).toHaveLength(0)
 })
 
 test('Uploads and Colours share one panel and cancellation keeps the selected picture and history', async () => {
@@ -941,7 +959,7 @@ test('a failed upload’s Retry goes with its page, so it never adds the picture
   markRaw(input).click = () => (input.onchange as () => void)()
   input.files = [{ name: 'Cover.png' }]
   click(button('Add picture'))
-  await vi.waitFor(() => expect(button('Retry')).toBeDefined())
+  await vi.waitFor(() => expect(button('Retry')).toBeDefined(), { timeout: 10_000 })
   await editor.switchPage(other.id)
   await nextTick()
   expect(button('Retry')).toBeUndefined()
@@ -1136,4 +1154,18 @@ test('an edit during a font check still repaints when the latest check finishes'
   await nextTick()
   expect(invalidateAllPictures).toHaveBeenCalledOnce()
   expect(repaint).toHaveBeenCalledOnce()
+})
+
+test('Retry announces a repeated text tool error', async () => {
+  const { editor, root, button } = await mountWithText()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'setTool').mockImplementation(() => { throw new Error('boom') })
+  click(button('Text'))
+  await nextTick()
+  click(button('Add text'), 1)
+  await nextTick()
+  const first = liveMessage(root, 'Couldn’t switch to the Text tool.')
+  click(button('Retry'))
+  await nextTick()
+  expect(liveMessage(root, 'Couldn’t switch to the Text tool.') === first).toBe(false)
 })

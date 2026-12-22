@@ -3,13 +3,15 @@ import { readFile } from 'node:fs/promises'
 import { nextTick } from 'vue'
 import { expect, test, vi } from 'vitest'
 import { createDesignEditor, load, mountEditor, type Element } from '../../tests/helpers/mount-editor.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
+import { loadOurFont } from '../engine/fonts.ts'
 import * as download from '../download/download.ts'
 import { exportDesign, serializeDocument } from '../engine/index.ts'
 
 async function openFlyer() {
   const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
   const design = engine.createDesignEditor()
-  vi.stubGlobal('fetch', async (url: string) => new Response(await readFile('public' + url)))
+  vi.stubGlobal('fetch', async (url: string) => new Response(await readFile('public' + decodeURIComponent(url))))
   createDesignEditor.mockReturnValue(design)
   load.mockImplementation(engine.loadTemplateIntoGraph)
   const shell = mountEditor('?template=flyer/bake-sale-flyer')
@@ -25,6 +27,61 @@ async function openFlyer() {
   return { ...shell, ...design, name, button, press }
 }
 
+test('the flyer loads its variable Caveat font from disk', async () => {
+  await openFlyer()
+  const bytes = await loadOurFont('Caveat', 'Regular')
+  expect(bytes?.byteLength).toBeGreaterThan(0)
+})
+
+function typeIn(field: Element, value: string) {
+  field.value = value
+  const onInput = field.onInput as ((event: { target: Element }) => void) | undefined
+  onInput?.({ target: field })
+}
+
+test.each(['Control+S', 'Meta+S', 'pagehide', 'visibilitychange'])('%s saves the focused field before change or blur', async trigger => {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
+  vi.stubGlobal('document', doc)
+  const { byTag, press, graph, page, error: announcement } = await openFlyer()
+  await press('Text')
+  const field = byTag('textarea').find(node => node.value === 'Bake Sale')!
+  const layer = graph.flattenTree(page.id).find(({ node }) => node.name === 'Headline')!.node
+  const snapshots: string[] = []
+  vi.mocked(serializeDocument).mockImplementationOnce(async () => {
+    snapshots.push(layer.text)
+    return new Uint8Array([1])
+  })
+  ;(field.onFocus as () => void)()
+  typeIn(field, 'Market')
+  typeIn(field, 'Market day')
+  if (trigger === 'pagehide') window.dispatchEvent(new Event(trigger))
+  else if (trigger === 'visibilitychange') doc.dispatchEvent(new Event(trigger))
+  else {
+    const event = Object.assign(new Event('keydown'), { key: 's', ctrlKey: trigger === 'Control+S', metaKey: trigger === 'Meta+S' })
+    Object.defineProperty(event, 'target', { value: { closest: () => null } })
+    window.dispatchEvent(event)
+  }
+  await nextTick()
+  expect(snapshots).toEqual(['Market day'])
+  await vi.waitFor(() => expect(announcement()).toBe('Saved'), { timeout: 10_000 })
+  await press('Undo Edit text')
+  expect(layer.text).toBe('Bake Sale')
+})
+
+test('Retry announces the same Save as file failure again', async () => {
+  const { press, error, live, tree } = await openFlyer()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  window.showSaveFilePicker = async () => { throw new Error('picker unavailable') }
+  await press('Save as file')
+  expect(error()).toContain('Couldn’t open the save dialog for')
+  const first = tree(live()[0]).find(node => node.text === error())!
+  expect(first).toBeDefined()
+  await press('Retry')
+  expect(error()).toContain('Couldn’t open the save dialog for')
+  expect(tree(live()[0]).includes(first)).toBe(false)
+})
+
 test('Tab follows the header, skipping disabled history buttons until an editable template field changes', async () => {
   const { tree, name, byTag, press, graph, page, text, live, button } = await openFlyer()
   const tabOrder = () => {
@@ -39,7 +96,7 @@ test('Tab follows the header, skipping disabled history buttons until an editabl
   const headline = byTag('textarea').find(field => field.value === 'Bake Sale')!
   expect(text(headline.parent as Element)).toContain('Headline')
   const layer = graph.flattenTree(page.id).find(({ node }) => node.name === 'Headline')!.node
-  ;(headline.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'Sunday market' } })
+  typeIn(headline, 'Sunday market')
   await nextTick()
   expect(layer.text).toBe('Sunday market')
   expect(tabOrder()).toEqual(['hubnx Design', 'Undo Edit text', ...file])
@@ -74,7 +131,7 @@ test('every button has a name and Escape in Download closes the modal and restor
   vi.mocked(exportDesign).mockRejectedValueOnce(new Error('Missing picture'))
   await (byTag('form')[0].onSubmit as (event: Event) => Promise<void>)(new Event('submit'))
   await nextTick()
-  expect(text(live()[0])).toContain('Missing picture')
+  expect(text(live()[0]).trim()).toBe('Missing picture')
   // Escape dispatches the native dialog cancel event.
   ;(dialog.onCancel as (event: Event) => void)(new Event('cancel', { cancelable: true }))
   await nextTick()
