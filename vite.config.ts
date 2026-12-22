@@ -5,18 +5,14 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, runnerImport, type Plugin } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
-import { icons as lucide } from '@iconify-json/lucide'
 import { JOBS, getJob } from './src/jobs.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
+import { startContent } from './src/pages/start-content.ts'
 import { templateTree } from './src/engine/template-tree.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
-const jobIcons = {
-  'instagram-post': 'camera', 'youtube-thumbnail': 'square-play', flyer: 'file-text', poster: 'image',
-  banner: 'rectangle-horizontal', invitation: 'mail', logo: 'shapes', slide: 'presentation',
-}
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
 // OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
 const fontNotices = () => {
@@ -83,15 +79,12 @@ let catalogue: ReturnType<typeof loadCatalogue> | undefined
 
 export default defineConfig({
   appType: 'mpa',
-  define: {
-    __JOB_ICONS__: JSON.stringify(Object.fromEntries(JOBS.map(({ slug }) => [slug, lucide.icons[jobIcons[slug]].body]))),
-  },
   plugins: [
     vue(),
     templateMetadata,
     templateTrees,
     {
-      name: 'design-job-pages',
+      name: 'design-template-pages',
       configResolved(config) {
         // Build runs thumbnails before Vite. Dev needs them before Vite indexes public/.
         if (config.command === 'serve' && this.meta.watchMode && !config.server.middlewareMode) {
@@ -102,13 +95,13 @@ export default defineConfig({
         order: 'pre',
         async handler(html, { path, server }) {
           const job = getJob(path.slice(1).replace(/\/(?:index\.html)?$/, ''))
-          if (!job) return html
+          if (!job && path !== '/index.html') return html
           catalogue ??= loadCatalogue()
           const { listTemplates } = (await catalogue).module
-          const content = jobContent(html, job, listTemplates(job.slug))
+          const content = job ? jobContent(html, job, listTemplates(job.slug)) : startContent(html, listTemplates)
           // Production extracts the script's CSS. Dev needs a stylesheet with scripts off.
           if (!server) return content
-          return { html: content, tags: [{ tag: 'link', attrs: { rel: 'stylesheet', href: '/src/pages/job.css' } }] }
+          return { html: content, tags: [{ tag: 'link', attrs: { rel: 'stylesheet', href: `/src/pages/${job ? 'job' : 'shell'}.css` } }] }
         },
       },
     },

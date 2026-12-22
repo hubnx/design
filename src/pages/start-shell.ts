@@ -1,17 +1,14 @@
-import { getJob, JOBS, type Job } from '../jobs.ts'
+import { getJob } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, classifyOpenFile, OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { isPixelSize } from '../size.ts'
 import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
 import './shell.css'
 
-declare const __JOB_ICONS__: Record<Job['slug'], string>
-
-function createCard(href: string, title: string, detail: string, icon = '') {
+function createCard(href: string, title: string, detail: string) {
   const link = document.createElement('a')
   link.href = href
   link.className = 'design-card'
-  link.innerHTML = icon
   const name = document.createElement('span')
   name.textContent = title
   const small = document.createElement('small')
@@ -26,13 +23,6 @@ function setAlert(alert: HTMLElement, message: string) {
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
     </svg>${message}`
-}
-
-const jobIcons = __JOB_ICONS__
-const jobs = document.querySelector('main.start nav[aria-label="Design jobs"]')!
-for (const job of JOBS) {
-  jobs.append(createCard(job.path, job.title, `${job.defaultWidth} × ${job.defaultHeight} px`,
-    `<svg aria-hidden="true" viewBox="0 0 24 24">${jobIcons[job.slug]}</svg>`))
 }
 
 function validate(input: HTMLInputElement) {
@@ -164,7 +154,7 @@ async function showRecent() {
   recent = document.createElement('section')
   recent.className = 'recent'
   recent.append(heading, list)
-  document.querySelector('main.start')!.append(recent)
+  document.querySelector('main.start .open-section')!.after(recent)
 }
 
 function refresh() {

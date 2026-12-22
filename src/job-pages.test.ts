@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 import { beforeAll, expect, test } from 'vitest'
 import config from '../vite.config.ts'
 import { parseEditorLaunch } from './editor/route.ts'
-import { JOBS, type Job } from './jobs.ts'
+import { JOBS, makerName, type Job } from './jobs.ts'
 import { jobContent } from './pages/job-content.ts'
 import { listTemplates, thumbnailUrl } from './templates/catalogue.ts'
 
@@ -41,9 +41,10 @@ beforeAll(async () => {
 test('each job has one search intent and its own instructions after the tool', () => {
   const titles = new Set()
   const descriptions = new Set()
-  for (const { slug, title } of JOBS) {
+  for (const job of JOBS) {
+    const { slug, title } = job
     const html = pages[slug]!
-    const intent = title + ' maker'
+    const intent = makerName(job)
     const description = html.match(/<meta name="description" content="([^"]+)"/)?.[1]
     const pageTitle = html.match(/<title>([^<]+)<\/title>/)?.[1]
     expect(pageTitle).toContain(intent)
@@ -52,6 +53,8 @@ test('each job has one search intent and its own instructions after the tool', (
     descriptions.add(description)
     expect(html.match(/<h1\b/g)).toHaveLength(1)
     expect(html).toContain(`<h1>${intent}</h1>`)
+    expect(html).toContain(`<h2>${title} templates</h2>`)
+    expect(description).toContain(`${listTemplates(slug).length} templates`)
     expect(html).not.toMatch(/<!--job-|<input|<form|Open editor/)
     const steps = html.match(/<ol>(.*?)<\/ol>/s)![1]!
     expect(html.indexOf(steps)).toBeGreaterThan(html.lastIndexOf('<img'))
@@ -60,6 +63,7 @@ test('each job has one search intent and its own instructions after the tool', (
     expect(steps).toContain('Download')
   }
   expect(titles.size).toBe(JOBS.length)
+  expect(JOBS.slice(0, 3).map(makerName)).toEqual(['Free Instagram post maker', 'Free YouTube thumbnail maker', 'Free flyer maker'])
   expect(descriptions.size).toBe(JOBS.length)
 })
 

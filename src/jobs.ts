@@ -15,4 +15,8 @@ export const JOBS = [
 
 export type Job = typeof JOBS[number]
 
+/** What people search for, and their page's heading. */
+export const makerName = ({ title }: Pick<Job, 'title'>) =>
+  `Free ${/^(Instagram|YouTube) /.test(title) ? title : title.toLowerCase()} maker`
+
 export const getJob = (slug: string) => JOBS.find((job) => job.slug === slug)

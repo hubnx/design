@@ -3,12 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>hubnx Design</title>
+    <!--start-head-->
   </head>
   <body>
     <main class="start">
       <h1>What are you making?</h1>
-      <nav class="card-grid" aria-label="Design jobs"></nav>
+      <p class="lede">A free design app in your browser. No account, no watermark, and every download format is free.</p>
+      <nav class="card-grid" aria-label="Design jobs"><!--jobs--></nav>
       <form action="/editor/" method="get" aria-labelledby="blank-size" novalidate>
         <h2 id="blank-size">Blank size</h2>
         <div class="field">
@@ -40,6 +41,10 @@
           <p class="muted">Your designs stay in this browser.</p>
           <div id="open-error" role="alert"></div>
         </div>
+      </section>
+      <section class="more-apps">
+        <h2>More from Hub Nexus</h2>
+        <!--more-from-hub-nexus-->
       </section>
     </main>
     <script type="module" src="/src/pages/start-shell.ts"></script>

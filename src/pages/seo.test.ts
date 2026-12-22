@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 import { JOBS, type Job } from '../jobs.ts'
 import { listTemplates } from '../templates/catalogue.ts'
 import { jobContent } from './job-content.ts'
+import { startContent } from './start-content.ts'
 
 const site = 'https://design.hubnx.com'
 
@@ -12,9 +13,12 @@ function render(job: Job, templates = listTemplates(job.slug)) {
   return jobContent(readFileSync(`${job.slug}/index.html`, 'utf8'), job, templates)
 }
 
-test.each(JOBS)('$slug shares its own canonical URL, title and description', job => {
-  const head = render(job).match(/<head>(.*?)<\/head>/s)![1]!
-  const url = `${site}/${job.slug}/`
+test.each([
+  { slug: 'start', path: '/', page: () => startContent(readFileSync('index.html', 'utf8'), listTemplates) },
+  ...JOBS.map(job => ({ slug: job.slug, path: job.path, page: () => render(job) })),
+])('$slug shares its own canonical URL, title, description and picture', ({ slug, path, page }) => {
+  const head = page().match(/<head>(.*?)<\/head>/s)![1]!
+  const url = site + path
   expect(head.match(/<link rel="canonical"[^>]*>/g)).toEqual([`<link rel="canonical" href="${url}">`])
   const title = head.match(/<title>([^<]+)<\/title>/)![1]
   const description = head.match(/<meta name="description" content="([^"]+)"/)![1]
@@ -23,17 +27,18 @@ test.each(JOBS)('$slug shares its own canonical URL, title and description', job
   expect(head).toContain(`<meta property="og:title" content="${title}">`)
   expect(head).toContain(`<meta property="og:description" content="${description}">`)
   expect(head).toContain(`<meta property="og:url" content="${url}">`)
-  expect(head).toContain('<meta name="twitter:card" content="summary">')
-  expect(head).not.toContain('og:image')
+  expect(head).toContain(`<meta property="og:image" content="${site}/share/${slug}.jpg">`)
+  expect(head).toContain('<meta name="twitter:card" content="summary_large_image">')
+  expect(title!.length, title).toBeLessThanOrEqual(60)
 })
 
 test('the page and share tags escape a job title exactly once', () => {
   const html = render({ ...JOBS[0], title: 'A & "B" <x>' })
-  const intent = 'A &amp; &quot;B&quot; &lt;x&gt; maker'
-  expect(html).toContain(`<title>${intent} · hubnx Design</title>`)
-  expect(html).toContain(`<meta name="description" content="${intent} with`)
-  expect(html).toContain(`<meta property="og:title" content="${intent} · hubnx Design">`)
-  expect(html).toContain(`<meta property="og:description" content="${intent} with`)
+  const intent = 'Free a &amp; &quot;b&quot; &lt;x&gt; maker'
+  expect(html).toContain(`<title>${intent} and templates · hubnx Design</title>`)
+  expect(html).toContain(`<meta name="description" content="${intent}: `)
+  expect(html).toContain(`<meta property="og:title" content="${intent} and templates · hubnx Design">`)
+  expect(html).toContain(`<meta property="og:description" content="${intent}: `)
   expect(html).toContain(`<h1>${intent}</h1>`)
 })
 

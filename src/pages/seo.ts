@@ -1,19 +1,27 @@
 import { escapeHtml } from '@hubnx/web-parts/html'
 import { platformSizes, type PlatformId, type PlatformSize } from '@hubnx/web-parts/platform-sizes'
 import type { Job } from '../jobs.ts'
+import { sharePictureUrl } from '../templates/paths.ts'
 
 // vite.config.ts names the same address for the licences page.
 export const SITE_URL = 'https://design.hubnx.com'
 
-export function shareTags(job: Job, title: string, description: string): string {
-  const url = escapeHtml(SITE_URL + job.path)
-  return `<link rel="canonical" href="${url}">
-    <meta property="og:type" content="${escapeHtml('website')}">
-    <meta property="og:site_name" content="${escapeHtml('hubnx Design')}">
-    <meta property="og:title" content="${escapeHtml(title)}">
-    <meta property="og:description" content="${escapeHtml(description)}">
+/** What a search result and a shared link show of a page. */
+export function pageHead(path: string, title: string, description: string): string {
+  const url = escapeHtml(SITE_URL + path)
+  const [name, words] = [title, description].map(escapeHtml)
+  return `<title>${name}</title>
+    <meta name="description" content="${words}">
+    <link rel="canonical" href="${url}">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="hubnx Design">
+    <meta property="og:title" content="${name}">
+    <meta property="og:description" content="${words}">
     <meta property="og:url" content="${url}">
-    <meta name="twitter:card" content="${escapeHtml('summary')}">`
+    <meta property="og:image" content="${escapeHtml(SITE_URL + sharePictureUrl(path))}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">`
 }
 
 const platformNames: Record<PlatformId, string> = {
