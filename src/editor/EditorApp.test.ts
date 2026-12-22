@@ -706,7 +706,8 @@ test('a font that failed on one design says nothing about the next, though its l
   const { editor, page, root, error, button } = await mountWithText()
   const [next, words] = [engine.createDesignEditor(), { text: 'Words', fontFamily: 'Inter' }]
   const text = editor.graph.createNode('TEXT', page.id, words)
-  const twin = next.editor.graph.createNode('TEXT', next.page.id, words)
+  // As in a file opened a second time.
+  const twin = next.editor.graph.createNodeWithId(text.id, 'TEXT', next.page.id, words)
   expect(twin.id).toBe(text.id)
   editor.select([text.id])
   const settings = easy.easySelection(editor, text.id)!
