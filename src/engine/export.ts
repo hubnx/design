@@ -104,9 +104,11 @@ function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequ
 
 /** Text whose font is still on its way would be left out of a picture, or drawn in another font. */
 async function waitForFonts(editor: Editor) {
+  const { graph } = editor
   const page = [editor.state.currentPageId]
-  const { changed } = await prepareGraphFonts(editor.graph, page)
+  const { changed } = await prepareGraphFonts(graph, page)
   if (changed) await editor.loadFontsForNodes(page) // lays the text out in them, as the canvas does
+  if (editor.graph !== graph) throw new Error('Another design was opened meanwhile')
 }
 
 function cutTo(svg: string, viewBox: number[]) {
@@ -136,10 +138,8 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     const { data, mimeType, extension, warnings } = await (isRaster(format) || format === 'fig'
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
       : io.exportContent(format, request, settings))
-    return { data: shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data, mimeType, extension, warnings: [
-      ...warnings?.map(warning => warning.message) ?? [],
-      ...(shapes?.stillText ?? []).map(({ name }) => `“${name}” stays as text in an SVG, so other programs may draw it differently. A PNG or PDF keeps it exact.`),
-    ] }
+    return { data: shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data, mimeType, extension,
+      warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
   } catch (error) {
     console.error('design.export.failed', format, error)
     if (error instanceof MissingPicture) throw error
