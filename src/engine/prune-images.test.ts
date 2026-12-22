@@ -72,6 +72,16 @@ test.each(writers)('Undo while the %s .fig is being written leaves the picture w
   expect(await picturesIn(await write(editor))).toHaveLength(0)
 })
 
+test.each([['saved as a file', (editor: Editor) => serializeDocument(editor, true)], writers[1]] as const)('a replaced picture that Undo and Redo show again for a moment isn’t in a design %s meanwhile', async (_, write) => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const layer = graph.createNode('RECTANGLE', page.id, { fills: [stillFramePaint(editor.storeImage(picture(1)))] })
+  const next = editor.storeImage(picture(2))
+  editor.updateNodeWithUndo(layer.id, { fills: [stillFramePaint(next)] }, 'Replace picture')
+  onceLayersAreWritten(graph, () => { editor.undoAction(); editor.redoAction() })
+  expect(await picturesIn(await write(editor))).toEqual([next])
+})
+
 // A picture no layer shows stands for one that only a record the engine can't read uses.
 test('every picture a file arrived with stays in it, and one added and removed since goes', async () => {
   const source = createDesignEditor()
@@ -186,6 +196,29 @@ test('a design kept as a file and opened from there also drops the picture that 
   await expect(withoutUnusedPictures(editor.graph, async () => ({ data: large }), true)).rejects.toThrow('Unexpected .fig archive')
 })
 
+test('a design that memory allowed to save only whole still says which pictures are ours', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => { vi.unstubAllGlobals(); editor.dispose() })
+  const [old, next] = [1, 2].map(id => editor.storeImage(picture(id))) as [string, string]
+  addPainted(editor, page.id, 'One', old)
+  paint(editor, 'One', next)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { data } = await withoutUnusedPictures(graph, async () => {
+    const written = { data: await exportFigFile(graph) }
+    vi.stubGlobal('Uint8Array', new Proxy(Uint8Array, {
+      construct(kind, args) {
+        if (args[0] > 100) throw new RangeError('Array buffer allocation failed')
+        return Reflect.construct(kind, args)
+      },
+    }))
+    return written
+  })
+  vi.unstubAllGlobals()
+  expect(await picturesIn(data)).toEqual([old, next].sort())
+  const opened = await openAndReplace(data, 3)
+  expect(opened.pictures).toEqual([opened.next])
+})
+
 test('another program’s pictures stay through saving, opening again, a copy and a file, and only those', async () => {
   const source = createDesignEditor()
   onTestFinished(() => source.editor.dispose())
@@ -248,21 +281,21 @@ test('a picture on a page not loaded yet stays, a replaced one goes, and saving 
   expect(saves.mock.calls.length).toBeLessThanOrEqual(2)
 })
 
-test('while the other pages can’t be loaded, a save here keeps every picture and no file to pass on is written', async () => {
+test('while pages can’t be loaded, a save here keeps every picture and no file to pass on is written', async () => {
   const { store, editor, controller, one, other, next } = await twoPagesAgain()
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const load = vi.spyOn(editor.graph, 'applyImportedStateDuring').mockImplementation(() => { throw new Error('No room') })
+  const load = vi.spyOn(Object.getPrototypeOf(editor.graph) as Editor['graph'], 'applyImportedStateDuring').mockImplementation(() => { throw new Error('No room') })
+  onTestFinished(() => { load.mockRestore(); vi.unstubAllGlobals() })
   await controller.saveNow()
   expect(controller.state.status).toBe('saved')
-  expect(await savedPictures(store, 'two')).toEqual([one, other, next].sort())
   expect(log).toHaveBeenCalledWith('design.pictures.pages_failed', expect.any(Error))
   await expect(exportDesign(editor, { format: 'fig', scope: 'document' })).rejects.toThrow('Couldn’t export this design.')
   const write = vi.fn()
   vi.stubGlobal('window', { showSaveFilePicker: async () => ({ createWritable: async () => ({ write, close: async () => {} }) }) })
-  onTestFinished(() => { vi.unstubAllGlobals() })
   expect(await controller.saveAsFile()).toBe(false)
   expect(write).not.toHaveBeenCalled()
   load.mockRestore()
+  expect(await savedPictures(store, 'two')).toEqual([one, other, next].sort())
   expect(await controller.saveAsFile()).toBe(true)
   expect(await picturesIn(write.mock.calls[0]![0])).toEqual([other, next].sort())
 })

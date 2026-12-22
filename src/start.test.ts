@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { afterAll, afterEach, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { parseEditorLaunch } from './editor/route.ts'
 import { JOBS } from './jobs.ts'
 import { CANNOT_OPEN_FILE, OPEN_FILE_ACCEPT } from './open-formats.ts'
@@ -306,4 +306,35 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   stub.failNextRead = new Error('Storage is off')
   comeBack()
   await vi.waitFor(() => expect(lists()).toHaveLength(0), { timeout: 10_000 })
+
+  // Storage that never answers leaves no list of what may be gone by now either.
+  comeBack()
+  await vi.waitFor(() => expect(lists()).toHaveLength(1), { timeout: 10_000 })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  stub.silentStore = 'meta'
+  onTestFinished(() => { stub.silentStore = undefined })
+  comeBack()
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(lists()).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(lists()).toHaveLength(0)
+})
+
+test('a file that storage would hand over too late is still there for Retry', async () => {
+  await files.put('key', new File(['1'], 'Poster.fig'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const open = stub.idb.open.bind(stub.idb)
+  vi.spyOn(stub.idb, 'open').mockImplementationOnce((...args) => {
+    const late = {} as { result: IDBDatabase; onsuccess(): void }
+    setTimeout(() => {
+      const opening = open(...args)
+      opening.onsuccess = () => { late.result = opening.result; late.onsuccess() }
+    }, 31_000)
+    return late as unknown as IDBOpenDBRequest
+  })
+  const taken = expect(files.take('key')).rejects.toThrow('Storage didn’t answer.')
+  await vi.advanceTimersByTimeAsync(32_000)
+  await taken
+  vi.useRealTimers()
+  expect((await files.take('key'))?.name).toBe('Poster.fig')
 })

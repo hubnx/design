@@ -2,7 +2,7 @@ import { getJob, JOBS, type Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, classifyOpenFile, OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { isPixelSize } from '../size.ts'
-import { createBrowserStore, type DesignMeta } from '../storage/browser-store.ts'
+import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
 import './shell.css'
 
 declare const __JOB_ICONS__: Record<Job['slug'], string>
@@ -148,7 +148,7 @@ const designs = createBrowserStore()
 let recent: HTMLElement | undefined
 async function showRecent() {
   let saved: DesignMeta[] = []
-  try { saved = await designs.list() } catch (error) { console.error('design.start.recent_failed', error) }
+  try { saved = await inTime(() => designs.list()) } catch (error) { console.error('design.start.recent_failed', error) }
   recent?.remove()
   recent = undefined
   if (!saved.length) return
