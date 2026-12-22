@@ -943,6 +943,20 @@ test('a key that changes the layer of an open path ends the path first, and the 
   expect(harness.keys!.ignore(arrow)).toBe(false)
 })
 
+test('a key pressed right after a nudge is an Undo step of its own after it', async () => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const panel = graph.createNode('RECTANGLE', page.id, box('Panel', 300))
+  editor.select([panel.id])
+  await nextTick()
+  editor.nudgeSelected(1, 0)
+  expect(key('skip-locked')).toBe(false)
+  editor.groupSelected()
+  editor.undoAction()
+  expect(panel).toMatchObject({ x: 301, parentId: page.id })
+  editor.undoAction()
+  expect(panel.x).toBe(300)
+})
+
 test.each([
   ['a size', (root: Node) => enter(findAll(root, (n) => n.class === 'number-input')[0], '160'), { width: 160 }],
   ['an opacity', (root: Node) => enter(findAll(root, (n) => n['aria-label'] === 'Opacity')[0], '50'), { opacity: 0.5 }],

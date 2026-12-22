@@ -37,7 +37,8 @@ useEditorKeyboard({
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
     // What a key does to the layer of an open path comes after the path, which would write over it. Delete is for its points.
     { id: 'leave-path', keys: layerKeys.filter(key => !/^\d$|Delete|Backspace/.test(key)), run: () => { if (editor.state.nodeEditState) editor.exitNodeEditMode(true); return false } },
-    { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
+    // The engine records a nudge after a pause. Pressed sooner, a key would come before it, and Undo would move the layer from where the key put it.
+    { id: 'skip-locked', keys: layerKeys, run: () => { editor.flushNudge(); return skipLocked(editor) } },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
     { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
     { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
