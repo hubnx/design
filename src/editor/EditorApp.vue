@@ -190,7 +190,7 @@ async function openTemplate(id: string) {
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
   </div>
   <main class="editor-main" :data-view="view.effective">
-    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" />
+    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
       <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :edit-text="editText" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />

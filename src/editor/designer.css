@@ -17,6 +17,11 @@
 .dock-section { display: flex; flex-direction: column; min-height: var(--space-0); }
 .pages-section { border-bottom: var(--stroke-width) solid var(--line); max-height: 30%; }
 .layers-section { flex: 1; }
+/* The tree's own wrapper carries the engine's utility classes, which nothing here styles. */
+.layers-section > :not(.panel-header, .inline-error) { display: flex; flex-direction: column; flex: 1; min-height: var(--space-0); overflow: hidden; }
+.layers-section > .layer-blend { flex: 0 0 auto; flex-direction: row; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: var(--stroke-width) solid var(--line); }
+.layer-blend .prop-select { flex: 1; min-width: var(--space-0); }
+.layer-blend .field-box { width: var(--width-rail); }
 .page-list, .layer-list { list-style: none; margin: var(--space-0); padding: var(--space-1) var(--space-0); overflow-y: auto; flex: 1; }
 .page-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--height-control); padding: var(--space-0) var(--space-3); border: var(--space-0); background: transparent; color: var(--ink); font: var(--weight-medium) var(--text-dense)/var(--line-height-ui) var(--font-ui); text-align: start; cursor: pointer; }
 .page-row:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
@@ -25,7 +30,7 @@
 .layer-row { display: flex; align-items: center; gap: var(--space-1); min-height: var(--height-footer); padding-inline-end: var(--space-2); }
 .layer-row.selected { background: var(--selected); box-shadow: inset var(--focus-ring-width) var(--space-0) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
 .layer-row.hidden .layer-select { color: var(--muted); }
-.layer-thumb { display: inline-flex; align-items: center; justify-content: center; width: var(--height-compact); height: var(--height-compact); flex: 0 0 auto; border-radius: var(--radius); background: var(--surface-2); color: var(--muted); font-size: var(--text-caption); font-weight: var(--weight-medium); }
+.layer-thumb { width: var(--height-compact); height: var(--height-compact); flex: 0 0 auto; border-radius: var(--radius); background: var(--surface-2); object-fit: contain; }
 .layer-select { display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: var(--space-0); padding: var(--space-1); border: var(--space-0); border-radius: var(--radius); background: transparent; color: var(--ink); font: var(--weight-regular) var(--text-dense)/var(--line-height-ui) var(--font-ui); text-align: start; cursor: pointer; }
 .layer-name { max-width: 100%; }
 .layer-kind { color: var(--muted); font-size: var(--text-caption); text-transform: capitalize; }

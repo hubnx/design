@@ -5,6 +5,7 @@ import type { Editor, SceneGraph, SceneNode } from '../engine/index.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
+import { LayerThumbnails } from '../engine/designer.ts'
 
 const harness = vi.hoisted(() => ({
   mounts: 0,
@@ -150,7 +151,8 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   const app = renderer.createApp(EditorApp)
   app.mount(root)
   harness.triggerReady?.()
-  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  // A test that mounts twice unstubs between the two unmounts, so each puts its own window back.
+  onTestFinished(() => { vi.stubGlobal('window', win); app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   const button = (label: string) => findAll(root, (n) =>
     n.tag === 'button' && (textContent(n).trim() === label || String(n['aria-label'] ?? '').startsWith(label)))[0]
@@ -305,7 +307,8 @@ test('Properties edits size, constraints, booleans, components/variants with und
   await nextTick()
   click(button('Wrap in auto layout'))
   await nextTick()
-  expect(editor.getSelectedNode()?.layoutMode).not.toBe('NONE')
+  expect(['HORIZONTAL', 'VERTICAL']).toContain(editor.getSelectedNode()?.layoutMode)
+  expect(graph.getNode(a.id)?.parentId).toBe(editor.getSelectedNode()?.id)
   editor.undoAction()
   expect(graph.getNode(a.id)?.parentId).toBe(frame.id)
 
@@ -536,4 +539,68 @@ test('arrow keys nudge only from the canvas or the page body', async () => {
   expect(ignores('DIV')).toBe(true)
   expect(ignores('CANVAS')).toBe(false)
   expect(ignores('BODY')).toBe(false)
+})
+
+test('the layer list scrolls inside the dock, whatever wraps it', () => {
+  const css = readFileSync(join(import.meta.dirname, 'designer.css'), 'utf8')
+  expect(css).toMatch(/\.layers-section > :not\(\.panel-header, \.inline-error\) \{[^}]*flex: 1;[^}]*min-height: var\(--space-0\)/)
+})
+
+test('an Easy panel stays open across a view change and a reload, and stays closed once closed', async () => {
+  const first = mountEditor(1280, 900)
+  await nextTick()
+  const panel = (root: Node) => findAll(root, (n) => n.class === 'easy-panel')
+  first.click(first.button('Uploads'))
+  await nextTick()
+  first.click(first.button('Designer')); await nextTick()
+  first.click(first.button('Easy')); await nextTick()
+  expect(panel(first.root)).toHaveLength(1)
+  const reloaded = mountEditor(1280, 900, Object.fromEntries(first.storage.data))
+  await nextTick()
+  expect(panel(reloaded.root)).toHaveLength(1)
+  reloaded.click(reloaded.button('Close Uploads panel'))
+  await nextTick()
+  expect(panel(reloaded.root)).toHaveLength(0)
+  const again = mountEditor(1280, 900, Object.fromEntries(reloaded.storage.data))
+  await nextTick()
+  expect(panel(again.root)).toHaveLength(0)
+})
+
+test('layer rows draw the layer, mark masks, and blend and opacity change the selection', async () => {
+  const watched = new Map<string, Parameters<LayerThumbnails['watch']>[1]>()
+  vi.spyOn(LayerThumbnails.prototype, 'watch').mockImplementation((request, listener) => { watched.set(request.nodeId, listener); return () => {} })
+  vi.stubGlobal('ImageData', class { constructor(readonly data: Uint8ClampedArray) {} })
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const mask = graph.createNode('RECTANGLE', page.id, { ...box('Cut'), isMask: true })
+  await nextTick()
+  expect(findAll(root, (n) => n['aria-label'] === 'Mask')).toHaveLength(1)
+
+  const canvas = findAll(root, (n) => n.tag === 'canvas')[0]!
+  const putImageData = vi.fn()
+  canvas.getContext = () => ({ putImageData })
+  watched.get(mask.id)!({ pixels: { data: new Uint8Array(4), width: 1, height: 1 } } as unknown as Parameters<Parameters<LayerThumbnails['watch']>[1]>[0])
+  expect(putImageData).toHaveBeenCalledTimes(1)
+
+  editor.select([mask.id])
+  await nextTick()
+  enter(findAll(root, (n) => n['aria-label'] === 'Opacity')[0], '40')
+  expect(graph.getNode(mask.id)?.opacity).toBe(0.4)
+  enter(findAll(root, (n) => n['aria-label'] === 'Blend mode')[0], 'MULTIPLY')
+  expect(graph.getNode(mask.id)?.blendMode).toBe('MULTIPLY')
+  editor.undoAction(); editor.undoAction()
+  expect(graph.getNode(mask.id)).toMatchObject({ opacity: 1, blendMode: 'PASS_THROUGH' })
+})
+
+test('each size field keeps its own error', async () => {
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  editor.select([graph.createNode('RECTANGLE', page.id, box('Box')).id])
+  await nextTick()
+  const fields = () => findAll(root, (n) => n.class === 'number-input')
+  const invalid = () => fields().map((field) => field['aria-invalid'])
+  enter(fields()[0], '0')
+  await nextTick()
+  expect(invalid()).toEqual([true, false])
+  enter(fields()[1], '80')
+  await nextTick()
+  expect(invalid()).toEqual([true, false])
 })

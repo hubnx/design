@@ -1,16 +1,21 @@
 // Public OpenPencil SDK bindings for Designer view (src/engine/ is the only folder that imports @open-pencil/*).
 import { EDITOR_TOOLS, TOOL_SHORTCUTS, type Editor, type Tool } from '@open-pencil/core'
-import type { ConstraintType, SceneNode } from '@open-pencil/scene-graph'
+import type { BlendMode, ConstraintType, SceneNode } from '@open-pencil/scene-graph'
 import { deriveVariantProperties } from '@open-pencil/scene-graph/variant-properties'
 
+export { LayerThumbnails } from '@open-pencil/core'
 export { useEditorCommands, type EditorCommandId } from '@open-pencil/vue/editor/commands'
+export { useAppearance } from '@open-pencil/vue/controls/appearance'
 export { useConstraints } from '@open-pencil/vue/controls/constraints'
 export { useLayout } from '@open-pencil/vue/controls/layout'
 export { useComponentProperties } from '@open-pencil/vue/controls/component-props'
 export { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
 export { LayerTreeRoot, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
 export { usePageList } from '@open-pencil/vue/primitives/PageList'
-export type { ConstraintType, Tool }
+export type { BlendMode, ConstraintType, Tool }
+/** Every blend mode a layer can take; a group's Pass through is offered only while it has it. */
+export const BLEND_MODES: readonly BlendMode[] = ['NORMAL', 'DARKEN', 'MULTIPLY', 'LINEAR_BURN', 'COLOR_BURN', 'LIGHTEN', 'SCREEN', 'LINEAR_DODGE',
+  'COLOR_DODGE', 'OVERLAY', 'SOFT_LIGHT', 'HARD_LIGHT', 'DIFFERENCE', 'EXCLUSION', 'HUE', 'SATURATION', 'COLOR', 'LUMINOSITY']
 
 export interface DesignerTool { key: Tool; label: string; shortcut: string }
 

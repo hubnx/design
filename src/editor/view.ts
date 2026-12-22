@@ -8,6 +8,7 @@ export type DockSide = 'left' | 'right'
 export const WIDE_BREAKPOINT = 1280
 export const VIEW_STORAGE_KEY = 'design.editor.view'
 export const FOLDS_STORAGE_KEY = 'design.editor.folds'
+export const PANEL_STORAGE_KEY = 'design.editor.panel'
 
 type FoldKey = `${EditorView}:${WidthBand}:${DockSide}`
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -82,6 +83,13 @@ export function createViewController(options: ViewControllerOptions = {}) {
     if (saved.hadSaved) folds[saved.key] = saved.prior
     else delete folds[saved.key]
   }
+  // Easy's left slot holds one named panel; whether it shows is that slot's fold.
+  const panel = ref(withStorage((s) => s.getItem(PANEL_STORAGE_KEY), null))
+  function showPanel(name: string) {
+    panel.value = name
+    withStorage((s) => s.setItem(PANEL_STORAGE_KEY, name), undefined)
+    setFolded('left', false)
+  }
   function choose(next: EditorView) {
     if (!canChoose.value) return
     preferred.value = next
@@ -94,7 +102,7 @@ export function createViewController(options: ViewControllerOptions = {}) {
   if (listen) window.addEventListener('resize', onResize)
   const dispose = () => { if (listen) window.removeEventListener('resize', onResize) }
 
-  return reactive({ preferred, effective, band, canChoose, width, height, choose, setViewport, isFolded, setFolded, toggleFold, openSheet, closeSheet, dispose })
+  return reactive({ preferred, effective, band, canChoose, width, height, choose, setViewport, isFolded, setFolded, toggleFold, openSheet, closeSheet, panel, showPanel, dispose })
 }
 
 export type ViewController = ReturnType<typeof createViewController>

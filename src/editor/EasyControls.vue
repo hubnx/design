@@ -3,13 +3,14 @@ import { computed, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, isLocked, viewportCentre } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
+import type { ViewController } from './view.ts'
 
-defineProps<{ canvasReady: boolean }>()
+const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
 const tools = ['Text', 'Uploads', 'Colours'] as const
 type Tool = typeof tools[number]
-const openPanel = ref<Tool | null>(null)
+const openPanel = computed(() => props.view.isFolded('left') ? null : tools.find(tool => tool === props.view.panel) ?? null)
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 type ToolAction = 'place' | 'toggle'
@@ -24,12 +25,13 @@ const pageSize = computed(() => { void editor.state.sceneVersion; return downloa
 
 function togglePanel(tool: Tool) {
   if (tool !== 'Text' && textToolActive.value) editor.setTool('SELECT')
-  openPanel.value = openPanel.value === tool ? null : tool
+  if (openPanel.value === tool) props.view.setFolded('left', true)
+  else props.view.showPanel(tool)
   panelError.value = null
 }
 function closePanel() {
   buttons.value?.find(button => button.title === openPanel.value)?.focus()
-  openPanel.value = null
+  props.view.setFolded('left', true)
   panelError.value = null
 }
 
