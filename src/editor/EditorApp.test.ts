@@ -1,9 +1,10 @@
 // @vitest-environment vue-client
-import { createRenderer, nextTick, reactive, ref } from 'vue'
+import { createRenderer, nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { createDesignEditor, exportDesign, keepOpenPath, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import * as easy from '../engine/easy.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -120,7 +121,7 @@ function mount(search: string) {
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        tag, children: [], focus: noop, scrollIntoView: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
         addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
       }
       if (tag === 'canvas-root') canvas = node
@@ -445,6 +446,7 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
 const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
 
 async function mountWithText(search = '') {
+  resetFixture()
   const design = engine.createDesignEditor()
   const { editor, page } = design
   // Initialise the engine's text editor without a drawing surface in Node.
@@ -458,8 +460,9 @@ async function mountWithText(search = '') {
   ready()
   const button = (label: string) => findAll(root, node => node.tag === 'button' &&
     (textContent(node).trim() === label || String(node['aria-label']).startsWith(label)))[0]!
-  const ignore = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.ignore!
-  return { editor, page, root, button, ignore, error }
+  const { ignore, shortcuts } = vi.mocked(useEditorKeyboard).mock.lastCall![0]!
+  const key = (id: string) => shortcuts!.find(shortcut => shortcut.id === id)!.run({} as KeyboardEvent)
+  return { editor, page, root, button, ignore: ignore!, key, error }
 }
 
 test('Undo and Redo follow typing, undo, redo and new typing within one text session', async () => {
@@ -504,24 +507,135 @@ test('keyboard Add text starts typing at the centre of the panned and zoomed vie
   expect(editor.graph.getChildren(editor.state.currentPageId)).toHaveLength(0)
 })
 
-test('Enter respects text and ancestor locks', async () => {
-  const { editor, page, ignore } = await mountWithText()
+test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {
+  const { editor, page, key } = await mountWithText()
   const group = editor.graph.createNode('GROUP', page.id, { locked: true })
   const text = editor.graph.createNode('TEXT', group.id)
   editor.select([text.id])
-  const enter = { key: 'Enter' } as KeyboardEvent
-  expect(ignore(enter)).toBe(true)
+  expect(key('open-layer')).toBeUndefined()
   editor.graph.updateNode(group.id, { locked: false })
-  expect(ignore(enter)).toBe(false)
+  expect(key('open-layer')).toBe(false)
   editor.graph.updateNode(text.id, { locked: true })
-  expect(ignore(enter)).toBe(true)
+  expect(key('open-layer')).toBeUndefined()
+  const focus = vi.fn()
+  vi.stubGlobal('document', { querySelector: (selector: string) => (selector.startsWith('.easy-selection-bar') ? { focus } : null) })
+  editor.select([editor.graph.createNode('RECTANGLE', page.id).id])
+  expect(key('open-layer')).toBeUndefined()
+  expect(focus).toHaveBeenCalledTimes(1)
 })
 
-test('Escape inside the text panel bypasses canvas deselection', async () => {
+test('Enter opens onto layers that can be edited: hidden and locked ones stay closed', async () => {
+  const { editor, page, key } = await mountWithText()
+  const [first, second, locked] = [{}, {}, { locked: true }].map(changes => editor.graph.createNode('FRAME', page.id, changes))
+  const child = (parent: string, changes = {}) => editor.graph.createNode('RECTANGLE', parent, changes).id
+  const [one, two] = [child(first!.id), child(second!.id)]
+  child(first!.id, { locked: true })
+  child(second!.id, { visible: false })
+  child(locked!.id)
+  editor.select([first!.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([one])
+  editor.select([first!.id, second!.id, locked!.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([one, two])
+  editor.select([])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([second!.id])
+  // Set to draw its first layer on top, a design opens onto that one.
+  const stacked = editor.graph.createNode('FRAME', page.id, { layoutMode: 'VERTICAL', itemReverseZIndex: true })
+  const [top] = [child(stacked.id), child(stacked.id)]
+  editor.select([stacked.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([top])
+})
+
+test('arrows and keys that change a layer pass a locked one by', async () => {
+  const { editor, page, ignore, key } = await mountWithText()
+  const layer = editor.graph.createNode('RECTANGLE', page.id, { locked: true })
+  const arrow = { key: 'ArrowLeft' } as KeyboardEvent
+  editor.select([layer.id])
+  expect(ignore(arrow)).toBe(true)
+  expect(key('skip-locked')).toBe(true)
+  editor.graph.updateNode(layer.id, { locked: false })
+  expect(ignore(arrow)).toBe(false)
+  expect(key('skip-locked')).toBe(false)
+})
+
+test('Tab enters the controls from the page and keeps sibling navigation on the canvas', async () => {
+  const { editor, page, ignore } = await mountWithText()
+  editor.select([editor.graph.createNode('RECTANGLE', page.id).id])
+  const tab = (tagName: string) => ignore({ key: 'Tab', target: { tagName } } as unknown as KeyboardEvent)
+  expect(tab('BODY')).toBe(true)
+  expect(tab('CANVAS')).toBe(false)
+})
+
+test('the canvas takes focus, Tab leaves it when nothing is selected and Enter opens one layer at a time', async () => {
+  const { editor, page, root, ignore, key } = await mountWithText()
+  const canvas = findAll(root, node => node.tag === 'canvas-surface')[0]!
+  expect(canvas.tabindex).toBe('0')
+  expect(textContent(findAll(root, node => node.id === canvas['aria-describedby'])[0])).toContain('F6 goes to its settings')
+  const tab = () => ignore({ key: 'Tab', target: { tagName: 'CANVAS' } } as unknown as KeyboardEvent)
+  expect(tab()).toBe(true)
+  const group = editor.graph.createNode('FRAME', page.id)
+  const under = editor.graph.createNode('RECTANGLE', group.id)
+  const over = editor.graph.createNode('RECTANGLE', group.id)
+  const press = () => key('open-layer')
+  press()
+  expect([...editor.state.selectedIds]).toEqual([group.id])
+  expect(tab()).toBe(false)
+  press()
+  expect([...editor.state.selectedIds]).toEqual([over.id])
+  editor.selectNextSibling()
+  expect([...editor.state.selectedIds]).toEqual([under.id])
+})
+
+test('a slow upload shows Cancel, then progress at five seconds, and Cancel stops it', async () => {
+  const { root, button } = await mountWithText()
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  let signal: AbortSignal | undefined
+  vi.spyOn(easy, 'addPicture').mockImplementation((_editor, _file, request) => {
+    signal = request
+    return new Promise(() => {})
+  })
+  click(button('Uploads'))
+  await nextTick()
+  const input = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  markRaw(input).click = () => (input.onchange as () => void)()
+  input.files = [{ name: 'Cover.png' }]
+  click(button('Add picture'))
+  const bar = () => findAll(root, node => node.tag === 'progress')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(button('Cancel')).toBeDefined()
+  expect(bar()).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(4700)
+  expect(bar()).toHaveLength(1)
+  click(button('Cancel'))
+  await nextTick()
+  expect(signal?.aborted).toBe(true)
+  expect(bar()).toHaveLength(0)
+})
+
+test('Escape inside a tool panel or the selection bar bypasses canvas deselection', async () => {
   const { ignore } = await mountWithText()
-  const target = { closest: (selector: string) => selector === '#easy-text-panel' }
-  expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
+  for (const place of ['.easy-panel', '.easy-selection-bar']) {
+    const target = { closest: (selector: string) => selector.split(', ').includes(place) }
+    expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
+  }
   expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
+})
+
+test('the selection bar says when the selected layer is locked, whatever its kind', async () => {
+  const { editor, page, root } = await mountWithText()
+  const bar = () => textContent(findAll(root, node => node.class === 'easy-selection-bar')[0])
+  for (const type of ['RECTANGLE', 'TEXT'] as const) {
+    const layer = editor.graph.createNode(type, page.id, { name: type, locked: true })
+    editor.select([layer.id])
+    selectedNode.value = layer
+    selectedCount.value = 1
+    await nextTick()
+    expect(bar()).toMatch(new RegExp(`${type}\\s*Locked`))
+  }
 })
 
 test('a click on text edits nothing while the saved design is loading', async () => {
@@ -553,6 +667,119 @@ test('canvas text errors use the selection bar log, message and Retry', async ()
   expect(error()).toContain('Couldn’t open text for editing.')
   click(button('Retry'))
   expect(editor.state.editingTextId).toBe(title.id)
+})
+
+test('the selection bar finishes typing before a size change and shows font failures with Retry', async () => {
+  const { editor, page, root, button, error } = await mountWithText()
+  const text = editor.graph.createNode('TEXT', page.id, { text: 'Before', fontSize: 20, fontFamily: 'Inter' })
+  editor.select([text.id])
+  editor.startTextEditing(text.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('After', text)
+  editor.updateTextEditNode(text.id, { text: editor.textEditor!.state!.text })
+  const settings = easy.easySelection(editor, text.id)!
+  const load = vi.spyOn(settings, 'setFont').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce()
+  vi.spyOn(easy, 'easySelection').mockReturnValue(settings)
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  selectedNode.value = text
+  selectedCount.value = 1
+  await nextTick()
+  const size = findAll(root, node => node['aria-label'] === 'Font size in px')[0]!
+  expect(size.value).toBe(20)
+  const changeSize = size.onChange as (event: object) => void
+  changeSize({ target: { valueAsNumber: 36, validity: { valid: true } } })
+  await nextTick()
+  expect(text.fontSize).toBe(36)
+  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Edit text', 'Font size 36 px'])
+  click(button('Undo'))
+  expect(text.fontSize).toBe(20)
+  expect(text.text).toBe('After')
+  click(button('Undo'))
+  expect(text.text).toBe('Before')
+  const font = findAll(root, node => node.tag === 'select')[0]!
+  expect(textContent(font)).toContain('Inter')
+  const changeFont = font.onChange as (event: object) => void
+  const target = { value: 'Lora' }
+  changeFont({ target })
+  await vi.waitFor(() => expect(error()).toContain('Font missing. Choose a replacement.'), { timeout: 10_000 })
+  expect(target.value).toBe('Inter')
+  expect(log).toHaveBeenCalledWith('design.easy.font_failed', expect.any(Error))
+  click(button('Retry'))
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
+test('a font that failed on one design says nothing about the next, though its layer has the same id', async () => {
+  const { editor, page, root, error, button } = await mountWithText()
+  const [next, words] = [engine.createDesignEditor(), { text: 'Words', fontFamily: 'Inter' }]
+  const text = editor.graph.createNode('TEXT', page.id, words)
+  // As in a file opened a second time.
+  const twin = next.editor.graph.createNodeWithId(text.id, 'TEXT', next.page.id, words)
+  expect(twin.id).toBe(text.id)
+  editor.select([text.id])
+  const settings = easy.easySelection(editor, text.id)!
+  vi.spyOn(settings, 'setFont').mockRejectedValueOnce(new Error('offline'))
+  vi.spyOn(easy, 'easySelection').mockReturnValueOnce(settings)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  selectedNode.value = text
+  selectedCount.value = 1
+  await nextTick()
+  const changeFont = findAll(root, node => node.tag === 'select')[0]!.onChange as (event: object) => void
+  changeFont({ target: { value: 'Lora' } })
+  await vi.waitFor(() => expect(error()).toContain('Font missing'), { timeout: 10_000 })
+  editor.replaceGraph(next.editor.graph)
+  selectedNode.value = twin
+  await nextTick()
+  expect(button('Edit text')).toBeDefined()
+  expect(error()).toBe('')
+})
+
+test('Uploads and Colours share one panel and cancellation keeps the selected picture and history', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const canvas = findAll(root, node => node.tag === 'canvas-root')[0]
+  click(button('Uploads'))
+  await nextTick()
+  expect(button('Add picture').disabled).toBe(false)
+  const shape = editor.graph.createNode('RECTANGLE', page.id, {
+    fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 0.5 }, visible: true, opacity: 1 }],
+  })
+  editor.select([shape.id])
+  selectedNode.value = shape
+  selectedCount.value = 1
+  click(button('Colours'))
+  await nextTick()
+  expect(button('Add picture')).toBeUndefined()
+  const panel = findAll(root, node => node.id === 'easy-colours-panel')[0]!
+  const colour = findAll(panel, node => node.type === 'color')[0]!
+  expect(textContent(panel)).toContain('Fill colour')
+  const change = colour.onChange as (event: object) => void
+  change({ target: { value: '#ff0000' } })
+  await nextTick()
+  expect(shape.fills[0]?.color).toEqual({ r: 1, g: 0, b: 0, a: 0.5 })
+  const fileInput = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  fileInput.click = vi.fn()
+  click(button('Replace picture'))
+  expect(fileInput.click).toHaveBeenCalledOnce()
+  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
+  expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
+  expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
+})
+
+test('a failed upload’s Retry goes with its page, so it never adds the picture to another one', async () => {
+  const { editor, root, button } = await mountWithText()
+  const other = editor.graph.createNode('CANVAS', editor.graph.rootId, { name: 'Second' })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(easy, 'addPicture').mockRejectedValue(new Error('damaged'))
+  click(button('Uploads'))
+  await nextTick()
+  const input = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  markRaw(input).click = () => (input.onchange as () => void)()
+  input.files = [{ name: 'Cover.png' }]
+  click(button('Add picture'))
+  await vi.waitFor(() => expect(button('Retry')).toBeDefined())
+  await editor.switchPage(other.id)
+  await nextTick()
+  expect(button('Retry')).toBeUndefined()
+  expect(button('Add picture').disabled).toBe(false)
 })
 
 test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {

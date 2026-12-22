@@ -255,3 +255,25 @@ describe('installEasyInput', () => {
     stop()
   })
 })
+
+test('a click or tap selects a nested gradient or photo directly without starting text editing', () => {
+  const { editor, graph, group, lockedGroup, selectSpy, editSpy, hitSpy } = createNestedFixture()
+  const paint = { color: { r: 0, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }
+  const portrait = graph.createNode('ELLIPSE', group.id, { fills: [{ ...paint, type: 'GRADIENT_RADIAL' }] })
+  const picture = graph.createNode('RECTANGLE', group.id, { fills: [{ ...paint, type: 'IMAGE', imageHash: 'bake' }] })
+  const locked = graph.createNode('RECTANGLE', lockedGroup.id, { fills: picture.fills })
+  hitSpy.mockReturnValueOnce(portrait).mockReturnValueOnce(picture).mockReturnValueOnce(locked)
+  const { stage, fire } = createStagePair({ left: 10, top: 56, width: 800, height: 600 })
+  const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing, isPhone: () => false })
+  fire('mousedown', { button: 0, clientX: 90, clientY: 101 })
+  fire('mouseup', { button: 0, clientX: 90, clientY: 101 })
+  expect(selectSpy).toHaveBeenCalledWith([portrait.id])
+  for (const touch of [touchPoint(1, 80, 100), touchPoint(2, 80, 200)]) {
+    fire('touchstart', { touches: [touch] })
+    fire('touchend', { touches: [], changedTouches: [touch] })
+  }
+  expect(selectSpy).toHaveBeenCalledTimes(2)
+  expect(selectSpy).toHaveBeenLastCalledWith([picture.id])
+  expect(editSpy).not.toHaveBeenCalled()
+  stop()
+})

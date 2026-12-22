@@ -1,12 +1,9 @@
 import type { Editor } from '../engine/index.ts'
+import { isLocked, picturePaint } from '../engine/easy.ts'
 import { isPhoneViewport } from './viewport.ts'
 
 // OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
 const DRAG_THRESHOLD = 3
-
-export function isLocked(editor: Editor, id: string) {
-  return Boolean(editor.graph.closest(id, node => node.locked))
-}
 
 type Pending =
   | { kind: 'mouse'; x: number; y: number; prior: string | null }
@@ -58,10 +55,10 @@ export function installEasyInput(
     const rect = canvas.getBoundingClientRect()
     const { x, y } = editor.screenToCanvas(clientX - rect.left, clientY - rect.top)
     const hit = editor.hitTestAtPoint(x, y, true)
-    if (!hit || hit.type !== 'TEXT') return
+    if (!hit || (hit.type !== 'TEXT' && !picturePaint(editor.graph, hit))) return
     if (isLocked(editor, hit.id)) return
     editor.select([hit.id])
-    if (!isPhone() || prior === hit.id) options.editText(hit.id)
+    if (hit.type === 'TEXT' && (!isPhone() || prior === hit.id)) options.editText(hit.id)
   }
 
   const onMouseDown = (event: Event) => {

@@ -2,31 +2,32 @@
 // 5026800714d07231937d92eb4cceabf06e05d74e. The families are docs/templates.md › The fonts. Made by hand from the
 // folder: a family added there is added here.
 
-export type FontFace = { file: string; weight: number | 'variable'; italic: boolean }
+/** A variable font's weights run from the first to the last its file draws; asked for more, the engine fakes it. */
+export type FontFace = { file: string; weight: number | readonly [number, number]; italic: boolean }
 
 export const fontCatalogue: Readonly<Record<string, readonly FontFace[]>> = {
   // The engine bundles a Caveat, but in the browser it didn't reach text set in Caveat (Gate 0, 2026-11-29); this does.
   Caveat: [
-    { file: 'caveat/Caveat[wght].ttf', weight: 'variable', italic: false },
+    { file: 'caveat/Caveat[wght].ttf', weight: [400, 700], italic: false },
   ],
   'Bebas Neue': [
     { file: 'bebasneue/BebasNeue-Regular.ttf', weight: 400, italic: false },
   ],
   'DM Sans': [
-    { file: 'dmsans/DMSans-Italic[opsz,wght].ttf', weight: 'variable', italic: true },
-    { file: 'dmsans/DMSans[opsz,wght].ttf', weight: 'variable', italic: false },
+    { file: 'dmsans/DMSans-Italic[opsz,wght].ttf', weight: [100, 1000], italic: true },
+    { file: 'dmsans/DMSans[opsz,wght].ttf', weight: [100, 1000], italic: false },
   ],
   'Lora': [
-    { file: 'lora/Lora-Italic[wght].ttf', weight: 'variable', italic: true },
-    { file: 'lora/Lora[wght].ttf', weight: 'variable', italic: false },
+    { file: 'lora/Lora-Italic[wght].ttf', weight: [400, 700], italic: true },
+    { file: 'lora/Lora[wght].ttf', weight: [400, 700], italic: false },
   ],
   'Montserrat': [
-    { file: 'montserrat/Montserrat-Italic[wght].ttf', weight: 'variable', italic: true },
-    { file: 'montserrat/Montserrat[wght].ttf', weight: 'variable', italic: false },
+    { file: 'montserrat/Montserrat-Italic[wght].ttf', weight: [100, 900], italic: true },
+    { file: 'montserrat/Montserrat[wght].ttf', weight: [100, 900], italic: false },
   ],
   'Playfair Display': [
-    { file: 'playfairdisplay/PlayfairDisplay-Italic[wght].ttf', weight: 'variable', italic: true },
-    { file: 'playfairdisplay/PlayfairDisplay[wght].ttf', weight: 'variable', italic: false },
+    { file: 'playfairdisplay/PlayfairDisplay-Italic[wght].ttf', weight: [400, 900], italic: true },
+    { file: 'playfairdisplay/PlayfairDisplay[wght].ttf', weight: [400, 900], italic: false },
   ],
   'Poppins': [
     { file: 'poppins/Poppins-Black.ttf', weight: 900, italic: false },
@@ -49,7 +50,7 @@ export const fontCatalogue: Readonly<Record<string, readonly FontFace[]>> = {
     { file: 'poppins/Poppins-ThinItalic.ttf', weight: 100, italic: true },
   ],
   'Space Grotesk': [
-    { file: 'spacegrotesk/SpaceGrotesk[wght].ttf', weight: 'variable', italic: false },
+    { file: 'spacegrotesk/SpaceGrotesk[wght].ttf', weight: [300, 700], italic: false },
   ],
   'Titillium Web': [
     { file: 'titilliumweb/TitilliumWeb-Black.ttf', weight: 900, italic: false },
