@@ -755,6 +755,85 @@ test('a path that can’t be kept doesn’t stop the rest from being saved', asy
   controller.dispose()
 })
 
+test.each([
+  { how: 'fails', keep: () => { throw new Error('Path') } },
+  { how: 'does nothing', keep: () => {} },
+])('Save as file writes no file while keeping the path in progress $how, and Retry writes it whole', async ({ keep }) => {
+  const { editor, controller } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  editor.setTool('PEN')
+  editor.penAddVertex(0, 0)
+  editor.penAddVertex(40, 40)
+  vi.spyOn(editor, 'penCommit').mockImplementationOnce(keep)
+  const write = vi.fn(async (_: Uint8Array) => {})
+  const picker = vi.fn(async () => ({ createWritable: async () => ({ write, close: async () => {} }) }))
+  window.showSaveFilePicker = picker
+  expect(await controller.saveAsFile()).toBe(false)
+  expect(picker).not.toHaveBeenCalled()
+  expect(controller.state.exportErrors).toEqual([{ id: expect.any(Number), message: expect.stringContaining('path in progress') }])
+  expect(await controller.retryExport(controller.state.exportErrors[0]!.id)).toBe(true)
+  expect([...(await reopened(write.mock.calls[0]![0])).graph.nodes.values()].some(node => node.type === 'VECTOR')).toBe(true)
+  expect(controller.state.exportErrors).toEqual([])
+  controller.dispose()
+})
+
+test('Open leaves the design alone while the path in progress can’t be kept, and opens the file once it can', async () => {
+  const { editor, controller, store } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const file = fileFromBytes('Next.fig', await serializeDocument(makeEditor()))
+  const { graph } = editor
+  editor.setTool('PEN')
+  editor.penAddVertex(0, 0)
+  editor.penAddVertex(40, 40)
+  vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => {})
+  expect(await controller.openFile(file)).toBe(false)
+  expect(editor.graph).toBe(graph)
+  expect(editor.state.penState?.vertices).toHaveLength(2)
+  expect(controller.state).toMatchObject({ phase: 'ready', openError: expect.stringContaining('edit in progress') })
+  expect(await controller.openFile(file)).toBe(true)
+  expect([...(await reopened((await store.load('first'))!.bytes)).graph.nodes.values()].some(node => node.type === 'VECTOR')).toBe(true)
+  controller.dispose()
+})
+
+test('a file that finishes late leaves the alert of a later one, whose path it lacks', async () => {
+  const { editor, controller } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const [writing, written] = [deferred(), deferred()]
+  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: () => { writing.resolve(); return written.promise }, close: async () => {} }) })
+  const first = controller.saveAsFile()
+  await writing.promise
+  editor.setTool('PEN')
+  editor.penAddVertex(0, 0)
+  editor.penAddVertex(40, 40)
+  vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => {})
+  expect(await controller.saveAsFile()).toBe(false)
+  written.resolve()
+  expect(await first).toBe(true)
+  expect(controller.state.exportErrors).toHaveLength(1)
+  expect(await controller.retryExport(controller.state.exportErrors[0]!.id)).toBe(true)
+  expect(controller.state.exportErrors).toEqual([])
+  controller.dispose()
+})
+
+test('a path kept at fractions of a pixel on a turned layer counts as saved, and saving again adds no Undo step', async () => {
+  const { editor, controller } = readyDesign()
+  editor.setTool('PEN')
+  for (let at = 0; at < 5; at++) editor.penAddVertex(at * 33.37 + 0.1, at % 2 * 41.3 + 0.7)
+  editor.penCommit(false)
+  const path = editor.getSelectedNode()!
+  editor.updateNode(path.id, { rotation: 33.3, x: 10.1, y: 1234.7 })
+  editor.enterNodeEditMode(path.id)
+  editor.nodeEditSelectVertex(0, false)
+  editor.nodeEditDeleteSelected()
+  await controller.saveNow()
+  expect(controller.state.status).toBe('saved')
+  const step = vi.fn()
+  editor.onEditorEvent('history:changed', step)
+  await controller.saveNow()
+  expect(step).not.toHaveBeenCalled()
+  controller.dispose()
+})
+
 test.each(['zoomToFit', 'releaseGraphResources', 'replaceGraph'] as const)('a failure in %s after replacement never writes to the previous id', async method => {
   const { editor, controller, store, url } = readyDesign()
   await controller.saveNow()
@@ -978,6 +1057,37 @@ test.each((['dispose', 'markFailed'] as const).flatMap(stop => (['queue', 'last 
     expect(replaceState).not.toHaveBeenCalled()
     controller.dispose()
   })
+
+test.each(['markFailed', 'dispose'] as const)('%s as a file is put on the canvas never leaves it under the last design’s id', async stop => {
+  const { editor, controller, store } = readyDesign()
+  await controller.saveNow()
+  const before = await store.load('first')
+  const file = makeEditor()
+  file.graph.createNode('TEXT', file.state.currentPageId, { text: 'From the file' })
+  const bytes = await serializeDocument(file)
+  editor.onEditorEvent('graph:replaced', () => controller[stop]())
+  await controller.openFile(fileFromBytes('Next.fig', bytes))
+  editor.state.sceneVersion++
+  await controller.flush()
+  expect(await store.load('first')).toEqual(before)
+  if (stop === 'dispose') return expect(await store.load('second')).toBeNull()
+  expect(controller.state).toMatchObject({ phase: 'failed', id: 'second', title: 'Next' })
+  expect(await textsIn((await store.load('second'))!.bytes)).toEqual(['From the file'])
+  controller.dispose()
+})
+
+test('a canvas that fails as a saved design is put on it takes no edits, and the design keeps its id', async () => {
+  stubBrowserWindow('?doc=saved')
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  await store.save({ id: 'saved', name: 'Saved', job: null, bytes: await serializeDocument(makeEditor()), expectedRevision: 0 })
+  const editor = makeEditor()
+  const controller = createAutosaveController(editor, { store })
+  editor.onEditorEvent('graph:replaced', () => controller.markFailed())
+  expect(await controller.restore('saved')).toBe(false)
+  expect(controller.state).toMatchObject({ phase: 'failed', id: 'saved', title: 'Saved' })
+  expect(() => editor.createShape('TEXT', 0, 0, 10, 10)).toThrow()
+  controller.dispose()
+})
 
 test.each(['reads', 'fails'])('a stopped Open that %s after the next one starts changes nothing', async ends => {
   const { editor, controller, store } = readyDesign()

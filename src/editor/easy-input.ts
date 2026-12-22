@@ -55,7 +55,7 @@ export function installEasyInput(
     const rect = canvas.getBoundingClientRect()
     const { x, y } = editor.screenToCanvas(clientX - rect.left, clientY - rect.top)
     const hit = editor.hitTestAtPoint(x, y, true)
-    if (!hit || (hit.type !== 'TEXT' && !picturePaint(hit))) return
+    if (!hit || (hit.type !== 'TEXT' && !picturePaint(editor.graph, hit))) return
     if (isLocked(editor, hit.id)) return
     editor.select([hit.id])
     if (hit.type === 'TEXT' && (!isPhone() || prior === hit.id)) options.editText(hit.id)
