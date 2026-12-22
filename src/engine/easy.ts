@@ -1,4 +1,4 @@
-import { sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
+import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
 import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
@@ -28,9 +28,10 @@ export const layerKeys = [
   ...['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'Delete', 'Alt+Delete'] as const,
 ]
 
-/** Keys of the tools Easy view doesn't show: a stray one would make the next click draw into the design. */
-export const hiddenToolKeys = (Object.keys(TOOL_SHORTCUTS) as (keyof typeof TOOL_SHORTCUTS)[])
-  .filter(key => !['SELECT', 'HAND', 'TEXT'].includes(TOOL_SHORTCUTS[key]))
+const toolKeys = { ...TOOL_SHORTCUTS, ...BOARD_TOOL_SHORTCUTS }
+/** Keys of the tools Easy view doesn't show, a board's too: a stray one would make the next click draw into the design. */
+export const hiddenToolKeys = (Object.keys(toolKeys) as (keyof typeof toolKeys)[])
+  .filter(key => !['SELECT', 'HAND', 'TEXT'].includes(toolKeys[key]))
 
 /** Leaves the locked layers out of a selection before a key changes it. True when it held nothing else. */
 export function skipLocked(editor: Editor) {
@@ -120,13 +121,17 @@ function inkOn(editor: Editor, middle: { x: number; y: number }, fontSize: numbe
   return colorToFill(white > (bottom - top + 1) * size / 2 ? '#ffffff' : '#000000')
 }
 
-/** How words start: in a design large enough to be read with all of it in view, and black or white by what is behind them. They begin at the point, or lie round it. */
-export function startingStyle(editor: Editor, parentId: string, { x, y }: { x: number; y: number }, begin = false): Partial<SceneNode> {
-  const design = editor.graph.getNode(parentId)
-  const fontSize = design?.type === 'FRAME' ? Math.max(12, Math.round(Math.min(design.width, design.height) / 18)) : undefined
-  const letters = fontSize ?? 14
-  const ink = inkOn(editor, { x: begin ? x + 1.5 * letters : x, y }, letters)
-  return { ...fontSize && { fontSize }, ...ink && { fills: [ink] } }
+/** How large words start in a design: enough to be read with all of it in view. */
+export function startingSize(design?: SceneNode | null): Partial<SceneNode> {
+  return design?.type === 'FRAME' ? { fontSize: Math.max(12, Math.round(Math.min(design.width, design.height) / 18)) } : {}
+}
+
+/** How words start whose first line begins at a point of the page: large enough, and black or white by what is behind its first letters. */
+export function startingStyle(editor: Editor, parentId: string, { x, y }: { x: number; y: number }): Partial<SceneNode> {
+  const size = startingSize(editor.graph.getNode(parentId))
+  const letters = size.fontSize ?? 14
+  const ink = inkOn(editor, { x: x + 1.5 * letters, y }, letters)
+  return { ...size, ...ink && { fills: [ink] } }
 }
 
 /**
@@ -139,10 +144,20 @@ export function startText(editor: Editor, point = viewportCentre(editor)) {
   editor.flushNudge()
   editor.setTool('SELECT')
   const { parentId, x, y, layoutPositioning } = placeAt(editor, point)
-  const style = startingStyle(editor, parentId, point, true)
+  const style = startingStyle(editor, parentId, point)
   const label = 'Add text'
+  let id = ''
+  const hasWords = () => Boolean(graph.getNode(id)?.text.trim())
+  const { undoAction } = editor
   undo.beginBatch(label)
-  const stops = [undo.onBeforeHistory(() => end(true)), editor.onEditorEvent('graph:replaced', () => end(true))]
+  const stops = [
+    () => { editor.undoAction = undoAction },
+    // Without words it is no part of the history yet: what is redone, or added meanwhile, goes on beside it.
+    undo.onBeforeHistory(() => { if (hasWords()) end(true) }),
+    editor.onEditorEvent('graph:replaced', () => end(true)),
+  ]
+  // It is then all that Undo takes back.
+  editor.undoAction = () => hasWords() ? undoAction() : editor.commitTextEdit()
   function end(keep: boolean) {
     if (!stops.length) return
     for (const stop of stops.splice(0)) stop()
@@ -152,17 +167,14 @@ export function startText(editor: Editor, point = viewportCentre(editor)) {
     else undo.rollbackBatch()
   }
   try {
-    const id = editor.recordEdit({ label, selection: 'restore' }, () => {
-      const id = editor.createShape('TEXT', x, y, 0, 0, parentId)
+    editor.recordEdit({ label, selection: 'restore' }, () => {
+      id = editor.createShape('TEXT', x, y, 0, 0, parentId)
       // The line's middle, about 0.6 of its size down, comes where the person pointed.
       graph.updateNode(id, { y: y - 0.6 * (style.fontSize ?? 0), textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning, ...style })
       putOnTop(editor, [id])
       editor.select([id])
-      return id
     })
-    stops.push(watch(() => state.editingTextId, edited => {
-      if (edited !== id) end(Boolean(graph.getNode(id)?.text.trim()))
-    }, { flush: 'sync' }))
+    stops.push(watch(() => state.editingTextId, edited => { if (edited !== id) end(hasWords()) }, { flush: 'sync' }))
     editor.startTextEditing(id)
   } catch (error) {
     end(false)
@@ -218,6 +230,19 @@ export async function readPicture(editor: Editor, file: File): Promise<Arrival> 
   }) }
 }
 
+/** Adds something from elsewhere on top of its design, as a step of its own: what is being typed meanwhile goes on, and neither is undone with the other. */
+export function addArrivals(editor: Editor, label: string, add: () => string[]) {
+  editor.runTextEditStep(() => {}) // the words so far, like a nudge, come before it
+  editor.flushNudge()
+  editor.recordEdit({ label, selection: 'restore', ownStep: true }, () => {
+    const added = add()
+    putOnTop(editor, added)
+    const { editingTextId, penState, nodeEditState } = editor.state
+    if (!editingTextId && !penState && !nodeEditState) editor.select(added)
+  })
+  editor.requestRender()
+}
+
 /** Adds what was read round a point of the page, on top of the design there and small enough to be seen whole, each a little further on. One Undo step. */
 export function addOnTop(editor: Editor, label: string, arrivals: readonly Arrival[], middle: { x: number; y: number }) {
   const { graph, state } = editor
@@ -228,18 +253,12 @@ export function addOnTop(editor: Editor, label: string, arrivals: readonly Arriv
   // A frame cuts off what sticks out of it, and the view's middle is seldom its own.
   const beside = (at: number, side: number, whole: number) =>
     Math.round(onPage ? at - side / 2 : Math.max(0, Math.min(at - side / 2, whole - side)))
-  editor.flushNudge()
-  editor.recordEdit({ label, selection: 'restore' }, () => {
-    const added = arrivals.map((arrival, index) => {
-      const scale = Math.min(1, room.width / arrival.width, room.height / arrival.height)
-      const [width, height] = [arrival.width, arrival.height].map(side => Math.max(1, Math.round(side * scale))) as [number, number]
-      const step = index * 24 / state.zoom
-      return arrival.make(parentId, { x: beside(x + step, width, room.width), y: beside(y + step, height, room.height), width, height, layoutPositioning }).id
-    })
-    putOnTop(editor, added)
-    if (!state.editingTextId && !state.penState && !state.nodeEditState) editor.select(added)
-  })
-  editor.requestRender()
+  addArrivals(editor, label, () => arrivals.map((arrival, index) => {
+    const scale = Math.min(1, room.width / arrival.width, room.height / arrival.height)
+    const [width, height] = [arrival.width, arrival.height].map(side => Math.max(1, Math.round(side * scale))) as [number, number]
+    const step = index * 24 / state.zoom
+    return arrival.make(parentId, { x: beside(x + step, width, room.width), y: beside(y + step, height, room.height), width, height, layoutPositioning }).id
+  }))
 }
 
 /** Adds a picture in the middle of the view, unless the page has changed meanwhile. */
@@ -269,10 +288,16 @@ export function easySelection(editor: Editor, id: string) {
       editor.state.selectedIds.has(id) && !isLocked(editor, id)
   }
 
+  /** A change goes to every character, where the engine would change the picked ones alone while they are typed in. A text still empty takes it and stays open. */
+  function endTyping() {
+    const { editingTextId } = editor.state
+    if (editingTextId && (editingTextId !== id || node!.text)) editor.commitTextEdit()
+  }
+
   /** One Undo step. A value set by hand leaves the variable it followed, which would undo it when the file is opened. */
   function commit(label: string, change: (node: SceneNode) => Partial<SceneNode>, followed: (field: string) => boolean) {
     if (!node || !current()) return
-    if (editor.state.editingTextId) editor.commitTextEdit()
+    endTyping()
     const changes = change(node)
     const follows = (bound: Record<string, string> = {}) => Object.keys(bound).some(followed)
     const free = (bound: Record<string, string>) => Object.fromEntries(Object.entries(bound).filter(([field]) => !followed(field)))
@@ -282,7 +307,7 @@ export function easySelection(editor: Editor, id: string) {
       changes.styleRuns = runs.map(run => run.style.boundVariables
         ? { ...run, style: { ...run.style, boundVariables: free(run.style.boundVariables) } } : run)
     }
-    editor.updateNodeWithUndo(id, changes, label)
+    editor.runTextEditStep(() => editor.updateNodeWithUndo(id, changes, label))
   }
 
   // Each stretch of characters keeps its weight and slant, as near as the new family has them.
@@ -317,8 +342,7 @@ export function easySelection(editor: Editor, id: string) {
     },
     async setFont(family: string, signal?: AbortSignal) {
       const stale = () => signal?.aborted || !current() || (shownTextStyle(node) ?? node).fontFamily !== fontFamily
-      // While a text is typed in, the engine works out a change for the selected characters alone, and this goes to all.
-      if (editor.state.editingTextId) editor.commitTextEdit()
+      endTyping()
       const faces = await fontManager.familyFaces(family) ?? []
       await untilEditable(editor)
       if (stale()) return

@@ -2,6 +2,7 @@
 import { onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { addPicture, type easySelection, localFonts, pictureTypes } from '../engine/easy.ts'
 import { useEditor } from '../engine/index.ts'
+import { focusCanvas } from './focus.ts'
 
 const props = defineProps<{
   settings: ReturnType<typeof easySelection>
@@ -52,11 +53,16 @@ async function apply(action: string, message: string, change: (signal: AbortSign
   }
 }
 
+/** Back to a text still being typed, unless the keyboard is on the control. */
+function goOnTyping(field: HTMLElement) {
+  if (editor.state.editingTextId && !field.matches(':focus-visible')) focusCanvas(editor)
+}
+
 function chooseFont(field: HTMLSelectElement) {
   const settings = props.settings!
   const family = field.value
   field.value = settings.fontFamily
-  void apply('font', 'Font missing. Choose a replacement.', signal => settings.setFont(family, signal))
+  void apply('font', 'Font missing. Choose a replacement.', signal => settings.setFont(family, signal)).then(() => goOnTyping(field))
 }
 
 function resize(field: HTMLInputElement) {
@@ -66,12 +72,12 @@ function resize(field: HTMLInputElement) {
     failure.value = { action: 'size', message: 'Enter a font size of at least 1 px.', retry: () => field.focus() }
     return
   }
-  void apply('size', 'Couldn’t change the font size.', () => settings.setSize(size))
+  void apply('size', 'Couldn’t change the font size.', () => settings.setSize(size)).then(() => goOnTyping(field))
 }
 
-function chooseColour(hex: string) {
+function chooseColour(field: HTMLInputElement) {
   const settings = props.settings!
-  void apply('colour', 'Couldn’t change the colour.', () => settings.setColour(hex))
+  void apply('colour', 'Couldn’t change the colour.', () => settings.setColour(field.value)).then(() => goOnTyping(field))
 }
 
 function choosePicture() {
@@ -109,7 +115,7 @@ function choosePicture() {
   </template>
   <label v-if="mode !== 'Uploads' && settings?.colour" class="easy-field">
     {{ settings.isText ? 'Text colour' : 'Fill colour' }}
-    <input type="color" :value="settings.colour" @change="chooseColour(($event.target as HTMLInputElement).value)" />
+    <input type="color" :value="settings.colour" @change="chooseColour($event.target as HTMLInputElement)" />
   </label>
   <p v-else-if="mode === 'Colours'" class="panel-hint">Select text or a shape with a solid fill.</p>
   <template v-if="mode === 'Uploads' || (mode === 'Selection' && settings?.canReplace)">

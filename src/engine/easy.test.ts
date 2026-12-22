@@ -6,7 +6,8 @@ import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { createDesignEditor, openFigBytes, serializeDocument, type SceneNode } from './index.ts'
-import { addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText } from './easy.ts'
+import { addOnTop, addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText, viewportCentre } from './easy.ts'
+import { createLayerClipboard } from './clipboard.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -300,7 +301,7 @@ test('words start large enough to read, black or white by what the canvas shows 
   card(800, [dark, { ...light, opacity: 0.2 }])
   const picture = card(1000, [])
   const ink = (x: number, y: number) => {
-    const { fontSize, fills } = startingStyle(editor, design.id, { x, y }, true)
+    const { fontSize, fills } = startingStyle(editor, design.id, { x, y })
     return [fontSize, fills?.[0]?.color.r]
   }
   expect(ink(50, 100)).toEqual([60, undefined])
@@ -319,6 +320,24 @@ test('words start large enough to read, black or white by what the canvas shows 
     expect(startingStyle(editor, design.id, { x: 0, y: 0 }).fontSize).toBe(12)
     editor.removeCanvasRenderer(renderer)
   })
+})
+
+test('pasted words are black or white by what is behind the first of them', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const { x, y } = viewportCentre(editor)
+  const design = graph.createNode('FRAME', page.id, { x: x - 540, y: y - 540, width: 1080, height: 1080, fills: [colorToFill('#ffffff')] })
+  graph.createNode('RECTANGLE', design.id, { width: 500, height: 1080, fills: [colorToFill('#101820')] })
+  await withHeadlessExport(async (renderer, kit) => {
+    await renderer.prepareForExport(graph, page.id, [design.id])
+    editor.setCanvasKit(kit, renderer)
+    await createLayerClipboard(editor).paste({ html: '', text: 'Every Saturday morning until May', files: [] })
+    editor.removeCanvasRenderer(renderer)
+  })
+  const words = editor.getSelectedNode()!
+  expect([words.type, words.parentId, words.fontSize, words.fills[0]!.color.r]).toEqual(['TEXT', design.id, 60, 1])
+  expect(words.x).toBeLessThan(300)
+  expect(Math.abs(words.x + words.width / 2 - 540)).toBeLessThanOrEqual(1)
 })
 
 /** An editor that takes typing without a canvas, and a design whose first layer is drawn on top. */
@@ -386,8 +405,55 @@ test('a text left empty goes again without a step, and what is typed as another 
   expect(steps()).toEqual(['Create rectangle'])
 })
 
+test('what is added or redone while a text is typed is no part of it, and Undo takes back an empty one alone', () => {
+  const { editor, graph, design, cards, type, steps } = typist()
+  const add = () => addOnTop(editor, 'Add logo.png', [{ width: 90, height: 60, make: (parentId, place) => graph.createNode('RECTANGLE', parentId, place) }], { x: 500, y: 500 })
+  const inside = () => design.childIds.filter(id => !cards.some(card => card.id === id)).map(id => graph.getNode(id)!.text || graph.getNode(id)!.type)
+  startText(editor)
+  add()
+  expect(editor.state.editingTextId).toBeTruthy()
+  editor.commitTextEdit()
+  expect([inside(), steps()]).toEqual([['RECTANGLE'], ['Add logo.png']])
+  editor.undoAction()
+  startText(editor)
+  type('Open')
+  add()
+  type(' late')
+  editor.commitTextEdit()
+  expect(steps()).toEqual(['Add text', 'Add logo.png', 'Edit text'])
+  editor.undoAction()
+  editor.undoAction()
+  expect(inside()).toEqual(['Open'])
+  editor.undoAction()
+  expect(inside()).toEqual([])
+  editor.redoAction()
+  startText(editor)
+  editor.undoAction()
+  expect([editor.state.editingTextId, inside(), editor.undo.canRedo]).toEqual([null, ['Open'], true])
+  editor.undoAction()
+  startText(editor)
+  editor.redoAction()
+  editor.commitTextEdit()
+  expect([inside(), steps()]).toEqual([['Open'], ['Add text']])
+})
+
+test('a font, size and colour chosen before the first letter are those of the words then typed', async () => {
+  const { editor, type, steps } = typist()
+  vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
+  startText(editor)
+  const id = editor.state.editingTextId!
+  await easySelection(editor, id)!.setFont('Poppins')
+  easySelection(editor, id)!.setSize(80)
+  easySelection(editor, id)!.setColour('#ff0000')
+  expect(editor.state.editingTextId).toBe(id)
+  type('Open late')
+  editor.commitTextEdit()
+  expect(editor.graph.getNode(id)).toMatchObject({ text: 'Open late', fontFamily: 'Poppins', fontSize: 80, fills: [{ color: { r: 1, g: 0, b: 0 } }] })
+  expect(steps()).toEqual(['Add text'])
+})
+
 test('the keys Easy view holds back are those of tools it does not show', () => {
-  expect(hiddenToolKeys).toEqual(expect.arrayContaining(['R', 'O', 'F', 'P', 'Shift+P', 'C', 'I']))
+  expect(hiddenToolKeys).toEqual(expect.arrayContaining(['R', 'O', 'F', 'P', 'Shift+P', 'C', 'I', 'S', 'X']))
   for (const key of ['V', 'H', 'T']) expect(hiddenToolKeys).not.toContain(key)
 })
 
