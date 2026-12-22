@@ -2,7 +2,7 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
-import { isLocked, layerKeys, skipLocked } from '../engine/easy.ts'
+import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, switchFocus } from './focus.ts'
 
@@ -34,7 +34,7 @@ useEditorKeyboard({
 function openLayer() {
   const { selectedIds, penState, nodeEditState, currentPageId } = editor.state
   if (penState || nodeEditState) return false
-  const open = (id: string) => editor.graph.getChildren(id).filter(child => child.visible && !isLocked(editor, child.id))
+  const open = (id: string) => layersOf(editor, id).filter(child => child.visible && !isLocked(editor, child.id))
   if (selectedIds.size > 1) {
     const inside = [...selectedIds].filter(id => !isLocked(editor, id)).flatMap(open)
     if (inside.length) editor.select(inside.map(child => child.id))
