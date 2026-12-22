@@ -4,10 +4,11 @@ import { exportBounds, withHeadlessExport } from '@open-pencil/core/io/formats/r
 import { geometryBlobToSVGPath } from '@open-pencil/core/io/formats/svg'
 import { shownSourceIndices, shownText, withTextInkMeasurer } from '@open-pencil/core/text'
 import { regenerateFillGeometry } from '@open-pencil/core/vector'
-import type { Fill, SceneGraph, SceneNode, VectorNetwork, VectorRegion } from '@open-pencil/scene-graph'
+import type { Fill, GeometryPath, SceneGraph, SceneNode, VectorNetwork, VectorRegion } from '@open-pencil/scene-graph'
+import { GeometryCommand } from '@open-pencil/scene-graph/geometry'
 import { gradientTransformInBox } from '@open-pencil/scene-graph/gradient'
 import { asMaskShape } from '@open-pencil/scene-graph/masks'
-import { looseSegments, regionSVGPaths } from '@open-pencil/scene-graph/vector-network'
+import { hasRegionFills, looseSegments, regionSVGPaths, vectorNetworkToSVGPaths } from '@open-pencil/scene-graph/vector-network'
 
 type Renderer = Parameters<typeof flattenNodesToVectorProps>[0]
 type CanvasKit = Awaited<ReturnType<typeof getCanvasKit>>
@@ -51,13 +52,13 @@ function drawsOwnPaintsApart({ fills, styleRuns, textDecorationFills }: SceneNod
   return own.length > 0 && !(own.every(isOneColour) && rest.length === 1 && rest[0]!.type === 'SOLID')
 }
 
-/** The text as the canvas shows it: "ß" in capitals is two letters, and a word's own colour is as see-through as it and its paint are, or, drawn apart, as its paint alone. */
+/** The text as the canvas shows it: "ß" in capitals is two letters, and a word's own colour is as see-through as it and its paint are, or, drawn apart, as its paint alone. A word's or a line's own paint is marked, since it can be the same as the rest's. */
 function asShown(text: SceneNode): SceneNode {
   const sources = shownSourceIndices(text)
   const at = (index: number) => sources.filter(source => source < index).length
   const typed = (textCase?: SceneNode['textCase']) => textCase?.startsWith('SMALL_CAPS') ? textCase : 'ORIGINAL' as const
   const apart = drawsOwnPaintsApart(text)
-  const own = (paints: Fill[]) => apart ? paints : paints.map(fill => ({ ...fill, opacity: fill.opacity * fill.color.a }))
+  const own = (paints: Fill[]) => paints.map(fill => ({ ...fill, ...!apart && { opacity: fill.opacity * fill.color.a }, isOwn: true }))
   return {
     ...text, ...inItsOwnAxes, text: shownText(text), textCase: typed(text.textCase), textDecorationFills: own(text.textDecorationFills),
     styleRuns: text.styleRuns.map(({ start, length, style }) => ({
@@ -133,7 +134,7 @@ function lettersAsShapes(renderer: Renderer, graph: SceneGraph, text: SceneNode)
   if (!flat?.vectorNetwork) return null
   const { x, y, vectorNetwork } = flat
   const network = { ...vectorNetwork, vertices: vectorNetwork.vertices.map(point => ({ ...point, x: point.x + x, y: point.y + y })) }
-  const pieces = network.regions.map(({ loops, fills }) => ({ piece: pieceOf(network, loops), own: fills && !same(fills, flat.fills) ? shown(fills) : undefined }))
+  const pieces = network.regions.map(({ loops, fills }) => ({ piece: pieceOf(network, loops), own: fills?.every(fill => 'isOwn' in fill) ? shown(fills) : undefined }))
   // The lines under and through the letters come after them.
   const letters = linedAs(text).some(({ textDecoration }) => textDecoration !== 'NONE')
     ? flattenNodesToVectorProps(renderer, graph, [withoutLines(layer)])?.vectorNetwork?.regions.length ?? 0 : pieces.length
@@ -145,24 +146,42 @@ function lettersAsShapes(renderer: Renderer, graph: SceneGraph, text: SceneNode)
   })) } }
 }
 
+/** The lines of a drawing that enclose nothing, as one more outline of it. */
+function looseOutline(network: VectorNetwork): GeometryPath[] {
+  const segments = looseSegments(network)
+  if (!segments.length) return []
+  const codes = { M: GeometryCommand.MOVE, L: GeometryCommand.LINE, Q: GeometryCommand.QUAD, C: GeometryCommand.CUBIC, Z: GeometryCommand.CLOSE }
+  const commands = vectorNetworkToSVGPaths({ ...network, segments, regions: [] }, null).join('').matchAll(/([MLQCZ])([^MLQCZ]*)/g)
+  const bytes = [...commands].flatMap(([, code, points]) => [codes[code as keyof typeof codes],
+    ...new Uint8Array(new Float32Array((points!.match(/-?(?:\d*\.)?\d+(?:e[-+]?\d+)?/g) ?? []).map(Number)).buffer)])
+  return [{ windingRule: 'NONZERO', commandsBlob: new Uint8Array(bytes) }]
+}
+
+/** Whether a drawing's paints are laid one after the other, each over all of its shapes, rather than all of them shape by shape. */
+const isPaintedInTurns = ({ type, fills, vectorNetwork }: SceneNode) => type === 'VECTOR' && shown(fills).length > 1 && !hasRegionFills(vectorNetwork)
+
 /** Each region with its own paints and outline: the engine leaves out other shapes' fill rule, which fills their holes. */
 function regionsApart(kit: CanvasKit, vector: SceneNode): Partial<SceneNode> | null {
   const { fills, fillGeometry, strokes, strokeGeometry } = vector
   const network = vector.vectorNetwork ?? { vertices: [], segments: [], regions: [] }
   const { regions } = network
   if (!regions.length && !fillGeometry.length) return null
-  // Saved outlines leave out the lines that enclose nothing. Without outlines, the regions are traced and the lines stay.
-  const hasLines = regions.length > 0 && strokes.length > 0 && !strokeGeometry.length && looseSegments(network).length > 0
   const saved = fillGeometry.length ? fillGeometry : regenerateFillGeometry(network, [{ windingRule: 'NONZERO', commandsBlob: new Uint8Array() }])
   const matches = saved.length === regions.length
   // A file can hold another number of outlines than regions. The canvas draws them, unless the regions have paints of their own.
-  const traced = hasLines || !matches && regions.some(region => region.fills)
-  if (!traced && !matches && !fills.some(isLaidOverPaths)) return null
-  const outlines = traced || matches ? regions : saved.map(({ windingRule }) => ({ windingRule, loops: [], fills }))
+  const traced = !matches && hasRegionFills(network)
+  // Those outlines leave out the lines that enclose nothing.
+  const loose = !traced && regions.length && strokes.length && !strokeGeometry.length ? looseOutline(network) : []
+  const turns = isPaintedInTurns(vector) ? shown(fills).map(fill => [fill]) : [fills]
+  if (!traced && !matches && !loose.length && turns.length < 2 && !fills.some(isLaidOverPaths)) return null
+  const outlines: VectorRegion[] = traced || matches ? regions : saved.map(({ windingRule }) => ({ windingRule, loops: [] }))
   const paths = traced ? regionSVGPaths(network) : saved.map(({ commandsBlob }) => geometryBlobToSVGPath(commandsBlob))
   return {
-    fillGeometry: traced ? [] : saved,
-    vectorNetwork: { ...network, regions: outlines.map((region, at) => ({ ...region, fills: fillsForPath(kit, vector, region.fills ?? fills, paths[at]!) })) },
+    fillGeometry: traced ? [] : [...turns.flatMap(() => saved), ...loose],
+    vectorNetwork: { ...network, regions: [
+      ...turns.flatMap(turn => outlines.map((region, at) => ({ ...region, fills: fillsForPath(kit, vector, region.fills ?? turn, paths[at]!) }))),
+      ...loose.map(({ windingRule }) => ({ windingRule, loops: [], fills: [] })),
+    ] },
   }
 }
 
@@ -197,13 +216,19 @@ export async function drawAlikeEverywhere(graph: SceneGraph, nodeIds: string[]) 
     for (const { id, name, type, isMask, visible, text } of graph.getAllNodes()) {
       // An outline mask hides nothing by being see-through itself. Its shapes' own paints have to say so.
       const layer = () => isMask && !nodeIds.includes(id) ? asMaskShape(graph.getNode(id)!) : graph.getNode(id)!
-      if (type === 'TEXT' && visible && text.trim()) {
-        const shapes = lettersAsShapes(renderer, graph, layer())
-        if (!shapes) warnings.push(`“${name}” stays as text in an SVG, so other programs may draw it differently. A PNG or PDF keeps it exact.`)
-        else {
-          if (linedAs(layer()).some(style => style.textDecoration === 'UNDERLINE' && style.textDecorationStyle !== 'SOLID')) warnings.push(`The dotted or wavy line under “${name}” is a plain line in an SVG. A PNG or PDF keeps it exact.`)
+      if (type === 'TEXT' && visible && text) {
+        // A shape cut from others, or added to them, is cut or added by its letters alone.
+        const isPart = graph.closest(id, node => node.type === 'BOOLEAN_OPERATION')
+        const shapes = lettersAsShapes(renderer, graph, isPart ? withoutLines(layer()) : layer())
+        if (!shapes && text.trim()) warnings.push(`“${name}” stays as text in an SVG, so other programs may draw it differently. A PNG or PDF keeps it exact.`)
+        if (shapes) {
+          if (!isPart && linedAs(layer()).some(style => style.textDecoration === 'UNDERLINE' && style.textDecorationStyle !== 'SOLID')) warnings.push(`The dotted or wavy line under “${name}” is a plain line in an SVG. A PNG or PDF keeps it exact.`)
           graph.updateNode(id, shapes)
         }
+      }
+      // Its line is drawn once for each paint, which only shows where the line is see-through.
+      if (visible && isPaintedInTurns(layer()) && layer().strokes.some(line => line.visible && line.opacity * line.color.a < 1)) {
+        warnings.push(`The see-through line around “${name}” is a little darker in an SVG. A PNG or PDF keeps it exact.`)
       }
       const changes = asDrawn(renderer, kit, graph, layer())
       if (changes) graph.updateNode(id, changes)

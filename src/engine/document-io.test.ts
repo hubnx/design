@@ -1,15 +1,21 @@
 // Rule: serializeDocument and openFigBytes round-trip .fig files and leave the open editor untouched on empty or corrupt bytes.
 import { createEditor, type Editor } from '@open-pencil/core'
 import { afterEach, expect, test, vi } from 'vitest'
-import { endEdits, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
+import { endEdits, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
-test('an active text session ends on the old graph before a same-id layer is opened', async () => {
+/** An editor whose text can be typed into without a canvas to draw on. */
+function typingEditor() {
   const editor = createEditor()
   const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
   editor.setCanvasKit(kit, renderer)
   editor.removeCanvasRenderer(renderer)
+  return editor
+}
+
+test('an active text session ends on the old graph before a same-id layer is opened', async () => {
+  const editor = typingEditor()
   const layer = editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'On disk' })
   const bytes = await serializeDocument(editor)
   editor.startTextEditing(layer.id)
@@ -21,6 +27,48 @@ test('an active text session ends on the old graph before a same-id layer is ope
   expect(layer.text).toBe('In progress')
   editor.commitTextEdit()
   expect(editor.graph.getNode(layer.id)?.text).toBe('On disk')
+})
+
+test.each([
+  ['shows a variable', 1, (editor: Editor) => {
+    const { graph, state } = editor
+    const word = graph.createVariable('Word', 'STRING', graph.createCollection('Brand').id, 'Before')
+    const text = graph.createNode('TEXT', state.currentPageId, { name: 'Words', text: 'Before' })
+    editor.bindVariable(text.id, 'text', word.id)
+    editor.undo.clear()
+    return text
+  }],
+  ['is in a copy of a component', 1, ({ graph, state }: Editor) => {
+    const component = graph.createNode('COMPONENT', state.currentPageId, { name: 'Card', width: 200, height: 80 })
+    graph.createNode('TEXT', component.id, { name: 'Words', text: 'Before' })
+    return graph.getChildren(graph.createInstance(component.id, state.currentPageId)!.id)[0]!
+  }],
+  ['is plain', 0, ({ graph, state }: Editor) => graph.createNode('TEXT', state.currentPageId, { name: 'Words', text: 'Before' })],
+] as const)('a file made while text that %s is being typed has the new words, and the typing goes on', async (_, steps, make) => {
+  const editor = typingEditor()
+  const text = make(editor)
+  const saved = async () => {
+    keepOpenText(editor)
+    const opened = createEditor()
+    await openFigBytes(opened, await serializeDocument(editor))
+    return [...opened.graph.nodes.values()].filter(node => node.name === 'Words').map(node => node.text)
+  }
+  const type = (words: string) => {
+    editor.textEditor!.insert(words, text)
+    editor.updateTextEditNode(text.id, { text: editor.textEditor!.state!.text })
+  }
+  editor.startTextEditing(text.id)
+  editor.textEditor!.selectAll()
+  type('After')
+  expect(await saved()).toContain('After')
+  expect(editor.state.editingTextId).toBe(text.id)
+  type(' all')
+  expect(await saved()).toContain('After all')
+  editor.commitTextEdit()
+  expect(text.text).toBe('After all')
+  // Only text whose words come from elsewhere takes a step for each file; the rest is one step when it is done.
+  editor.undoAction()
+  expect(text.text).toBe(steps ? 'After' : 'Before')
 })
 
 test('serializeDocument and openFigBytes round-trip a design, release old resources and fit the view', async () => {

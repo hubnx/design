@@ -54,12 +54,14 @@ async function strayInk(file: Design) {
     else if (name === 'scale') canvas.scale(a, b)
     else throw new Error(`Unexpected ${name}`)
   }
-  for (const [, d, colour, opacity = 1] of shapes!.matchAll(/<path d="([^"]+)"[^>]*? fill="(#\w+)"(?: fill-opacity="([^"]+)")?/g)) {
+  for (const [, d, rule = '', colour, opacity = 1] of shapes!.matchAll(/<path d="([^"]+)"([^>]*?) fill="(#\w+)"(?: fill-opacity="([^"]+)")?/g)) {
     const paint = new kit.Paint()
     paint.setAntiAlias(true)
     paint.setColor(kit.parseColorString(colour!))
     paint.setAlphaf(Number(opacity))
-    canvas.drawPath(kit.Path.MakeFromSVGString(d!)!, paint)
+    const path = new kit.PathBuilder().addPath(kit.Path.MakeFromSVGString(d!)!)
+    if (rule.includes('evenodd')) path.setFillType(kit.FillType.EvenOdd)
+    canvas.drawPath(path.snapshot(), paint)
   }
   const drawn = canvas.readPixels(0, 0, { width, height, colorType: kit.ColorType.RGBA_8888, alphaType: kit.AlphaType.Unpremul, colorSpace: kit.ColorSpace.SRGB })!
   const channels = [0, 1, 2, 3]
@@ -240,28 +242,65 @@ test('a dotted line under letters becomes a plain one, and the download says so'
   expect(warnings).toEqual([expect.stringMatching(/dotted or wavy line under “Headline”.*PNG or PDF/)])
 })
 
-test('another design opened while the fonts load is never downloaded in place of this one', async () => {
+test('another design opened while the fonts load is neither downloaded in place of this one nor laid out by it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const flyer = design()
-  flyer.add('TEXT', text)
+  flyer.add('TEXT', { ...text, fontFamily: 'Caveat' })
+  const next = design()
+  // As a file can hold it: narrower than its words, until something in the design changes.
+  const words = next.add('TEXT', { ...text, width: 5, textAutoResize: 'WIDTH_AND_HEIGHT' })
   const download = exportDesign(flyer.editor, { format: 'png', scope: 'page' })
-  flyer.editor.replaceGraph(design().editor.graph)
+  flyer.editor.replaceGraph(next.editor.graph)
   await expect(download).rejects.toThrow('Couldn’t export')
+  expect(words.width).toBe(5)
   vi.restoreAllMocks()
+})
+
+test('a line of its own colour stays over a word of its own colour, though the rest of the text has that colour too', async () => {
+  const flyer = design()
+  flyer.add('TEXT', { ...text, textDecoration: 'STRIKETHROUGH', textDecorationFills: [blue], styleRuns: [{ start: 1, length: 2, style: { fills: [fade] } }] })
+  const paints = [...(await asSvg(flyer)).svg.matchAll(/<path[^>]*? fill="([^"]+)"/g)].map(([, paint]) => paint!)
+  expect(paints.findLastIndex(paint => paint.startsWith('url'))).toBeGreaterThan(-1)
+  expect(paints.at(-1)).toBe('#0000FF')
+})
+
+test('shapes that overlap in one drawing take each of its paints in turn', async () => {
+  const logo = design()
+  const vectorNetwork: VectorNetwork = {
+    vertices: [...box(0, 0, 60), ...box(30, 30, 60)], segments: [...loop(0), ...loop(4)],
+    regions: [[0, 1, 2, 3], [4, 5, 6, 7]].map(sides => ({ windingRule: 'NONZERO' as const, loops: [sides] })),
+  }
+  const shape = logo.add('VECTOR', { x: 50, y: 50, width: 90, height: 90, fills: [blue, faintRed], vectorNetwork })
+  expect(await strayInk(logo)).toBeLessThan(0.01)
+  expect((await asSvg(logo)).warnings).toEqual([])
+  logo.editor.graph.updateNode(shape.id, { strokes: [{ ...faintRed, weight: 4, align: 'CENTER' }] })
+  expect((await asSvg(logo)).warnings).toEqual([expect.stringContaining('see-through line')])
+})
+
+test('an underlined text cut from a shape is cut by its letters alone, as on the canvas', async () => {
+  const badge = design()
+  const { graph } = badge.editor
+  const cut = badge.add('BOOLEAN_OPERATION', { x: 50, y: 60, width: 300, height: 160, booleanOperation: 'SUBTRACT', fills: [blue] })
+  graph.createNode('RECTANGLE', cut.id, { width: 300, height: 160, fills: [blue] })
+  graph.createNode('TEXT', cut.id, { ...text, x: 40, y: 40.4, textDecoration: 'UNDERLINE' })
+  expect(await strayInk(badge)).toBeLessThan(0.01)
 })
 
 test.each([
   { ring: 'a ring', line: false, saved: false },
   { ring: 'a ring with a loose line', line: true, saved: false },
   { ring: 'a ring with a loose line and a saved outline', line: true, saved: true },
-])('$ring keeps its hole and its line', async ({ line, saved }) => {
+  { ring: 'a ring saved as one outline for two shapes, with a loose line', line: true, saved: true, shapes: 2 },
+])('$ring keeps its hole and its line', async ({ line, saved, shapes }) => {
   const logo = design()
   const vectorNetwork: VectorNetwork = {
     vertices: [...box(0, 0, 100), ...box(30, 30, 40), ...line ? [{ x: 0, y: 110 }, { x: 100, y: 110 }] : []],
     segments: [...loop(0), ...loop(4), ...line ? [{ start: 8, end: 9, tangentStart: straight, tangentEnd: straight }] : []],
     regions: [{ windingRule: 'EVENODD', loops: [[0, 1, 2, 3], [4, 5, 6, 7]] }],
   }
-  logo.add('VECTOR', { x: 50, y: 50, width: 100, height: 110, fills: [blue], strokes: [{ ...red, weight: 2, align: 'CENTER' }], vectorNetwork,
+  const apart = vectorNetwork.regions[0]!.loops.map(sides => ({ windingRule: 'NONZERO' as const, loops: [sides] }))
+  logo.add('VECTOR', { x: 50, y: 50, width: 100, height: 110, fills: [blue], strokes: [{ ...red, weight: 2, align: 'CENTER' }],
+    vectorNetwork: shapes === 2 ? { ...vectorNetwork, regions: apart } : vectorNetwork,
     fillGeometry: saved ? regenerateFillGeometry(vectorNetwork, [{ windingRule: 'EVENODD', commandsBlob: new Uint8Array() }]) : [] })
   const { svg } = await asSvg(logo)
   expect(svg).toMatch(/<path d="[^"]*Z[^"]*Z"[^>]*fill-rule="evenodd"[^>]*fill="#0000FF"/)
