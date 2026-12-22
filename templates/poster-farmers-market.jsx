@@ -20,10 +20,11 @@
         </Frame>
         <Frame name="Flowers tile" w="fill" h="hug" flex="col" p={22} gap={6} rounded={18} bg="#EFE6CC" justify="center">
           <Text name="Flowers title" w="fill" size={24} font="Poppins" weight={700} color="#143326">Cut flowers</Text>
-          <Text name="Flowers copy" w="fill" size={19} font="Inter" weight={400} color="#284B3B">Dahlias, herbs &amp; live folk music</Text>
+          <Text name="Flowers copy" w="fill" size={19} font="Inter" weight={400} color="#284B3B">Dahlias, sunflowers &amp; herbs</Text>
         </Frame>
       </Frame>
     </Frame>
+    <Text name="Music?" w="fill" textAlign="center" size={34} font="Caveat" weight={700} color="#9A3412">Live folk music all morning</Text>
     <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" py={22} px={30} rounded={18} bg="#1B4332">
       <Text name="Place" size={24} font="Inter" weight={600} color="#FAF5E4">Riverfront Plaza · 220 Mill St</Text>
       <Text name="Entry" size={24} font="Inter" weight={700} color="#FDE68A">Free entry · Free parking</Text>

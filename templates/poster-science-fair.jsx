@@ -4,7 +4,7 @@
     <Text name="Headline" w="fill" size={90} font="Space Grotesk" weight={700} lineHeight="96%" color="#F8FAFC">Science Fair 2027</Text>
     <Text name="Subhead?" w="fill" size={28} font="Titillium Web" weight={400} color="#CBD5E1">75 student projects in robotics, climate science and clean energy</Text>
     <Frame name="Date pill" w="hug" h="hug" px={28} py={14} rounded={999} bg="#1D4ED8">
-      <Text name="Date text" size={24} font="Space Grotesk" weight={700} color="#FFFFFF">Sat, April 17 · 9:30 am – 4:00 pm</Text>
+      <Text name="Date text" size={44} font="Space Grotesk" weight={700} color="#FFFFFF">Sat, April 17 · 9:30 am – 4:00 pm</Text>
     </Frame>
   </Frame>
   <Frame name="Exhibits ⇄" w="fill" h="fill" flex="row" gap={28}>

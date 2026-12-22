@@ -9,7 +9,7 @@
     <Frame name="Showtime ⇄" w="fill" h="hug" flex="row" gap={28}>
       <Frame name="When" w="fill" h="hug" flex="col" gap={8} p={28} rounded={18} bg="#2A141F">
         <Text name="When label" w="fill" size={18} font="Montserrat" weight={700} letterSpacing={3} color="#F5D0A9">SHOWTIME</Text>
-        <Text name="Date" w="fill" size={32} font="Playfair Display" weight={700} color="#FDF6E9">Saturday, July 17</Text>
+        <Text name="Date" w="fill" size={40} font="Playfair Display" weight={700} color="#FDF6E9">Saturday, July 17</Text>
         <Text name="Hours" w="fill" size={22} font="Lora" weight={400} color="#E7D5C4">Lawn 7:30 pm · Film 8:45 pm</Text>
       </Frame>
       <Frame name="Bring?" w="fill" h="hug" flex="col" gap={8} p={28} rounded={18} bg="#2A141F">

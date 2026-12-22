@@ -9,7 +9,7 @@
       <Rectangle name="Artwork photo" w="fill" h="fill" rounded={6} fills={[linearGradient([['#DDD0BE', 0], ['#C68B6B', 0.52], ['#4A6670', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
     </Frame>
     <Frame name="Title block" w="fill" h="hug" flex="col" items="center" justify="center" gap={12}>
-      <Text name="Headline" w="fill" textAlign="center" size={96} font="Playfair Display" weight={600} lineHeight="104%" color="#1C1917">Still Water, Quiet Stone</Text>
+      <Text name="Headline" w="fill" textAlign="center" size={96} font="Playfair Display" weight={600} lineHeight="104%" color="#1C1917">Still Water,{"\n"}Quiet Stone</Text>
       <Text name="Artist" w="fill" textAlign="center" size={34} font="Playfair Display" weight={400} italic color="#6B3A2A">New works by Maya Chen</Text>
       <Text name="Statement?" w="fill" textAlign="center" size={24} font="DM Sans" weight={400} color="#44403C">Hand-thrown stoneware vessels and coastal oil studies.</Text>
     </Frame>

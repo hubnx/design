@@ -13,7 +13,7 @@
       <Frame name="Logistics" w="fill" h="hug" flex="row" gap={22} items="stretch">
         <Frame name="Schedule card" w="fill" h="hug" flex="col" p={26} gap={8} rounded={14} bg="#242424" justify="center">
           <Text name="When label?" w="fill" size={18} font="Montserrat" weight={800} letterSpacing="10%" color="#F87171">DATE &amp; CHECK-IN</Text>
-          <Text name="Date" w="fill" size={30} font="Montserrat" weight={800} color="#FFFFFF">Saturday, Aug 21</Text>
+          <Text name="Date" w="fill" size={44} font="Montserrat" weight={800} color="#FFFFFF">Saturday, Aug 21</Text>
           <Text name="Time" w="fill" size={21} font="Montserrat" weight={500} color="#E5E5E5">9:00 am check-in · Drills 9:30 am</Text>
         </Frame>
         <Frame name="Location card" w="fill" h="hug" flex="col" p={26} gap={8} rounded={14} bg="#242424" justify="center">

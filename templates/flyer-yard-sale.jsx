@@ -9,9 +9,9 @@
   </Frame>
   <Frame name="Showcase ⇄" w="fill" h="fill" flex="row" gap={24}>
     <Frame name="Items?" w="fill" h="fill" flex="col" p={28} gap={14} rounded={20} bg="#E5EFE8" justify="center">
-      <Text name="Items heading" w="fill" size={38} font="Bebas Neue" weight={400} color="#14452F">WHAT YOU WILL FIND</Text>
-      <Text name="Items list" w="fill" size={21} font="Poppins" weight={500} lineHeight="150%" color="#14261C">Mid-century chairs, kids' bikes, cast-iron cookware, vinyl records, tools &amp; paperback books.</Text>
-      <Text name="Price note?" w="fill" size={20} font="Poppins" weight={700} color="#991B1B">Most items $1 to $25</Text>
+      <Text name="Items heading" w="fill" size={46} font="Bebas Neue" weight={400} color="#14452F">WHAT YOU WILL FIND</Text>
+      <Text name="Items list" w="fill" size={28} font="Poppins" weight={500} lineHeight="150%" color="#14261C">Mid-century chairs, kids' bikes, cast-iron cookware, vinyl records, tools &amp; paperback books.</Text>
+      <Text name="Price note?" w="fill" size={28} font="Poppins" weight={700} color="#991B1B">Most items $1 to $25</Text>
     </Frame>
     <Rectangle name="Picture?" w="fill" h="fill" rounded={20} fills={[linearGradient([['#BBF7D0', 0], ['#FDE047', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
   </Frame>
