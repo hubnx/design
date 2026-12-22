@@ -86,9 +86,11 @@ function onReady() {
     ? { width: launch.job.defaultWidth, height: launch.job.defaultHeight }
     : launch.size
   if (size) {
-    editor.setReadOnly(false) // for our own frame; markReady opens the canvas to the person
-    editor.createShape('FRAME', 0, 0, size.width, size.height)
-    editor.zoomToFit()
+    try {
+      editor.setReadOnly(false) // for our own frame; markReady opens the canvas to the person
+      editor.createShape('FRAME', 0, 0, size.width, size.height)
+      editor.zoomToFit()
+    } catch (error) { return showFailure(error) }
   }
   storage.markReady({ title: initialTitle, job: initialJob })
 }

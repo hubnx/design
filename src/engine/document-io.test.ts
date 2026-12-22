@@ -1,7 +1,7 @@
 // Rule: serializeDocument and openFigBytes round-trip .fig files and leave the open editor untouched on empty or corrupt bytes.
 import { createEditor, type Editor } from '@open-pencil/core'
 import { afterEach, expect, test, vi } from 'vitest'
-import { openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
+import { endEdits, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -42,13 +42,11 @@ test('serializeDocument and openFigBytes round-trip a design, release old resour
   // Wrap in a subarray with a non-zero byteOffset to verify slice handling.
   const padded = new Uint8Array(bytes.byteLength + 8)
   padded.set(bytes, 4)
-  // With nothing in progress the open design isn't marked as changed, or the last save would never settle.
+  // With nothing in progress the open design isn't marked as changed: Open would save it once more for nothing.
   const before = target.state.sceneVersion
-  let atLastSave: number | undefined
-  await openFigBytes(target, padded.subarray(4, 4 + bytes.byteLength), {
-    savePending: () => { atLastSave = target.state.sceneVersion; return undefined },
-  })
-  expect(atLastSave).toBe(before)
+  endEdits(target)
+  expect(target.state.sceneVersion).toBe(before)
+  await openFigBytes(target, padded.subarray(4, 4 + bytes.byteLength))
 
   expect(replace).toHaveBeenCalledTimes(1)
   expect(release).toHaveBeenCalledWith(originalGraph)
@@ -85,7 +83,7 @@ test.each([
   { edit: 'a path being drawn', make: (editor: Editor) => {
     editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
   }, kept: { x: 10, layers: 2 } },
-])('$edit ends on the design it was made in, before the last save and the swap', async ({ make, kept }) => {
+])('$edit ends on the design it was made in, before another opens', async ({ make, kept }) => {
   const editor = createEditor()
   const page = editor.state.currentPageId
   const layer = editor.graph.createNode('RECTANGLE', page, { x: 100, width: 20, height: 20 })
@@ -93,11 +91,9 @@ test.each([
   const old = editor.graph
   old.updateNode(layer.id, { x: 10 })
   make(editor, layer.id)
-  let atLastSave: unknown
-  await openFigBytes(editor, bytes, {
-    savePending: () => { atLastSave = { x: old.getNode(layer.id)!.x, layers: old.getChildren(page).length }; return undefined },
-  })
-  expect(atLastSave).toEqual(kept)
+  endEdits(editor)
+  expect({ x: old.getNode(layer.id)!.x, layers: old.getChildren(page).length }).toEqual(kept)
+  await openFigBytes(editor, bytes)
   // The engine records a nudge 300 ms after the last key, on whichever design is open by then: Undo would move its layer.
   await new Promise(resolve => setTimeout(resolve, 400))
   expect(editor.undo.canUndo).toBe(false)

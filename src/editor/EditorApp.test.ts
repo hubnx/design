@@ -40,6 +40,7 @@ const editor = vi.hoisted(() => ({
     state.listeners.set(event, set)
     return () => set.delete(listener)
   }),
+  createShape: vi.fn(),
   zoomToFit: vi.fn(),
   setReadOnly: vi.fn(),
   dispose: vi.fn(),
@@ -235,6 +236,19 @@ test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait
   await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
   expect(addText.disabled).toBe(false)
   expect(editor.setReadOnly.mock.lastCall).toEqual([false])
+})
+
+test.each(['createShape', 'zoomToFit'] as const)('a new design whose first frame fails in %s takes no edits, says so and leaves Open working', async step => {
+  resetFixture()
+  const { app, ready, root, error } = mount('?job=flyer')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  editor[step].mockImplementationOnce(() => { throw new Error('No frame') })
+  ready()
+  await nextTick()
+  expect(error()).toContain('No frame')
+  expect(editor.setReadOnly.mock.lastCall).toEqual([true])
+  expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]).toMatchObject({ disabled: false })
 })
 
 test('opening a file after a template failed puts its alert away', async () => {

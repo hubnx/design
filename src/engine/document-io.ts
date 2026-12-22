@@ -11,15 +11,14 @@ export async function serializeDocument(source: DocumentSource): Promise<Uint8Ar
 export class UnreadableFileError extends Error {}
 
 interface OpenOptions {
-  /** Asked right before the swap: undefined swaps, true asks again and false leaves the open design. */
-  savePending?: () => Promise<boolean> | undefined
+  /** Asked right before the swap: false leaves the open design. */
+  wanted?: () => boolean
   deferRelease?: (graph: Editor['graph'], release: () => void) => void
 }
 
-/** Ends typing, nudges, paths and drags on the design they were made in. With none in progress it changes nothing. */
-function endEdits(editor: Editor) {
+/** Ends typing, nudges and paths on the design they were made in. With none in progress it changes nothing. */
+export function endEdits(editor: Editor) {
   const { penState, nodeEditState, editingTextId } = editor.state
-  editor.cancelGesture()
   if (penState) editor.penCommit(false)
   if (nodeEditState) editor.exitNodeEditMode(true, { release: true })
   if (editingTextId) editor.commitTextEdit()
@@ -39,13 +38,8 @@ export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuff
   }
   try {
     if (!graph.getPages().length) throw new UnreadableFileError('This file has no pages.')
-    // Each await admits another edit. Keep the final check and replacement synchronous.
-    for (;;) {
-      endEdits(editor)
-      const saving = options.savePending?.()
-      if (!saving) break
-      if (!(await saving)) return false
-    }
+    if (options.wanted?.() === false) return false
+    endEdits(editor)
     editor.replaceGraph(graph)
   } catch (error) {
     // replaceGraph can throw from a listener after installing the new graph.

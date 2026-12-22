@@ -9,10 +9,13 @@ const disabled = computed(() => props.storage.state.phase !== 'ready')
 // A design that wasn't found, or a template that didn't load, leaves a person's own file to open.
 const cannotOpen = computed(() => !props.canvasReady || props.storage.state.phase === 'loading')
 const alerts = computed(() => {
-  const { saveError, error, errorKind } = props.storage.state
-  const alerts = []
-  if (saveError) alerts.push({ kind: 'save', message: saveError })
-  if (error) alerts.push({ kind: errorKind, message: error })
+  const { saveError, openError, exportErrors } = props.storage.state
+  const alerts: { key: string | number; message: string; label: string; act: () => void; dismiss?: () => void }[] = []
+  if (saveError) alerts.push({ key: 'save', message: saveError, label: 'Retry', act: () => void props.storage.saveNow() })
+  if (openError) alerts.push({ key: 'open', message: openError, label: 'Open', act: pickFile })
+  for (const { id, message } of exportErrors) {
+    alerts.push({ key: id, message, label: 'Retry', act: () => void props.storage.retryExport(id), dismiss: () => props.storage.dismissExport(id) })
+  }
   return alerts
 })
 
@@ -55,12 +58,11 @@ onUnmounted(() => {
     </span>
     <span v-else-if="storage.state.status === 'saving'" class="save-status" role="status">Saving…</span>
     <span v-else-if="storage.state.status === 'unsaved'" class="save-status" role="status">Unsaved changes</span>
-    <span v-for="alert in alerts" :key="alert.kind" class="inline-error" role="alert">
+    <span v-for="alert in alerts" :key="alert.key" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ alert.message }}</span>
-      <button v-if="alert.kind === 'open'" type="button" class="button-quiet" @click="pickFile">Open</button>
-      <button v-else-if="alert.kind === 'export'" type="button" class="button-quiet" @click="storage.retryExport()">Retry</button>
-      <button v-else type="button" class="button-quiet" @click="storage.saveNow()">Retry</button>
+      <button type="button" class="button-quiet" @click="alert.act()">{{ alert.label }}</button>
+      <button v-if="alert.dismiss" type="button" class="button-quiet" @click="alert.dismiss()">Dismiss</button>
     </span>
     <span v-if="storage.state.notice" class="notice-group" role="status">
       <span class="save-notice">

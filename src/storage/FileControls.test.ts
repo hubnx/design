@@ -77,7 +77,7 @@ afterEach(() => {
 
 test('FileControls edits the title, shows status and errors with Retry, opens/saves files and handles Ctrl/Cmd+S', async () => {
   const state = reactive<AutosaveState>({
-    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, error: null, errorKind: null,
+    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, openError: null, exportErrors: [],
   })
   const storage = {
     state,
@@ -87,6 +87,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
     openFile: vi.fn(async () => true),
     saveAsFile: vi.fn(async () => true),
     retryExport: vi.fn(async () => true),
+    dismissExport: vi.fn(() => { state.exportErrors = [] }),
     dismissNotice: vi.fn(() => { state.notice = null }),
   } as unknown as AutosaveController
 
@@ -112,12 +113,11 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   // Save error shows icon, words and Retry.
   state.status = 'error'
   state.saveError = 'Changes haven’t been saved in this browser.'
-  state.errorKind = 'export'
-  state.error = 'Couldn’t save the file. Try again.'
+  state.exportErrors = [{ id: 7, message: 'Couldn’t save “Flyer” as a file. Try again.' }]
   await nextTick()
   const alerts = findAll(root, (n) => n.role === 'alert')
   expect(alerts).toHaveLength(2)
-  expect(textContent(alerts[1])).toContain(state.error)
+  expect(textContent(alerts[1])).toContain('Couldn’t save “Flyer” as a file. Try again.')
   const alert = alerts[0]!
   expect(textContent(alert)).toContain('Changes haven’t been saved in this browser.')
   expect(findAll(alert, (n) => n.tag === 'svg')).toHaveLength(1)
@@ -126,8 +126,13 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   expect(storage.saveNow).toHaveBeenCalledTimes(1)
   const retryFile = findAll(alerts[1]!, (n) => n.tag === 'button' && textContent(n) === 'Retry')[0]!
   ;(retryFile.onClick as () => void)()
-  expect(storage.retryExport).toHaveBeenCalledTimes(1)
+  expect(storage.retryExport).toHaveBeenCalledExactlyOnceWith(7)
   expect(storage.saveAsFile).not.toHaveBeenCalled()
+  const dismissFile = findAll(alerts[1]!, (n) => n.tag === 'button' && textContent(n) === 'Dismiss')[0]!
+  ;(dismissFile.onClick as () => void)()
+  expect(storage.dismissExport).toHaveBeenCalledExactlyOnceWith(7)
+  await nextTick()
+  expect(findAll(root, (n) => n.role === 'alert')).toHaveLength(1)
 
   // Conflict notice shows words and Dismiss.
   state.notice = 'Saved as “Flyer (copy)” because another tab updated the original.'
@@ -164,7 +169,7 @@ test.each([
   { phase: 'ready', canvasReady: true, enabled: ['Design title', 'file', 'Open', 'Save as file'] },
 ] as const)('$phase with the canvas ready $canvasReady offers $enabled', ({ phase, canvasReady, enabled }) => {
   const state = reactive<AutosaveState>({
-    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, error: null, errorKind: null,
+    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, openError: null, exportErrors: [],
   })
   const { app, root } = mountControls({ state } as AutosaveController, canvasReady)
   const controls = findAll(root, (n) => n.tag === 'button' || n.tag === 'input').filter((n) => !n.disabled)
