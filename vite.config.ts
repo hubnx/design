@@ -13,6 +13,7 @@ import { startContent } from './src/pages/start-content.ts'
 import { templateTree } from './src/engine/template-tree.ts'
 import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
+import { textToCodePlugin } from './scripts/text-to-code-plugin.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
@@ -89,6 +90,7 @@ export default defineConfig({
   appType: 'mpa',
   plugins: [
     vue(),
+    textToCodePlugin(),
     templateMetadata,
     templateTrees,
     {
