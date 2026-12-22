@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { isLocked } from './easy-input.ts'
 
@@ -12,6 +12,8 @@ type ToolAction = 'place' | 'toggle'
 type BarAction = { action: 'edit'; id: string } | { action: 'commit' }
 const panelError = ref<{ action: ToolAction; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
+// A Retry is for the design it failed on: a layer of the next one can have the same id.
+onUnmounted(editor.onEditorEvent('graph:replaced', () => { panelError.value = null; barError.value = null }))
 
 const textToolActive = computed(() => editor.state.activeTool === 'TEXT')
 const editingText = computed(() => Boolean(editor.state.editingTextId))
@@ -90,7 +92,7 @@ function runBarAction(request: BarAction) {
         <div v-if="panelError" class="inline-error" role="alert">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ panelError.message }}</span>
-          <button type="button" class="button-quiet" @click="addText(panelError.action)">Retry</button>
+          <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action)">Retry</button>
         </div>
       </div>
     </section>
@@ -102,7 +104,7 @@ function runBarAction(request: BarAction) {
     </template>
     <template v-else-if="selectedText">
       <span class="selection-label">{{ selectedText.name || 'Text' }}</span>
-      <button v-if="!selectedTextLocked" type="button" class="button-secondary" @click="editText(selectedText.id)">Edit text</button>
+      <button v-if="!selectedTextLocked" type="button" class="button-secondary" :disabled="!canvasReady" @click="editText(selectedText.id)">Edit text</button>
       <span v-else class="selection-hint">Locked</span>
     </template>
     <template v-else-if="selectedCount > 0">
@@ -115,7 +117,7 @@ function runBarAction(request: BarAction) {
     <div v-if="barError" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ barError.message }}</span>
-      <button type="button" class="button-quiet" @click="runBarAction(barError.request)">Retry</button>
+      <button type="button" class="button-quiet" :disabled="!canvasReady" @click="runBarAction(barError.request)">Retry</button>
     </div>
   </div>
   <slot :editText="editText" />

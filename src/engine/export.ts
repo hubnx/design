@@ -1,5 +1,5 @@
 import type { Editor } from '@open-pencil/core'
-import { keepOpenPath } from './document-io.ts'
+import { keepOpenPath, keepOpenText } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
 import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { prepareGraphFonts } from '@open-pencil/core/text'
@@ -118,10 +118,10 @@ function cutTo(svg: string, viewBox: number[]) {
 
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality } = options
-  // A path in progress shows on the canvas, so a file without it isn't the design.
-  try { keepOpenPath(editor) } catch (error) {
+  // A path or words in progress show on the canvas, so a file without them isn't the design.
+  try { keepOpenPath(editor); keepOpenText(editor) } catch (error) {
     console.error('design.export.path_failed', format, error)
-    throw new Error('The path in progress couldn’t be finished, so nothing was downloaded. Try again.')
+    throw new Error('The path or text in progress couldn’t be finished, so nothing was downloaded. Try again.')
   }
   try {
     if (format !== 'fig') await waitForFonts(editor)
