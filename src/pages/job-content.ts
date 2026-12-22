@@ -2,6 +2,7 @@ import { escapeHtml } from '@hubnx/web-parts/html'
 import type { Job } from '../jobs.ts'
 import type { listTemplates } from '../templates/catalogue.ts'
 import { thumbnailUrl } from '../templates/paths.ts'
+import { shareTags, sizesSection } from './seo.ts'
 
 type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadSource'>
 
@@ -48,19 +49,24 @@ const steps: Record<Job['slug'], [string, string, string]> = {
   ],
 }
 
-function templateCard({ id, title, width, height }: Template) {
+function templateCard({ id, title, width, height }: Template, index: number) {
+  const loading = index >= 6 ? ' loading="lazy"' : ''
   return `<a class="design-card" href="/editor/?${new URLSearchParams({ template: id })}">
-    <img src="${escapeHtml(thumbnailUrl(id))}" alt="" width="${width}" height="${height}" />
+    <img src="${escapeHtml(thumbnailUrl(id))}" alt="" width="${width}" height="${height}"${loading} />
     <span>${escapeHtml(title)}</span>
     <small>${width} × ${height} px</small>
   </a>`
 }
 
 export function jobContent(html: string, job: Job, templates: Template[]) {
-  const intent = escapeHtml(`${job.title} maker`)
+  const intentText = `${job.title} maker`
+  const title = `${intentText} · hubnx Design`
+  const description = `${intentText} with editable templates and a blank canvas. ${steps[job.slug][2]}`
+  const intent = escapeHtml(intentText)
   const [tip, edit, finish] = steps[job.slug].map(escapeHtml)
-  return html.replace('<!--job-head-->', () => `<title>${intent} · hubnx Design</title>
-    <meta name="description" content="${intent} with editable templates and a blank canvas. ${finish}" />`)
+  return html.replace('<!--job-head-->', () => `<title>${escapeHtml(title)}</title>
+    <meta name="description" content="${escapeHtml(description)}" />
+    ${shareTags(job, title, description)}`)
     .replace('<!--job-content-->', () => `
       <h1>${intent}</h1>
       <a class="design-card blank" href="/editor/?${new URLSearchParams({ job: job.slug })}">
@@ -78,5 +84,6 @@ export function jobContent(html: string, job: Job, templates: Template[]) {
           <li>${edit}</li>
           <li>${finish}</li>
         </ol>
-      </section>`)
+      </section>
+      ${sizesSection(job)}`)
 }
