@@ -1,5 +1,6 @@
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { computeImageHash } from '@open-pencil/scene-graph/images'
 import { layerDependencies } from '@open-pencil/scene-graph/transfer'
 
 // For each opened file: the pictures it came with, and those of them that came from another program. The engine writes
@@ -23,18 +24,23 @@ export function keepArrivedPictures(graph: SceneGraph, file: Uint8Array) {
  * Writes a .fig, then cuts from it the pictures nothing in the design uses: the engine writes every stored one, replaced
  * and undone ones too. The engine reads the design at some moment of the writing, and people edit on meanwhile, so a
  * picture that any layer showed at any moment of it stays.
+ *
+ * Where it can't tell which are used, a design saved here keeps a picture too many. A file `toShare` would pass on what
+ * a person has replaced, so there it throws.
  */
-export async function withoutUnusedPictures<T extends { data: unknown }>(graph: SceneGraph, write: () => Promise<T>): Promise<T> {
+export async function withoutUnusedPictures<T extends { data: unknown }>(graph: SceneGraph, write: () => Promise<T>, toShare = false): Promise<T> {
   const { came, outside } = opened.get(graph) ?? {}
   const unused = new Set([...graph.images.keys()].filter(hash => !outside?.has(hash)))
-  // A picture too many is better than a design that can't be saved.
-  const keepAll = (error: unknown) => {
-    unused.clear()
-    console.error('design.pictures.drop_failed', error)
+  let unsure: { error: unknown } | undefined
+  function keep(pictures: Iterable<string>, event: string, error: unknown) {
+    for (const hash of [...pictures]) unused.delete(hash)
+    console.error(event, error)
+    unsure = { error }
   }
   function use(layers: Iterable<SceneNode>) {
     if (!unused.size) return
-    try { for (const hash of layerDependencies(graph, [...layers]).images) unused.delete(hash) } catch (error) { keepAll(error) }
+    try { for (const hash of layerDependencies(graph, [...layers]).images) unused.delete(hash) }
+    catch (error) { keep(unused, 'design.pictures.drop_failed', error) }
   }
   const useLayer = (id: string) => { const layer = graph.getNode(id); if (layer) use([layer]) }
   use(graph.nodes.values())
@@ -46,14 +52,14 @@ export async function withoutUnusedPictures<T extends { data: unknown }>(graph: 
       try {
         populateAllFigPages(graph)
         use(graph.nodes.values())
-      } catch (error) {
-        for (const hash of came!) unused.delete(hash)
-        console.error('design.pictures.pages_failed', error)
-      }
+      } catch (error) { keep(came!, 'design.pictures.pages_failed', error) }
     }
     if (!graph.images.size) return file
-    try { return { ...file, data: withPictures(file.data as Uint8Array, unused, outside) } }
-    catch (error) { keepAll(error); return file }
+    let data: unknown = file.data
+    try { data = withPictures(file.data as Uint8Array, graph.images, unused, outside) }
+    catch (error) { keep(unused, 'design.pictures.drop_failed', error) }
+    if (toShare && unsure) throw unsure.error
+    return { ...file, data }
   } finally { stop() }
 }
 
@@ -80,16 +86,24 @@ function readArchive(zip: Uint8Array) {
 }
 
 /** The archive without its unused pictures, each of the others marked as ours unless it came from another program. */
-function withPictures(zip: Uint8Array, unused: ReadonlySet<string>, outside: ReadonlySet<string> = new Set()) {
+function withPictures(zip: Uint8Array, images: ReadonlyMap<string, Uint8Array>, unused: ReadonlySet<string>, outside: ReadonlySet<string> = new Set()) {
   const { end, tail, directory, entries } = readArchive(zip)
+  // The engine writes a picture that has another name in the design, as in older files, under its content's hash, and
+  // two with the same content once.
+  const written = new Set(entries.map(({ picture }) => picture))
+  const inFile = (wanted: (hash: string) => boolean) =>
+    new Set([...images].filter(([hash]) => wanted(hash)).map(([hash, data]) => written.has(hash) ? hash : computeImageHash(data)))
+  const kept = inFile(hash => !unused.has(hash))
+  const cut = inFile(hash => unused.has(hash))
+  const theirs = inFile(hash => outside.has(hash))
   const mark = new TextEncoder().encode(OURS)
   const files: Uint8Array[] = []
   const records: Uint8Array[] = []
   let offset = 0
   entries.forEach(({ picture, start, record }, index) => {
-    if (unused.has(picture)) return
+    if (cut.has(picture) && !kept.has(picture)) return
     const file = zip.subarray(start, entries[index + 1]?.start ?? directory)
-    const comment = picture && !outside.has(picture) ? mark : new Uint8Array()
+    const comment = picture && !theirs.has(picture) ? mark : new Uint8Array()
     const view = new DataView(record.buffer)
     view.setUint16(32, comment.length, true)
     view.setUint32(42, offset, true)

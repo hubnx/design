@@ -81,13 +81,6 @@ function letGo(...keys: string[]) {
   }
 }
 
-/** Fails once storage has taken 30 seconds, so that “Opening…” can’t stay for good. */
-async function inTime(storing: Promise<void>) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Storage didn’t answer.')), 30_000) })
-  try { await Promise.race([storing, late]) } finally { clearTimeout(timer) }
-}
-
 async function openInEditor(file: File | undefined) {
   if (!file) return
   setAlert(openError, '')
@@ -104,7 +97,7 @@ async function openInEditor(file: File | undefined) {
   const key = crypto.randomUUID()
   setComing(key)
   try {
-    await inTime(pendingFiles.put(key, file))
+    await pendingFiles.put(key, file)
     if (coming === key) {
       window.location.assign(`/editor/?import=${key}`)
       // Still here by then: the person stopped it, or it takes long enough that the browser says so itself.

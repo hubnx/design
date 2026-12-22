@@ -142,7 +142,7 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     const write = () => isRaster(format) || format === 'fig'
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
       : io.exportContent(format, request, settings)
-    const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, write) : write())
+    const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, write, true) : write())
     const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
     return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
   } catch (error) {

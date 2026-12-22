@@ -360,7 +360,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       try {
         if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
-        const bytes = disposed ? null : await serializeDocument(item)
+        const bytes = disposed ? null : await serializeDocument(item, true)
         if (!bytes || disposed) return false
         if (handle) {
           const writable = await handle.createWritable()

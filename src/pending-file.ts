@@ -2,6 +2,14 @@
 import { finish } from './storage/browser-store.ts'
 
 const DAY_MS = 86_400_000
+
+/** Fails once storage has taken 30 seconds, so that “Opening…” can’t stay for good, on either page. */
+async function inTime<T>(storage: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Storage didn’t answer.')), 30_000) })
+  try { return await Promise.race([storage, late]) } finally { clearTimeout(timer) }
+}
+
 interface PendingFile { key: string; file: File; staged: number }
 const expired = ({ staged }: PendingFile) => Date.now() - staged > DAY_MS
 export interface PendingFileStore {
@@ -12,7 +20,8 @@ export interface PendingFileStore {
 }
 
 export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.indexedDB): PendingFileStore {
-  async function run<T>(task: (files: IDBObjectStore) => () => T): Promise<T> {
+  const run = <T>(task: (files: IDBObjectStore) => () => T) => inTime(perform(task))
+  async function perform<T>(task: (files: IDBObjectStore) => () => T): Promise<T> {
     if (!idb) throw new Error('Browser storage isn’t available.')
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const opening = idb.open('hubnx-design-pending', 1)
