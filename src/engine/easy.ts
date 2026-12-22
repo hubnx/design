@@ -6,6 +6,7 @@ import { colorToHex, colorToSRGBHex, convertColor, parseColor } from '@open-penc
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
+import { paintOrder } from '@open-pencil/scene-graph/layout'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
@@ -41,10 +42,15 @@ function covers(fill: Fill, node: SceneNode, { images }: SceneGraph) {
   return Boolean(fill.gradientStops?.every(stop => stop.color.a >= 1))
 }
 
-// Fills paint first to last: only those from the topmost covering one up can be seen, and none where the parts of a
-// drawing carry fills of their own.
+/** Whether every character of a text has fills of its own. */
+const paintedApart = ({ text, styleRuns }: SceneNode) =>
+  text.length > 0 && styleRuns.reduce((sum, { length, style }) => sum + (style.fills ? length : 0), 0) >= text.length
+
+// Fills paint first to last: only those from the topmost covering one up can be seen, and none of the layer's where the
+// parts of a drawing, or all the characters of a text, carry their own.
 function seenFills(graph: SceneGraph, node: SceneNode, fills = node.fills) {
   if (node.vectorNetwork?.regions.some(region => region.fills || region.fillStyleId)) return []
+  if (fills === node.fills && paintedApart(node)) return []
   const shown = fills.filter(paintShows)
   return shown.slice(Math.max(0, shown.findLastIndex(fill => covers(fill, node, graph))))
 }
@@ -64,16 +70,34 @@ export function viewportCentre(editor: Editor) {
 /** Where a layer added at a point of the page goes: on top of the design there, outside its layout, or on the page. */
 export function placeAt(editor: Editor, point: { x: number; y: number }) {
   const { graph, state: { currentPageId: page } } = editor
+  // The outermost frame, in groups and sections or not. One inside a component is that component's to change.
   let design: SceneNode | undefined
   let layer = graph.hitTestDropTarget(point.x, point.y, new Set(), page) ?? undefined
   while (layer && layer.id !== page) {
-    if (layer.type !== 'SECTION') design = layer
+    if (layer.type === 'FRAME') design = layer
+    else if (layer.type !== 'GROUP' && layer.type !== 'SECTION') design = undefined
     layer = graph.getNode(layer.parentId ?? '')
   }
-  const toDesign = design?.type === 'FRAME' && !isLocked(editor, design.id) && Matrix.invert(getWorldMatrix(design, graph))
+  const toDesign = design && !isLocked(editor, design.id) && Matrix.invert(getWorldMatrix(design, graph))
   if (!design || !toDesign) return { ...point, parentId: page, layoutPositioning: 'AUTO' as const }
   const layoutPositioning = design.layoutMode === 'NONE' ? 'AUTO' as const : 'ABSOLUTE' as const
   return { ...Matrix.mapPoint(toDesign, point), parentId: design.id, layoutPositioning }
+}
+
+/** The layers in a frame, group or page as they are seen, the top one last: a frame set to *First on top* draws its first there. */
+export function layersOf({ graph }: Editor, id: string) {
+  const parent = graph.getNode(id)
+  return parent ? paintOrder(parent).map(child => graph.getNode(child)!) : []
+}
+
+/** Puts new layers above the others beside them, the last one topmost. Part of the edit that adds them. */
+export function putOnTop({ graph }: Editor, ids: string[]) {
+  for (const id of ids) {
+    const parent = graph.getNode(graph.getNode(id)?.parentId ?? '')
+    if (!parent || paintOrder(parent).at(-1) === id) continue
+    const firstOnTop = parent.childIds.length > 1 && paintOrder(parent)[0] === parent.childIds.at(-1)
+    graph.insertChildAt(id, parent.id, firstOnTop ? 0 : parent.childIds.length)
+  }
 }
 
 /** Resolves once the design may change: a save, or a file being opened, holds it still for a moment. */
@@ -113,11 +137,15 @@ export async function addPicture(editor: Editor, file: File, signal?: AbortSigna
   const room = parentId === page ? { width: view.width / state.zoom, height: view.height / state.zoom } : graph.getNode(parentId)!
   const scale = Math.min(1, room.width / picture.width, room.height / picture.height)
   const [width, height] = [picture.width, picture.height].map(side => Math.max(1, Math.round(side * scale))) as [number, number]
+  // A frame cuts off what sticks out of it, and the view's middle is seldom its own.
+  const beside = (middle: number, side: number, whole: number) =>
+    Math.round(parentId === page ? middle - side / 2 : Math.max(0, Math.min(middle - side / 2, whole - side)))
   editor.recordEdit({ label: `Add picture ${file.name}`, selection: 'restore' }, () => {
     const node = graph.createNode('RECTANGLE', parentId, {
-      name: file.name.replace(/\.[^.]+$/, '') || file.name, x: Math.round(x - width / 2), y: Math.round(y - height / 2), width, height,
+      name: file.name.replace(/\.[^.]+$/, '') || file.name, x: beside(x, width, room.width), y: beside(y, height, room.height), width, height,
       fills: [stillFramePaint(editor.storeImage(picture.bytes))], layoutPositioning,
     })
+    putOnTop(editor, [node.id])
     if (!state.editingTextId && !state.penState && !state.nodeEditState) editor.select([node.id])
   })
   editor.requestRender()
@@ -189,6 +217,8 @@ export function easySelection(editor: Editor, id: string) {
     },
     async setFont(family: string, signal?: AbortSignal) {
       const stale = () => signal?.aborted || !current() || (shownTextStyle(node) ?? node).fontFamily !== fontFamily
+      // While a text is typed in, the engine works out a change for the selected characters alone, and this goes to all.
+      if (editor.state.editingTextId) editor.commitTextEdit()
       const faces = await fontManager.familyFaces(family) ?? []
       await untilEditable(editor)
       if (stale()) return

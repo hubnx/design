@@ -1,4 +1,4 @@
-import type { SceneGraph } from '@open-pencil/scene-graph'
+import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { layerDependencies } from '@open-pencil/scene-graph/transfer'
 
 // The pictures an opened file arrived with. The engine writes back records it can't read, and any of them can use one
@@ -9,18 +9,32 @@ export function keepArrivedPictures(graph: SceneGraph) {
   arrived.set(graph, new Set(graph.images.keys()))
 }
 
-// The engine writes every stored picture, so replaced and undone ones are cut from the written file.
-export function dropUnusedPictures(graph: SceneGraph, fig: Uint8Array): Uint8Array {
-  try {
-    const shown = layerDependencies(graph, [...graph.nodes.values()]).images
-    const kept = arrived.get(graph)
-    const cut = new Set([...graph.images.keys()].filter(hash => !shown.has(hash) && !kept?.has(hash)).map(hash => `images/${hash}`))
-    return cut.size ? withoutEntries(fig, name => cut.has(name)) : fig
-  } catch (error) {
-    // A picture too many is better than a design that can't be saved.
+/**
+ * Writes a .fig, then cuts from it the pictures nothing in the design uses: the engine writes every stored one, replaced
+ * and undone ones too. The engine reads the design at some moment of the writing, and people edit on meanwhile, so a
+ * picture that any layer showed at any moment of it stays.
+ */
+export async function withoutUnusedPictures<T extends { data: unknown }>(graph: SceneGraph, write: () => Promise<T>): Promise<T> {
+  const kept = arrived.get(graph)
+  const unused = new Set([...graph.images.keys()].filter(hash => !kept?.has(hash)))
+  // A picture too many is better than a design that can't be saved.
+  const keepAll = (error: unknown) => {
+    unused.clear()
     console.error('design.pictures.drop_failed', error)
-    return fig
   }
+  function use(layers: Iterable<SceneNode>) {
+    if (!unused.size) return
+    try { for (const hash of layerDependencies(graph, [...layers]).images) unused.delete(hash) } catch (error) { keepAll(error) }
+  }
+  const useLayer = (id: string) => { const layer = graph.getNode(id); if (layer) use([layer]) }
+  use(graph.nodes.values())
+  const stop = graph.onNodeEvents({ created: layer => use([layer]), updated: useLayer, previewUpdated: useLayer })
+  try {
+    const file = await write()
+    if (!unused.size) return file
+    try { return { ...file, data: withoutEntries(file.data as Uint8Array, name => name.startsWith('images/') && unused.has(name.slice(7))) } }
+    catch (error) { keepAll(error); return file }
+  } finally { stop() }
 }
 
 // ZIP: the files, a directory naming where each starts, then a 22-byte end record (no comment or ZIP64 here).
