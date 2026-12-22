@@ -3,7 +3,7 @@ import { createRenderer, nextTick, reactive, ref } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { createDesignEditor, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { createDesignEditor, exportDesign, keepOpenPath, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -40,7 +40,9 @@ const editor = vi.hoisted(() => ({
     state.listeners.set(event, set)
     return () => set.delete(listener)
   }),
+  createShape: vi.fn(),
   zoomToFit: vi.fn(),
+  setReadOnly: vi.fn(),
   dispose: vi.fn(),
   undoAction: vi.fn(),
   redoAction: vi.fn(),
@@ -50,7 +52,7 @@ const editor = vi.hoisted(() => ({
 }))
 
 const load = vi.hoisted(() => vi.fn())
-const openFigBytes = vi.hoisted(() => vi.fn())
+const openFigBytes = vi.hoisted(() => vi.fn(async () => true))
 const serializeDocument = vi.hoisted(() => vi.fn(async () => new Uint8Array([1])))
 const selectedNode = ref<{ id: string; type: string; name: string; locked?: boolean } | null>(null)
 const selectedCount = ref(0)
@@ -71,7 +73,12 @@ vi.mock('../engine/index.ts', () => ({
   useEditor: vi.fn(() => editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
   downloadDimensions: () => ({ width: 1080, height: 1080 }),
+  exportDesign: vi.fn(),
   isRaster: () => false,
+  hasOpenPath: () => false,
+  keepOpenPath: vi.fn(),
+  keepOpenText: vi.fn(),
+  endEdits: vi.fn(),
   openFigBytes,
   serializeDocument,
   loadTemplateIntoGraph: load,
@@ -113,7 +120,7 @@ function mount(search: string) {
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: noop, getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        tag, children: [], focus: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
         addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
       }
       if (tag === 'canvas-root') canvas = node
@@ -195,7 +202,74 @@ test.each([
     else expect(editor.zoomToFit).toHaveBeenCalledTimes(1)
   }, { timeout: 10_000 }) // vi.waitFor gives up after 1 s whatever testTimeout says (audio's trap, music d9fa7fb)
   expect(load).toHaveBeenCalledTimes(renders)
-  if (error) expect(editor.zoomToFit).not.toHaveBeenCalled()
+  if (error) {
+    expect(editor.zoomToFit).not.toHaveBeenCalled()
+    expect(message()).toContain('open a file')
+  }
+})
+
+test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait for %s to finish loading', async search => {
+  resetFixture()
+  const { idb } = createStubIndexedDB()
+  await createBrowserStore(idb).save({ id: 'draft', name: 'Draft', job: null, bytes: new Uint8Array([1]), expectedRevision: 0 })
+  vi.stubGlobal('indexedDB', idb)
+  const pending = Promise.withResolvers<boolean>()
+  const start = search.startsWith('?doc') ? openFigBytes : load
+  start.mockReturnValueOnce(pending.promise)
+  const { app, ready, root } = mount(search)
+  onTestFinished(() => {
+    pending.resolve(true)
+    app.unmount()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  const disabled = () => {
+    const group = findAll(root, node => node['aria-label'] === 'File')[0]!
+    return findAll(group, node => node.tag === 'button' || node.tag === 'input').map(node => node.disabled)
+  }
+  click(findAll(root, node => node.tag === 'button' && node.title === 'Text')[0]!)
+  await nextTick()
+  const addText = findAll(root, node => node.tag === 'button' && textContent(node).trim() === 'Add text')[0]!
+  const initial = disabled()
+  ready()
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  expect(disabled()).toEqual([true, true, true, true])
+  expect(initial).toEqual([true, true, true, true])
+  expect(addText.disabled).toBe(true)
+  expect(editor.setReadOnly.mock.lastCall).toEqual([true])
+  pending.resolve(true)
+  await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
+  expect(addText.disabled).toBe(false)
+  expect(editor.setReadOnly.mock.lastCall).toEqual([false])
+})
+
+test.each(['createShape', 'zoomToFit'] as const)('a new design whose first frame fails in %s takes no edits, says so and leaves Open working', async step => {
+  resetFixture()
+  const { app, ready, root, error } = mount('?job=flyer')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  editor[step].mockImplementationOnce(() => { throw new Error('No frame') })
+  ready()
+  await nextTick()
+  expect(error()).toContain('No frame')
+  expect(editor.setReadOnly.mock.lastCall).toEqual([true])
+  expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]).toMatchObject({ disabled: false })
+})
+
+test('opening a file after a template failed puts its alert away', async () => {
+  resetFixture()
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { app, ready, root, error } = mount('?template=flyer/missing')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  await nextTick()
+  expect(error()).toContain('Template not found')
+  const input = findAll(root, node => node.tag === 'input' && node.type === 'file')[0]!
+  const file = { name: 'Mine.fig', arrayBuffer: async () => new ArrayBuffer(1) }
+  ;(input.onChange as (event: unknown) => void)({ target: { files: [file], value: 'Mine.fig' } })
+  const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
+  await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
+  expect(error()).toBe('')
 })
 
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
@@ -242,6 +316,70 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   app.unmount()
   expect(state.listeners.get('history:changed')?.size ?? 0).toBe(0)
   expect(editor.dispose).toHaveBeenCalledTimes(1)
+})
+
+test('opening Download ends a path in progress first, so its size and selection count it', async () => {
+  resetFixture()
+  const { app, root, ready } = mount('')
+  onTestFinished(() => { app.unmount(); vi.unstubAllGlobals() })
+  ready()
+  expect(keepOpenPath).not.toHaveBeenCalled()
+  click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
+  await nextTick()
+  expect(findAll(root, node => node.tag === 'dialog')).toHaveLength(1)
+  expect(keepOpenPath).toHaveBeenCalledExactlyOnceWith(editor)
+})
+
+test('while a path can’t be finished the Download dialog says so and offers nothing, since its size and selection would be wrong', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { app, root, ready, error } = mount('')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  vi.mocked(keepOpenPath).mockImplementationOnce(() => { throw new Error('Path') })
+  click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
+  await nextTick()
+  expect(error()).toContain('path in progress')
+  expect(findAll(root, node => node.tag === 'fieldset' || node.class === 'download').map(node => node.disabled)).toEqual([true, true])
+})
+
+test('Download waits for a design, and its dialog goes, with a file still being made, once another design starts to open', async () => {
+  resetFixture()
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { app, root, ready } = mount('')
+  const createElement = vi.fn()
+  vi.stubGlobal('document', { createElement })
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const button = findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!
+  const dialogs = () => findAll(root, node => node.tag === 'dialog')
+  const pressShortcut = async () => {
+    vi.mocked(useEditorKeyboard).mock.lastCall![0]!.shortcuts!.find(({ id }) => id === 'download')!.run({} as KeyboardEvent)
+    await nextTick()
+  }
+  await pressShortcut()
+  expect(dialogs()).toHaveLength(0)
+  expect(button.disabled).toBe(true)
+  ready()
+  await pressShortcut()
+  expect(dialogs()).toHaveLength(1)
+  expect(button.disabled).toBe(false)
+
+  const [file, opened] = [Promise.withResolvers<Awaited<ReturnType<typeof exportDesign>>>(), Promise.withResolvers<boolean>()]
+  vi.mocked(exportDesign).mockReturnValueOnce(file.promise)
+  openFigBytes.mockReturnValueOnce(opened.promise)
+  ;(findAll(root, node => node.tag === 'form')[0]!.onSubmit as (event: Partial<Event>) => void)({ preventDefault() {} })
+  ;(findAll(root, node => node.type === 'file')[0]!.onChange as (event: unknown) => void)({
+    target: { files: [{ name: 'Next.fig', arrayBuffer: async () => new ArrayBuffer(1) }] },
+  })
+  await pressShortcut()
+  expect(dialogs()).toHaveLength(0)
+  expect(button.disabled).toBe(true)
+  file.resolve({ data: '<svg/>', mimeType: 'image/svg+xml', extension: 'svg', warnings: [] })
+  opened.resolve(true)
+  await vi.waitFor(() => expect(button.disabled).toBe(false), { timeout: 10_000 })
+  expect(exportDesign).toHaveBeenCalledOnce()
+  expect(dialogs()).toHaveLength(0)
+  expect(createElement).not.toHaveBeenCalled()
 })
 
 test('Easy Text panel opens on press, activates the engine Text tool and keeps Download as the sole main fill', async () => {
@@ -303,8 +441,10 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
   expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
 })
 
-async function mountWithText() {
-  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+// Loaded with the file, outside any test's time limit: on a busy Mac the engine alone takes most of a minute.
+const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+
+async function mountWithText(search = '') {
   const design = engine.createDesignEditor()
   const { editor, page } = design
   // Initialise the engine's text editor without a drawing surface in Node.
@@ -313,7 +453,7 @@ async function mountWithText() {
   editor.removeCanvasRenderer(renderer)
   vi.mocked(createDesignEditor).mockReturnValueOnce(design)
   vi.mocked(useEditor).mockReturnValue(editor)
-  const { app, root, ready, error } = mount('')
+  const { app, root, ready, error } = mount(search)
   onTestFinished(() => { app.unmount(); vi.mocked(useEditor).mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
   ready()
   const button = (label: string) => findAll(root, node => node.tag === 'button' &&
@@ -384,6 +524,19 @@ test('Escape inside the text panel bypasses canvas deselection', async () => {
   expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
 })
 
+test('a click on text edits nothing while the saved design is loading', async () => {
+  vi.stubGlobal('indexedDB', { open: () => ({}) }) // browser storage that never answers
+  const { editor, page, root } = await mountWithText('?doc=slow')
+  vi.spyOn(editor, 'hitTestAtPoint').mockReturnValue(editor.graph.createNode('TEXT', page.id))
+  const start = vi.spyOn(editor, 'startTextEditing')
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    (stage[type] as (event: Partial<MouseEvent>) => void)({ button: 0, clientX: 10, clientY: 10 })
+  }
+  expect(start).not.toHaveBeenCalled()
+  expect(() => editor.createShape('TEXT', 0, 0, 10, 10)).toThrow(/read-only/)
+})
+
 test('canvas text errors use the selection bar log, message and Retry', async () => {
   const { editor, page, root, error, button } = await mountWithText()
   const title = editor.graph.createNode('TEXT', page.id)
@@ -400,4 +553,22 @@ test('canvas text errors use the selection bar log, message and Retry', async ()
   expect(error()).toContain('Couldn’t open text for editing.')
   click(button('Retry'))
   expect(editor.state.editingTextId).toBe(title.id)
+})
+
+test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {
+  const { editor, page, root, error, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id)
+  vi.spyOn(editor, 'hitTestAtPoint').mockReturnValue(title)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'startTextEditing').mockImplementationOnce(() => { throw new Error('boom') })
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    (stage[type] as (event: Partial<MouseEvent>) => void)({ button: 0, clientX: 10, clientY: 10 })
+  }
+  await nextTick()
+  expect(button('Retry')).toBeDefined()
+  editor.replaceGraph(engine.createDesignEditor().editor.graph)
+  await nextTick()
+  expect(error()).toBe('')
+  expect(button('Retry')).toBeUndefined()
 })

@@ -35,6 +35,21 @@ test('.fig always reopens as the whole editable document even with a selection',
   expect([...restored.nodes.values()].some(node => node.text === 'Print')).toBe(true)
 })
 
+test.each(['fig', 'svg'] as const)('a .%s holds a path still being drawn, and none is made while it can’t be finished', async format => {
+  const { editor } = design()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const exportContent = vi.spyOn(IORegistry.prototype, 'exportContent')
+  editor.setTool('PEN')
+  editor.penAddVertex(300, 0)
+  editor.penAddVertex(340, 40)
+  vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => { throw new Error('Path') })
+  await expect(exportDesign(editor, { format, scope: 'page' })).rejects.toThrow('path or text in progress')
+  expect(exportContent).not.toHaveBeenCalled()
+  await exportDesign(editor, { format, scope: 'page' })
+  const { graph } = exportContent.mock.calls[0]![1]
+  expect([...graph.getAllNodes()].filter(node => node.type === 'VECTOR' && node.strokes.length)).toHaveLength(1)
+})
+
 test('transparent SVG removes only root fills and leaves the design and history alone', async () => {
   const { editor, frame, child } = design()
   const options = { format: 'svg', scope: 'page' } as const

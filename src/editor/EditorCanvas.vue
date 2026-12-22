@@ -4,7 +4,7 @@ import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { installEasyInput, isLocked } from './easy-input.ts'
 
-const props = defineProps<{ dialogOpen: boolean; editText: (id: string) => void }>()
+const props = defineProps<{ dialogOpen: boolean; editable: boolean; editText: (id: string) => void }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
@@ -23,7 +23,7 @@ useEditorKeyboard({
 
 let stopEasyInput: (() => void) | undefined
 onMounted(() => {
-  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, { enabled: () => !props.dialogOpen, editText: props.editText })
+  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, { enabled: () => props.editable && !props.dialogOpen, editText: props.editText })
 })
 onUnmounted(() => stopEasyInput?.())
 </script>
