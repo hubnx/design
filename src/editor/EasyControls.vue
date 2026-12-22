@@ -62,7 +62,11 @@ function runBarAction(request: BarAction) {
   barError.value = null
   try {
     if (action === 'commit') editor.commitTextEdit()
-    else if (!isLocked(editor, request.id)) editor.startTextEditing(request.id)
+    else if (!isLocked(editor, request.id)) {
+      editor.startTextEditing(request.id)
+      // The engine can decline without an error, as for lettering on a path whose font is missing.
+      if (editor.state.editingTextId !== request.id) throw new Error('The text did not open')
+    }
   } catch (error) {
     console.error('design.easy.text_edit_failed', action, error)
     barError.value = { request, message: action === 'commit' ? 'Couldn’t finish text editing.' : 'Couldn’t open text for editing.' }

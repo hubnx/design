@@ -36,11 +36,15 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, open
   }
 
   /** The layers themselves, for other designs and Figma, take a moment. Until then, or where the browser refuses them, the mark pastes them here. */
-  async function share({ text, whole }: Taken) {
+  async function share({ text, whole }: Taken, cutting: boolean) {
     const blob = (type: string, content: string | Promise<string>) => Promise.resolve(content).then(part => new Blob([part], { type }))
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': blob('text/html', whole), 'text/plain': blob('text/plain', text) })])
-    } catch (error) { console.warn('design.copy.only_here', error) }
+    } catch (error) {
+      console.warn('design.copy.only_here', error)
+      // Once this tab is closed, what was cut would be nowhere.
+      if (cutting) tell('Your browser let only this tab keep what you cut. Paste it here, or bring it back with Undo.')
+    }
     await whole
   }
 
@@ -53,7 +57,7 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, open
       event.preventDefault()
       event.clipboardData!.setData('text/html', taken.html)
       event.clipboardData!.setData('text/plain', taken.text)
-      await share(taken)
+      await share(taken, cutting)
     })
   }
 
@@ -92,6 +96,7 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, open
     if (!canDrop(event)) return
     const files = [...event.dataTransfer!.files]
     const design = files.find(file => classifyOpenFile(file)?.kind === 'fig')
+    if (design && files.length > 1) return tell(`Nothing was added or opened. Drop “${design.name}” on its own to open it.`)
     if (design) return openDesign(design)
     const { left, top } = (stage.querySelector('canvas') ?? stage).getBoundingClientRect()
     const point = editor.screenToCanvas(event.clientX - left, event.clientY - top)
