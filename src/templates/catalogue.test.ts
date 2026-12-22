@@ -1,11 +1,12 @@
 import { globSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
+import { templateTree } from '../engine/template-tree.ts'
 import { JOBS, getJob } from '../jobs.ts'
 import { listTemplates, getTemplate, thumbnailUrl } from './catalogue.ts'
 import { templatePath } from './paths.ts'
 import { parseTemplateMeta } from './parse-meta.ts'
 
-test('every template has a unique id, a job and its own lazy source and preview', async () => {
+test('every template has a unique id, a job and its own lazy tree and preview', async () => {
   const files = globSync('**/*.jsx', { cwd: 'templates' })
   const templates = listTemplates()
   expect(templates).toHaveLength(files.length)
@@ -17,7 +18,7 @@ test('every template has a unique id, a job and its own lazy source and preview'
     expect(id).toMatch(new RegExp(`^${job}/[a-z0-9-]+$`))
     const source = readFileSync('templates/' + file, 'utf8')
     expect(template).toMatchObject({ job, ...parseTemplateMeta(source) })
-    expect(await template.loadSource()).toBe(source)
+    expect(await template.loadTree()).toEqual(templateTree(source))
     expect(thumbnailUrl(id)).toBe(`/thumbnails/${id}.webp`)
   }
   for (const { slug } of JOBS) expect(listTemplates(slug)).toEqual(templates.filter((item) => item.job === slug))

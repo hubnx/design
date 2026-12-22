@@ -1,6 +1,7 @@
 import { designJSXRenderer } from '@open-pencil/core/design-jsx'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { bundledIcons } from './icons.ts'
+import type { TemplateTree } from './template-tree.ts'
 import { templateName } from './template-source.ts'
 
 export const DESIGN_PLUGIN_ID = 'hubnx-design'
@@ -8,12 +9,14 @@ export const REFLOW_FLIP_KEY = 'reflow-flip'
 export const REFLOW_OPTIONAL_KEY = 'reflow-optional'
 
 // The JSX renderer takes its icons separately from the editor. Without them it asks Iconify's servers.
-export const { renderJSX } = designJSXRenderer(bundledIcons)
+export const { renderJSX, renderRoots } = designJSXRenderer(bundledIcons)
 
+/** Places a template from its tree (template-tree.ts), never its JSX text, so the editor runs under the site's CSP. */
 export async function loadTemplateIntoGraph(
-  graph: SceneGraph, pageId: string, jsxSource: string, options: { x?: number; y?: number } = {},
+  graph: SceneGraph, pageId: string, tree: TemplateTree, options: { x?: number; y?: number } = {},
 ) {
-  const roots = await renderJSX(graph, jsxSource, { ...options, parentId: pageId })
+  // A copy: one imported tree serves every placement of its template.
+  const roots = await renderRoots(graph, structuredClone(tree), { ...options, parentId: pageId })
   let optionalIndex = 0
   function clean(node: SceneNode) {
     const name = templateName(node.name)
