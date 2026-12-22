@@ -3,8 +3,8 @@
     <Ellipse name="Dish photo?" w="fill" h="fill" fills={[radialGradient([['#FFE9AC', 0], ['#F8BB81', 0.55], ['#E48E6A', 1]])]} />
     <Frame name="Menu" w="fill" h="hug" flex="col" items="center" justify="center" gap={16}>
       <Text name="Kicker?" w="fill" textAlign="center" size={56} font="Caveat" weight={700} color="#A03115">Lunch special</Text>
-      <Text name="Dish" w="fill" textAlign="center" size={112} font="Playfair Display" weight={800} lineHeight="115%" letterSpacing="-4%" color="#752010">Crab linguine</Text>
-      <Text name="Ingredients" w="fill" textAlign="center" size={38} font="Playfair Display" weight={500} italic={true} color="#752010">With chilli, parsley and preserved lemon</Text>
+      <Text name="Dish" w="fill" textAlign="center" size={112} font="Playfair Display" weight={800} lineHeight="115%" letterSpacing="-4%" color="#752010">Tagliatelle</Text>
+      <Text name="Ingredients" w="fill" textAlign="center" size={38} font="Playfair Display" weight={500} italic={true} color="#752010">With crisp pancetta, chilli and basil</Text>
       <Frame name="Price line" w="fill" h="hug" flex="row" justify="center" items="center" gap={30}>
         <Rectangle name="Left rule?" w="fill" h={3} bg="#A03115" />
         <Text name="Price" size={74} font="Caveat" weight={700} color="#A03115">£16</Text>

@@ -4,7 +4,7 @@
     <Frame name="Checked decoration?" w="hug" h="hug" flex="row" gap={0}>
       {[0, 1, 2, 3, 4, 5, 6].map(i => <Rectangle name="Check" w={36} h={36} bg={i % 2 ? '#F5AB93' : '#B92D1F'} />)}
     </Frame>
-    <Text name="Dish" w="fill" textAlign="center" font="Playfair Display" size={132} weight={900} letterSpacing="-2%" lineHeight="104%" color="#B92D1F">Tomato gnocchi</Text>
+    <Text name="Dish" w="fill" textAlign="center" font="Playfair Display" size={132} weight={900} letterSpacing="-2%" lineHeight="104%" color="#B92D1F">Sausage gnocchi</Text>
     <Text name="Method and time" w="fill" textAlign="center" font="Caveat" size={58} weight={700} color="#22603F">One pan, 20 minutes</Text>
   </Frame>
 </Frame>

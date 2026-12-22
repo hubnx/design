@@ -24,6 +24,19 @@ const fontNotices = () => {
     text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
   }))
 }
+// CC0 asks for no credit. The people who took the photos get one all the same, and anyone can check where each came from.
+const photoNotice = () => {
+  const credits: Record<string, Record<'title' | 'author' | 'page', string>> = JSON.parse(readFileSync(page('./licenses/pictures.json'), 'utf8'))
+  const photos = Object.values(credits).map(({ title, author, page: address }) => `${title}\nby ${author}\n${address}`)
+  return {
+    name: 'Photos in the templates',
+    license: 'CC0-1.0',
+    text: [
+      `${photos.length} photos from Wikimedia Commons, each dedicated to the public domain under CC0 1.0 Universal:\nhttps://creativecommons.org/publicdomain/zero/1.0/`,
+      ...photos,
+    ].join('\n\n'),
+  }
+}
 export const noticesAtSource = () => {
   const folder = page('./licenses/at-source/')
   const files = readdirSync(folder).filter((name) => name.endsWith('.txt'))
@@ -125,7 +138,7 @@ export default defineConfig({
       siteUrl: 'https://design.hubnx.com',
       // Notices for shipped packages that carry none: licenses/at-source/README.md says where each came from.
       atSource: noticesAtSource(),
-      extras: fontNotices(),
+      extras: [...fontNotices(), photoNotice()],
       decisions: {
         // Offered as EPL-2.0 OR GPL-3.0-or-later. hubnx Design is AGPL-3.0, and takes elkjs under
         // GPL-3.0-or-later, which GPL-3.0 section 13 lets combine with AGPL-3.0 code.

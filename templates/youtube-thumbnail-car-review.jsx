@@ -4,7 +4,7 @@
     <Frame name="Model details" w="fill" h="hug" flex="col" gap={4}>
       <Frame name="Test route" w="fill" h="hug" flex="row" items="center" gap={16}>
         <Vector name="Speed stripes decoration?" w={72} h={26} d="M0 26L14 0H30L16 26Z M22 26L36 0H52L38 26Z M44 26L58 0H72L58 26Z" bg="#FF493C" />
-        <Text name="Location" w="fill" font="Titillium Web" size={30} weight={700} letterSpacing="8%" color="#C8D5E1">ROAD TEST IN MALIBU</Text>
+        <Text name="Location" w="fill" font="Titillium Web" size={30} weight={700} letterSpacing="8%" color="#C8D5E1">ROAD TEST IN BIG SUR</Text>
       </Frame>
       <Text name="Year and model" w="fill" font="Bebas Neue" size={128} lineHeight="105%" color="#FFFFFF">2021 Mazda MX-5</Text>
     </Frame>
