@@ -1,7 +1,7 @@
 // Rule: F6 goes from the canvas to the settings of what is selected, and back, also while text is typed there.
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Editor } from '../engine/index.ts'
-import { switchFocus } from './focus.ts'
+import { leaveField, switchFocus } from './focus.ts'
 
 const editor = (editingTextId: string | null = null) => ({ state: { editingTextId } }) as unknown as Editor
 
@@ -47,4 +47,16 @@ test('from anywhere else F6 goes back to the canvas, or to the text being typed 
   switchFocus(editor())
   switchFocus(editor('text'))
   expect(went).toEqual(['canvas', '[data-canvas-text-input]'])
+})
+
+test('a press on the canvas leaves the field being typed in, but not the one the canvas types through', () => {
+  const field = (left: boolean) => ({ matches: vi.fn(() => left), blur: vi.fn() })
+  const [typed, other] = [field(true), field(false)]
+  for (const activeElement of [typed, other, null]) {
+    vi.stubGlobal('document', { activeElement })
+    leaveField()
+  }
+  expect(typed.blur).toHaveBeenCalledOnce()
+  expect(typed.matches).toHaveBeenCalledWith('input, select, textarea:not([data-canvas-text-input])')
+  expect(other.blur).not.toHaveBeenCalled()
 })

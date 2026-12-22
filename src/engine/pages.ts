@@ -55,6 +55,8 @@ export function showHistoryPages(editor: Editor) {
       if (pageId && editor.commitPageSwitch({ pageId, generation: editor.pageSwitchCount() })) editor.layOutStaleCurrentPage()
     }
     act()
+    // A path opened again takes the keys and the pointer from here, so a text being typed in is left as it stands.
+    if (editor.state.editingTextId && (editor.state.penState || editor.state.nodeEditState)) editor.commitTextEdit()
   }
   editor.undoAction = showingItsPage(undoAction, () => editor.undo.peekUndo())
   editor.redoAction = showingItsPage(redoAction, () => editor.undo.peekRedo())

@@ -2,12 +2,11 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef, watchEffect } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
-import { combineAsVariants, toolKeys } from '../engine/designer.ts'
-import { endEdits } from '../engine/document-io.ts'
+import { combineAsVariants } from '../engine/designer.ts'
 import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
 import { installEasyInput } from './easy-input.ts'
-import { focusSettings, switchFocus } from './focus.ts'
+import { focusSettings, leaveField, switchFocus } from './focus.ts'
 import type { EditorView } from './view.ts'
 
 const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
@@ -21,6 +20,8 @@ useEditorKeyboard({
     const target = event.target as Element | null
     // Arrows nudge the artwork only from the canvas or the page itself; a focused control keeps them.
     if (event.key?.startsWith('Arrow') && target && target.tagName !== 'CANVAS' && target.tagName !== 'BODY') return true
+    // They would move the layer of an open path unseen, and the path would take it back as it ends.
+    if (event.key?.startsWith('Arrow') && editor.state.nodeEditState) return true
     // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
     if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
     // The engine listens on window in capture, before a panel or the bar can take Escape.
@@ -31,10 +32,11 @@ useEditorKeyboard({
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
-    // While a Pencil stroke's mouse is down, the engine's tool keys would drop it, and its Undo key does nothing without a step.
-    { id: 'keep-stroke', keys: [...toolKeys, 'Space'], run: () => { if (editor.state.pencilState) endEdits(editor); return false } },
-    { id: 'drop-stroke', keys: 'Mod+Z', run: () => editor.state.pencilState ? editor.undoAction() : false },
+    // A Pencil stroke whose mouse is down is no step yet, and without one the engine's Undo and Redo keys do nothing.
+    { id: 'drop-stroke', keys: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'], run: () => editor.state.pencilState ? editor.undoAction() : false },
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
+    // What a key does to the layer of an open path comes after the path, which would write over it. Delete is for its points.
+    { id: 'leave-path', keys: layerKeys.filter(key => !/^\d$|Delete|Backspace/.test(key)), run: () => { if (editor.state.nodeEditState) editor.exitNodeEditMode(true); return false } },
     { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
     { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
@@ -84,7 +86,7 @@ onUnmounted(() => stopEasyInput?.())
 </script>
 
 <template>
-  <div ref="stage" class="canvas-stage">
+  <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField">
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
       <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>

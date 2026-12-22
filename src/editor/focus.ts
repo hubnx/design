@@ -23,3 +23,12 @@ export function switchFocus(editor: Editor) {
   if (!from || from === document.body || from.matches('canvas, [data-canvas-text-input]')) focusSettings()
   else focusCanvas(editor)
 }
+
+/**
+ * A press on the canvas picks another layer before the browser tells the field being typed in that it is left, and what
+ * was typed there would go to that layer. So the field is left first. The one the canvas types through stays.
+ */
+export function leaveField() {
+  const field = document.activeElement as HTMLElement | null
+  if (field?.matches('input, select, textarea:not([data-canvas-text-input])')) field.blur()
+}

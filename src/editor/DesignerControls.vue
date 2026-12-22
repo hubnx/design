@@ -86,7 +86,17 @@ function runSafe(fn: () => unknown, message: string, at: ErrorPlace = 'propertie
     if (out instanceof Promise) out.catch(fail)
   } catch (error) { fail(error) }
 }
-const invoke = (id: EditorCommandId, label: string) => runSafe(() => runCommand(id), `Couldn’t run ${label}.`)
+/**
+ * What a field, a button or a row changes comes after what is being typed or drawn, which would go on beside it unseen and
+ * write over it as it ends. A path kept that way is selected by the engine: the change stays with the layers shown here.
+ */
+const change = (act: () => unknown, message: string, at: ErrorPlace = 'properties') => runSafe(() => {
+  const shown = (editor.state.penState || editor.state.pencilState) && [...selectedIds.value]
+  endEdits(editor)
+  if (shown) editor.select(shown.filter((id) => editor.graph.getNode(id)))
+  return act()
+}, message, at)
+const invoke = (id: EditorCommandId, label: string) => change(() => runCommand(id), `Couldn’t run ${label}.`)
 const kindLabel = (type: string) => type.toLowerCase().replaceAll('_', ' ')
 const sentence = (value: string) => value.charAt(0) + kindLabel(value).slice(1)
 const constraintVal = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -103,8 +113,7 @@ const pickTool = (tool: Tool) => runSafe(() => {
   editor.setTool(tool)
 }, 'Couldn’t switch tools.', 'tools')
 function editText(id: string) {
-  runSafe(() => {
-    endEdits(editor)
+  change(() => {
     editor.setTool('SELECT') // with a tool that draws, the next click in the text would draw
     editor.select([id])
     editor.startTextEditing(id)
@@ -117,9 +126,9 @@ const variantChoices = new Map<string, symbol>()
 function setVariant(propertyId: string, value: string) {
   const choice = Symbol(value)
   variantChoices.set(propertyId, choice)
-  const selection = editor.state.selectedIds
   const tried = new Set<string>()
-  runSafe(async () => {
+  change(async () => {
+    const selection = editor.state.selectedIds
     for (;;) {
       // Asked again after each load: another property changed meanwhile, and the variant that fits both may be unbuilt too.
       const unbuilt = [...new Set([...selection].flatMap((id) => editor.variantsToLoad(id, propertyId, value)))].filter((id) => !tried.has(id))
@@ -133,28 +142,24 @@ function setVariant(propertyId: string, value: string) {
   }, 'Couldn’t change that variant.')
 }
 function newPage() {
-  runSafe(() => {
-    endEdits(editor)
-    emit('page', editor.recordEdit({ label: 'Add page', selection: 'keep' }, () => addPage()))
-  }, 'Couldn’t add a page. Try again.', 'pages')
+  change(() => emit('page', editor.recordEdit({ label: 'Add page', selection: 'keep' }, () => addPage())), 'Couldn’t add a page. Try again.', 'pages')
 }
-/** What a row of Layers does comes after what is being typed or drawn, which would go on unseen beside another layer. */
-const onLayer = (act: () => void, message: string) => runSafe(() => { endEdits(editor); act() }, message, 'layers')
+const onLayer = (act: () => void, message: string) => change(act, message, 'layers')
 function setOpacity(raw: string) {
   const percent = Number(raw)
   if (raw === '' || !Number.isFinite(percent)) return
   const value = Math.min(Math.max(percent, 0), 100) / 100
-  runSafe(() => editor.undo.runBatch('Change opacity', () => {
+  change(() => editor.undo.runBatch('Change opacity', () => {
     leaveVariables(editor, selectedIds.value, (path) => path === 'opacity')
     for (const id of selectedIds.value) editor.updateNodeWithUndo(id, { opacity: value }, 'Change opacity')
   }), 'Couldn’t change the opacity.', 'layers')
 }
-const setBlendMode = (mode: string) => runSafe(() => appearance.setBlendMode(mode as BlendMode), 'Couldn’t change the blend mode.', 'layers')
+const setBlendMode = (mode: string) => change(() => appearance.setBlendMode(mode as BlendMode), 'Couldn’t change the blend mode.', 'layers')
 function addText() {
-  runSafe(() => {
+  change(() => {
     const { width, height } = editor.getViewportSize()
     const { x, y } = editor.screenToCanvas(width / 2, height / 2)
-    editor.commitTextEdit(); editor.setTool('SELECT')
+    editor.setTool('SELECT')
     const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
       const created = editor.createShape('TEXT', x, y, 0, 0)
       editor.updateNodeWithUndo(created, { textAutoResize: 'WIDTH_AND_HEIGHT' }); editor.select([created]); return created
@@ -164,18 +169,21 @@ function addText() {
 }
 function commitSize(axis: 'width' | 'height', raw: string) {
   sizeErrors.value[axis] = ''
-  const node = selectedNode.value
-  if (!node || !sizeEditable.value) return
+  if (!sizeEditable.value) return
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed < 1) { sizeErrors.value[axis] = 'Enter a size of at least 1 px.'; return }
   const value = Math.round(parsed)
-  if (value === Math.round(node[axis])) return
-  // The engine's size field: children follow their constraints, paths scale and auto-layout sizing turns fixed.
-  runSafe(() => editor.undo.runBatch(`Resize ${axis}`, () => {
-    leaveVariables(editor, [node.id], (path) => path === axis)
-    layout.updateAxisSize(axis, value)
-    layout.commitAxisSize(axis, value, node[axis])
-  }), 'Couldn’t resize the selection.')
+  change(() => {
+    // Read only now: a path or words just ended can have given the layer another size, or taken it away.
+    const node = selectedNode.value
+    if (!node || value === Math.round(node[axis])) return
+    // The engine's size field: children follow their constraints, paths scale and auto-layout sizing turns fixed.
+    editor.undo.runBatch(`Resize ${axis}`, () => {
+      leaveVariables(editor, [node.id], (path) => path === axis)
+      layout.updateAxisSize(axis, value)
+      layout.commitAxisSize(axis, value, node[axis])
+    })
+  }, 'Couldn’t resize the selection.')
 }
 </script>
 
@@ -307,7 +315,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           <div v-if="constraints.active.value" class="prop-group">
             <h3 class="prop-heading">Constraints</h3>
             <label v-for="axis in (['horizontal', 'vertical'] as const)" :key="axis" class="field-label">{{ axis === 'horizontal' ? 'Horizontal' : 'Vertical' }}
-              <select class="prop-select" :value="constraintVal(constraints[axis].value)" @change="runSafe(() => constraints.setAxis(axis, ($event.target as HTMLSelectElement).value as ConstraintType), 'Couldn’t change that constraint.')">
+              <select class="prop-select" :value="constraintVal(constraints[axis].value)" @change="change(() => constraints.setAxis(axis, ($event.target as HTMLSelectElement).value as ConstraintType), 'Couldn’t change that constraint.')">
                 <option v-if="!constraintVal(constraints[axis].value)" value="" disabled>Mixed</option>
                 <option v-for="o in CONSTRAINT_OPTIONS[axis]" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
@@ -316,9 +324,9 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           <div v-if="hasComponentSection" class="prop-group">
             <h3 class="prop-heading">Components</h3>
             <button v-if="canComponent" type="button" class="button-secondary panel-action" @click="invoke('selection.createComponent', 'Create component')">Create component</button>
-            <button v-if="canCombine" type="button" class="button-secondary panel-action" @click="runSafe(() => combineAsVariants(editor), 'Couldn’t combine these as variants.')">Combine as variants</button>
+            <button v-if="canCombine" type="button" class="button-secondary panel-action" @click="change(() => combineAsVariants(editor), 'Couldn’t combine these as variants.')">Combine as variants</button>
             <button v-if="commands['selection.createInstance'].enabled.value" type="button" class="button-secondary panel-action" @click="invoke('selection.createInstance', 'Create instance')">Create instance</button>
-            <button v-if="variantAuthoring.active.value" type="button" class="button-secondary panel-action" @click="runSafe(() => variantAuthoring.addVariant(), 'Couldn’t add a variant.')">Add variant</button>
+            <button v-if="variantAuthoring.active.value" type="button" class="button-secondary panel-action" @click="change(() => variantAuthoring.addVariant(), 'Couldn’t add a variant.')">Add variant</button>
             <label v-for="control in variantControls" :key="control.id" class="field-label">{{ control.name }}
               <select class="prop-select" :value="typeof control.value === 'string' ? control.value : ''" @change="setVariant(control.id, ($event.target as HTMLSelectElement).value)">
                 <option v-if="typeof control.value !== 'string'" value="" disabled>Mixed</option>

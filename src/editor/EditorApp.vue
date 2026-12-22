@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { endEdits } from '../engine/document-io.ts'
+import { endEdits, guardEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
@@ -84,6 +84,7 @@ async function showPage(id: string) {
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
   showHistoryPages(editor),
+  guardEdits(editor),
   editor.onEditorEvent('history:changed', onHistoryEvent),
   editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; onHistoryEvent() }),
 ]

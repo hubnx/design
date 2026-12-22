@@ -878,11 +878,13 @@ test('Edit text keeps the path the pen has drawn meanwhile, and types in the tex
   expect(graph.getChildren(page.id).map((node) => node.type)).toEqual(['TEXT', 'VECTOR'])
 })
 
-test('a tool’s key, or Space for the hand, pressed during a Pencil stroke keeps the stroke, and Undo’s key drops the first one', async () => {
+test('another tool, or the hand that Space holds, taken up during a Pencil stroke keeps the stroke, and Undo’s and Redo’s keys drop the first one', async () => {
   const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
   await nextTick()
   const strokes = () => graph.getChildren(page.id).length
   const draw = () => { editor.setTool('PENCIL'); editor.pencilBegin(0, 0); editor.pencilAddPoint(20, 30); editor.pencilAddPoint(60, 10) }
+  const drop = harness.keys!.shortcuts.find(({ id }) => id === 'drop-stroke') as unknown as { keys: string[] }
+  expect(drop.keys).toEqual(['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'])
   expect(key('drop-stroke')).toBe(false)
   draw()
   expect(editor.undo.canUndo).toBe(false)
@@ -890,15 +892,101 @@ test('a tool’s key, or Space for the hand, pressed during a Pencil stroke keep
   expect(editor.state.pencilState).toBeNull()
   expect(strokes()).toBe(0)
 
-  draw()
-  const [{ keys }] = harness.keys!.shortcuts.filter(({ id }) => id === 'keep-stroke') as unknown as { keys: string[] }[]
-  expect(keys).toEqual(expect.arrayContaining(['R', 'V', 'Space']))
-  // Then the engine picks its tool.
-  expect(key('keep-stroke')).toBe(false)
+  draw(); editor.setTool('RECTANGLE')
+  expect(editor.state).toMatchObject({ pencilState: null, activeTool: 'RECTANGLE' })
   expect(strokes()).toBe(1)
-  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
-  expect(key('keep-stroke')).toBe(false)
+  draw(); editor.setTool('HAND', { held: true })
+  expect(editor.state).toMatchObject({ pencilState: null, activeTool: 'HAND' })
+  expect(strokes()).toBe(2)
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.setTool('HAND', { held: true })
   expect(editor.state.penState?.vertices).toHaveLength(2)
+})
+
+/** Three points, 80 px wide and 40 high, and open for editing. */
+function openPath(editor: Editor) {
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penAddVertex(80, 0); editor.penCommit(false)
+  const [id] = editor.state.selectedIds
+  editor.enterNodeEditMode(id!)
+  return id!
+}
+
+test('what Properties and Layers set ends the path being edited first, which would write its old size over it', async () => {
+  const { root, editor, graph } = mountEditor(1280, 900, DESIGNER)
+  const id = openPath(editor)
+  await nextTick()
+  enter(findAll(root, (n) => n.class === 'number-input')[0], '160')
+  expect(editor.state.nodeEditState).toBeNull()
+  expect(graph.getNode(id)).toMatchObject({ width: 160, height: 40 })
+  editor.enterNodeEditMode(id)
+  editor.state.nodeEditState!.vertices[1]!.y += 20 // as a drag of the middle point does
+  editor.exitNodeEditMode(true)
+  expect(graph.getNode(id)).toMatchObject({ width: 160, height: 60 })
+
+  editor.enterNodeEditMode(id)
+  enter(findAll(root, (n) => n['aria-label'] === 'Opacity')[0], '50')
+  expect(editor.state.nodeEditState).toBeNull()
+  expect(graph.getNode(id)?.opacity).toBe(0.5)
+})
+
+test('a key that changes the layer of an open path ends the path first, and the arrows leave that layer in its place', async () => {
+  const { editor } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  const arrow = { key: 'ArrowLeft', target: { tagName: 'CANVAS', closest: () => null } } as unknown as KeyboardEvent
+  openPath(editor)
+  expect(harness.keys!.ignore(arrow)).toBe(true)
+  const { keys } = harness.keys!.shortcuts.find(({ id }) => id === 'leave-path') as unknown as { keys: string[] }
+  expect(keys).toEqual(expect.arrayContaining(['Shift+H', 'Mod+G', 'Shift+A']))
+  for (const own of ['Backspace', 'Delete', 'Alt+Delete', '5']) expect(keys).not.toContain(own)
+  // Then the engine runs its command.
+  expect(key('leave-path')).toBe(false)
+  expect(editor.state.nodeEditState).toBeNull()
+  expect(harness.keys!.ignore(arrow)).toBe(false)
+})
+
+test.each([
+  ['a size', (root: Node) => enter(findAll(root, (n) => n.class === 'number-input')[0], '160'), { width: 160 }],
+  ['an opacity', (root: Node) => enter(findAll(root, (n) => n['aria-label'] === 'Opacity')[0], '50'), { opacity: 0.5 }],
+  ['a blend mode', (root: Node) => enter(findAll(root, (n) => n['aria-label'] === 'Blend mode')[0], 'MULTIPLY'), { blendMode: 'MULTIPLY' }],
+] as const)('%s set while words are typed is a step of its own after them', async (_, set, changed) => {
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), width: 80, text: 'Hi', textAutoResize: 'NONE' })
+  const { width, opacity, blendMode } = text
+  editor.select([text.id]); editor.startTextEditing(text.id); type(editor, text, 'Hello')
+  await nextTick()
+  set(root)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(text).toMatchObject({ text: 'Hello', ...changed })
+  editor.undoAction()
+  expect(text).toMatchObject({ text: 'Hello', width, opacity, blendMode })
+  editor.undoAction()
+  expect(text.text).toBe('Hi')
+})
+
+test('a change made while the pen draws keeps its path, and goes to the layers shown', async () => {
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const panel = graph.createNode('RECTANGLE', page.id, box('Panel'))
+  editor.select([panel.id])
+  await nextTick()
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
+  enter(findAll(root, (n) => n['aria-label'] === 'Opacity')[0], '50')
+  const [, path] = graph.getChildren(page.id)
+  expect(path).toMatchObject({ type: 'VECTOR', opacity: 1 })
+  expect(panel.opacity).toBe(0.5)
+  expect([...editor.state.selectedIds]).toEqual([panel.id])
+})
+
+test('a press on the canvas first leaves the field being typed in, while what it is about is still selected', async () => {
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const [title, note] = ['Title', 'Note'].map((name) => graph.createNode('RECTANGLE', page.id, box(name)))
+  editor.select([title!.id])
+  await nextTick()
+  const width = findAll(root, (n) => n.class === 'number-input')[0]!
+  const stage = findAll(root, (n) => n.class === 'canvas-stage')[0]!
+  vi.stubGlobal('document', { activeElement: { matches: () => true, blur: () => enter(width, '160') } })
+  ;(stage.onPointerdownCapture as () => void)()
+  editor.select([note!.id]) // as the engine does on the same press
+  expect(title!.width).toBe(160)
+  expect(note!.width).toBe(40)
 })
 
 test('Undo of another page’s step closes the text open here before that page shows', async () => {
@@ -960,6 +1048,49 @@ test.each(['edited', 'drawn'])('a path being %s that Undo opened again on anothe
   if (how === 'edited') { editor.nodeEditSelectVertex(0, false); editor.nodeEditDeleteSelected() } else editor.penAddVertex(80, 0)
   key('page-after'); await shows(editor, page2.id)
   expect(editor.undo.canRedo).toBe(false)
+})
+
+test('Undo back into a path leaves the text open beside it, whose keys the path would share', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const heading = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  await nextTick()
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penCommit(false)
+  editor.select([heading.id])
+  await nextTick()
+  click(button('Edit text'))
+  expect(editor.state.editingTextId).toBe(heading.id)
+  click(button('Undo'))
+  expect(editor.state.penState?.vertices).toHaveLength(2)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(editor.textEditor!.isActive).toBe(false)
+  expect(heading.text).toBe('Hi')
+  expect(editor.undo.redoLabel).toBe('Draw path')
+})
+
+test.each([
+  ['a tool’s key', 'edited', (editor: Editor) => editor.setTool('RECTANGLE')],
+  ['Enter or Escape', 'edited', (editor: Editor) => editor.exitNodeEditMode(true)],
+  ['a tool’s key', 'drawn', (editor: Editor) => editor.setTool('RECTANGLE')],
+  ['Enter or Escape', 'drawn', (editor: Editor) => editor.penCommit(false)],
+] as const)('%s leaves a path being %s that Undo opened again without losing Redo', async (_, how, leave) => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  if (how === 'edited') { openPath(editor); editor.exitNodeEditMode(true) }
+  else { editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penCommit(false) }
+  const made = editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  editor.undoAction(); editor.undoAction()
+  expect(how === 'edited' ? editor.state.nodeEditState : editor.state.penState).toBeTruthy()
+  leave(editor)
+  expect(editor.state).toMatchObject({ nodeEditState: null, penState: null })
+  editor.redoAction()
+  expect(graph.getNode(made)?.parentId).toBe(page.id)
+
+  // Changed since, it is a step of its own.
+  editor.undoAction(); editor.undoAction()
+  if (how === 'edited') { editor.nodeEditSelectVertex(0, false); editor.nodeEditDeleteSelected() } else editor.penAddVertex(80, 0)
+  leave(editor)
+  expect(editor.undo.canRedo).toBe(false)
+  expect(graph.getChildren(page.id).map((node) => node.type)).toEqual(['VECTOR'])
 })
 
 test('Undo that shows another page drops what is still being dragged on this one', async () => {

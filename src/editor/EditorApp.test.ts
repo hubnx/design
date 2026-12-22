@@ -448,7 +448,7 @@ test('Easy Text panel opens on press, activates the engine Text tool and keeps D
   click(addText, 1)
   await nextTick()
 
-  expect(editor.setTool).toHaveBeenCalledWith('TEXT')
+  expect(editor.state.activeTool).toBe('TEXT')
   expect(findAll(root, (node) => node.class === 'button-main')).toHaveLength(1)
 
   const close = findAll(root, (node) => node.tag === 'button' && node['aria-label'] === 'Close Text panel')[0]!
