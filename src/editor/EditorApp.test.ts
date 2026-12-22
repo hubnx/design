@@ -52,7 +52,7 @@ const editor = vi.hoisted(() => ({
 }))
 
 const load = vi.hoisted(() => vi.fn())
-const openFigBytes = vi.hoisted(() => vi.fn())
+const openFigBytes = vi.hoisted(() => vi.fn(async () => true))
 const serializeDocument = vi.hoisted(() => vi.fn(async () => new Uint8Array([1])))
 const selectedNode = ref<{ id: string; type: string; name: string; locked?: boolean } | null>(null)
 const selectedCount = ref(0)
@@ -208,12 +208,12 @@ test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait
   const { idb } = createStubIndexedDB()
   await createBrowserStore(idb).save({ id: 'draft', name: 'Draft', job: null, bytes: new Uint8Array([1]), expectedRevision: 0 })
   vi.stubGlobal('indexedDB', idb)
-  const pending = Promise.withResolvers<void>()
+  const pending = Promise.withResolvers<boolean>()
   const start = search.startsWith('?doc') ? openFigBytes : load
   start.mockReturnValueOnce(pending.promise)
   const { app, ready, root } = mount(search)
   onTestFinished(() => {
-    pending.resolve()
+    pending.resolve(true)
     app.unmount()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -232,7 +232,7 @@ test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait
   expect(initial).toEqual([true, true, true, true])
   expect(addText.disabled).toBe(true)
   expect(editor.setReadOnly.mock.lastCall).toEqual([true])
-  pending.resolve()
+  pending.resolve(true)
   await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
   expect(addText.disabled).toBe(false)
   expect(editor.setReadOnly.mock.lastCall).toEqual([false])
@@ -259,7 +259,6 @@ test('opening a file after a template failed puts its alert away', async () => {
   ready()
   await nextTick()
   expect(error()).toContain('Template not found')
-  openFigBytes.mockResolvedValueOnce(true)
   const input = findAll(root, node => node.tag === 'input' && node.type === 'file')[0]!
   const file = { name: 'Mine.fig', arrayBuffer: async () => new ArrayBuffer(1) }
   ;(input.onChange as (event: unknown) => void)({ target: { files: [file], value: 'Mine.fig' } })

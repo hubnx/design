@@ -71,7 +71,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     return run
   }
   const isDirty = () => editor.state.sceneVersion !== savedSceneVersion || titleVersion !== savedTitleVersion
-  // A path being drawn joins the design, and so its saves, only when it is finished.
+  // A path being drawn joins the design, and so its saves, only when it is finished. One point alone draws nothing and is dropped.
   const drawing = () => (editor.state.penState?.vertices.length ?? 0) > 1
   const finishPath = () => { if (editor.state.penState) editor.penCommit(false) }
   // An export's unopened pages live in its graph, so a replaced graph stays until no export, running or failed, needs it.
@@ -196,28 +196,38 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion; state.phase = 'ready'
   }
 
+  // dispose(), markFailed() or a newer load ends the one before it for good, whatever that one still waits for.
+  let loads = 0
+  function startLoad() {
+    const load = ++loads
+    state.phase = 'loading'
+    return () => !disposed && load === loads
+  }
   const markLoading = () => { state.phase = 'loading' }
-  const markFailed = () => { clearTimers(); state.phase = 'failed' }
+  const markFailed = () => { loads++; clearTimers(); state.phase = 'failed' }
 
   async function restore(id: string): Promise<boolean> {
     return enqueue(async () => {
-      clearTimers(); state.phase = 'loading'; state.loadError = null; state.openError = null; state.notice = null
+      clearTimers(); state.loadError = null; state.openError = null; state.notice = null
+      const wanted = startLoad()
       try {
         const stored = await store.load(id)
+        if (!wanted()) return false
         if (!stored) {
           state.phase = 'failed'
           state.loadError = 'This saved design wasn’t found in this browser. Autosave is off so nothing is overwritten.'
           return false
         }
-        await openFigBytes(editor, stored.bytes)
+        if (!await openFigBytes(editor, stored.bytes, { wanted })) return false
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
         state.phase = 'ready'; state.status = 'saved'
         return true
       } catch (error) {
-        state.phase = 'failed'
         console.error('design.storage.restore_failed', id, error)
+        if (!wanted()) return false
+        state.phase = 'failed'
         state.loadError = 'Couldn’t open this saved design. Autosave is off so nothing is overwritten.'
         return false
       }
@@ -237,11 +247,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     }
     const clean = !isDirty()
     // Nothing can be edited from here until a design is ready again, so one last save holds all of this one.
-    state.phase = 'loading'
+    const wanted = startLoad()
     // The engine counts that itself as a change.
     if (clean) savedSceneVersion = editor.state.sceneVersion
-    // dispose() or markFailed() can come in any wait. The file is neither swapped in nor stored after them.
-    const wanted = () => !disposed && state.phase === 'loading'
     return enqueue(async () => {
       const saved = from === 'failed' || !isDirty() || await saveDesign()
       const bytes = saved && wanted() ? await swapIn(file, wanted) : null
@@ -261,27 +269,33 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
 
   /** Puts a file in place of the open design. Without its bytes the open design stays, and the reason shows. */
   async function swapIn(file: OpenedFile, wanted: () => boolean): Promise<Uint8Array | null> {
-    let bytes: Uint8Array
-    try { bytes = new Uint8Array(await file.arrayBuffer()) } catch (error) {
-      console.error('design.open.read_failed', error)
-      state.openError = 'Couldn’t read that file. Try choosing it again.'
+    const refuse = (event: string, error: unknown, reason: string) => {
+      console.error(event, error)
+      if (wanted()) state.openError = reason
       return null
     }
+    let bytes: Uint8Array
+    try { bytes = new Uint8Array(await file.arrayBuffer()) }
+    catch (error) { return refuse('design.open.read_failed', error, 'Couldn’t read that file. Try choosing it again.') }
     if (!wanted()) return null
     try {
       const opened = await openFigBytes(editor, bytes, {
         wanted,
-        deferRelease(graph, release) { replacedGraphs.set(graph, release); releaseGraphs() },
+        deferRelease(graph, release) {
+          // A Retry writes this design as it was left, so under the title it had then.
+          for (const item of failedExports.values()) if (item.graph === graph) item.state.documentName = editor.state.documentName
+          replacedGraphs.set(graph, release)
+          releaseGraphs()
+        },
       })
       return opened ? bytes : null
     } catch (error) {
-      console.error('design.open.failed', error)
-      state.openError = error instanceof UnreadableFileError
-        ? 'Design can’t open this file. Try a valid .fig file.' : 'Couldn’t open this file. Try again.'
-      return null
+      return refuse('design.open.failed', error, error instanceof UnreadableFileError
+        ? 'Design can’t open this file. Try a valid .fig file.' : 'Couldn’t open this file. Try again.')
     }
   }
 
+  /** Takes an item of its own each time, so one Retry that ends doesn't release what another still writes. */
   async function runExport(item: FileExport): Promise<boolean> {
     runningExports.add(item)
     try { return await exportFile(item) }
@@ -294,7 +308,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   // Another design may be open by now. Retry still writes the one that failed.
   function retryExport(id: number) {
     const item = failedExports.get(id)
-    return item && item.graph !== editor.graph ? runExport(item) : saveAsFile()
+    return item && item.graph !== editor.graph ? runExport({ ...item }) : saveAsFile()
   }
   const dismissExport = (id: number) => forgetExports((_, failed) => failed === id)
 
@@ -316,7 +330,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     }
     return enqueue(async () => {
       try {
-        const bytes = await serializeDocument(item)
+        // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
+        const bytes = disposed ? null : await serializeDocument(item)
+        if (!bytes || disposed) return false
         if (handle) {
           const writable = await handle.createWritable()
           try { await writable.write(bytes); await writable.close() }
