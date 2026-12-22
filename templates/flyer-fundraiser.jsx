@@ -19,5 +19,5 @@
       <Text name="Entry fee" w="fill" size={28} font="Inter" weight={500} color="#FFFFFF">$20 per adult · Kids run free</Text>
     </Frame>
   </Frame>
-  <Text name="Registration" w="fill" size={30} font="Inter" weight={800} color="#35174D">Sign up at the front desk</Text>
+  <Text name="Registration" w="fill" size={30} font="Inter" weight={800} color="#35174D">Sign up at the food bank</Text>
 </Frame>
