@@ -7,7 +7,7 @@
     <Rectangle name="Top rule?" w="fill" h={4} bg="#172B61" />
     <Frame name="Booking" w="fill" h="fill" flex="row" gap={48} items="center">
       <Text name="Booking deadline" size={54} font="Titillium Web" weight={700} color="#172B61">01 JUN</Text>
-      <Text name="Price and booking" w="fill" size={50} font="Montserrat" weight={600} color="#172B61">Book your £25 place at inkroom.co.uk</Text>
+      <Text name="Price and booking" w="fill" size={50} font="Montserrat" weight={600} color="#172B61">Book your £25 place at inkroom.example</Text>
     </Frame>
     <Rectangle name="Booking rule?" w="fill" h={3} bg="#172B61" />
     <Frame name="Artwork" w="fill" h="fill" flex="row" gap={48} items="center">

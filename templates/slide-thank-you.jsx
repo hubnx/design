@@ -13,7 +13,7 @@
     </Frame>
     <Frame name="Contact links" w="fill" h="hug" flex="col" gap={6} items="end">
       <Text name="Email" w="fill" textAlign="right" size={28} font="DM Sans" weight={700} color="#FDBA74">nadia@brightloom.example</Text>
-      <Text name="Slides link" w="fill" textAlign="right" size={22} font="DM Sans" weight={500} color="#F3E8FF">Slides &amp; notes · brightloom.co/summit-2027</Text>
+      <Text name="Slides link" w="fill" textAlign="right" size={22} font="DM Sans" weight={500} color="#F3E8FF">Slides &amp; notes · brightloom.example/summit-2027</Text>
     </Frame>
   </Frame>
   <Text name="Sign-off?" w="fill" textAlign="center" size={40} font="Caveat" weight={700} color="#FDBA74">Let&apos;s chat over coffee in the hall!</Text>

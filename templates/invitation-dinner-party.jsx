@@ -22,7 +22,7 @@
       </Frame>
     </Frame>
     <Frame name="RSVP bar" w="fill" h="hug" flex="row" justify="between" items="center" px={14} py={10} rounded={10} bg="#7C2D2B" gap={10}>
-      <Text name="RSVP" size={12} font="Montserrat" weight={600} color="#F6EFE6">RSVP elena@waverlytable.example by Oct 15</Text>
+      <Text name="RSVP" size={12} font="Montserrat" weight={600} color="#F6EFE6">Text Elena by Oct 15 · (718) 555-0142</Text>
       <Text name="Note?" size={12} font="DM Sans" weight={400} color="#F6EFE6">Bring a bottle</Text>
     </Frame>
   </Frame>

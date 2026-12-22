@@ -19,7 +19,7 @@
     </Frame>
     <Frame name="Registration" w="fill" h="hug" flex="col" gap={4} justify="center" px={52} py={32} bg="#FFDFEF">
       <Text name="Fee" w="fill" size={82} font="Bebas Neue" color="#251831">$25 entry</Text>
-      <Text name="Sign up" w="fill" size={38} font="DM Sans" weight={700} color="#251831">Sign up at oakstpantry.org/run</Text>
+      <Text name="Sign up" w="fill" size={38} font="DM Sans" weight={700} color="#251831">Sign up at the pantry desk</Text>
     </Frame>
   </Frame>
 </Frame>

@@ -32,6 +32,6 @@
   </Frame>
   <Frame name="Location" w="fill" h="hug" flex="row" justify="between" items="center" px={8}>
     <Text name="Address" size={24} font="DM Sans" weight={700} color="#2B180C">42 Bramble Street, Edinburgh</Text>
-    <Text name="Phone?" size={24} font="DM Sans" weight={500} color="#5C3820">0131 555 0148</Text>
+    <Text name="Phone?" size={24} font="DM Sans" weight={500} color="#5C3820">0131 496 0148</Text>
   </Frame>
 </Frame>

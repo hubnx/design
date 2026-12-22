@@ -29,7 +29,7 @@
     </Frame>
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" py={24} px={32} rounded={20} bg="#38BDF8">
-    <Text name="Website" size={28} font="Space Grotesk" weight={700} color="#0B1220">northstarsummit.org</Text>
+    <Text name="Website" size={28} font="Space Grotesk" weight={700} color="#0B1220">northstarsummit.example</Text>
     <Text name="Price" size={26} font="Titillium Web" weight={700} color="#0B1220">Early pass $190</Text>
   </Frame>
 </Frame>

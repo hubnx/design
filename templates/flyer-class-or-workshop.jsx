@@ -7,7 +7,7 @@
   </Frame>
   <Frame name="Intro" w="fill" h="hug" flex="col" gap={14}>
     <Text name="Headline" w="fill" size={72} font="Space Grotesk" weight={700} lineHeight="100%" color="#F9FAFB">Intro to Linocut Printmaking</Text>
-    <Text name="Summary?" w="fill" size={24} font="Titillium Web" weight={400} lineHeight="140%" color="#CBD5E1">Carve your first block and pull a small edition of two-colour posters to take home.</Text>
+    <Text name="Summary?" w="fill" size={24} font="Titillium Web" weight={400} lineHeight="140%" color="#CBD5E1">Carve your first block and pull a small edition of two-color posters to take home.</Text>
   </Frame>
   <Frame name="Content ⇄" w="fill" h="fill" flex="row" gap={24}>
     <Rectangle name="Studio photo?" w="fill" h="fill" rounded={20} fills={[linearGradient([['#38BDF8', 0], ['#818CF8', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
@@ -28,7 +28,7 @@
     </Frame>
   </Frame>
   <Frame name="CTA" w="fill" h="hug" flex="row" justify="between" items="center" py={20} px={28} rounded={16} bg="#5EEAD4">
-    <Text name="Register" size={24} font="Space Grotesk" weight={700} color="#111827">foundryarts.org/print</Text>
+    <Text name="Register" size={24} font="Space Grotesk" weight={700} color="#111827">Sign up at the front desk</Text>
     <Text name="Price" size={22} font="Titillium Web" weight={700} color="#111827">$45 per seat</Text>
   </Frame>
 </Frame>

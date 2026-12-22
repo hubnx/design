@@ -1,7 +1,7 @@
 <Frame name="Museum exhibit poster" w={1056} h={1632} flex="col" p={64} gap={40} bg="#102F36">
   <Frame name="Collection ⇄" w="fill" h="fill" flex="col" gap={36}>
     <Frame name="Exhibition label" w="fill" h="hug" flex="col" justify="center" gap={18}>
-      <Text name="Museum" w="fill" size={28} font="Titillium Web" weight={700} letterSpacing={5} color="#A0E3D7">PORT MUSEUM OF GLASS</Text>
+      <Text name="Museum" w="fill" size={28} font="Titillium Web" weight={700} letterSpacing={5} color="#A0E3D7">TIDELINE GLASS MUSEUM</Text>
       <Text name="Exhibit" w="fill" size={144} font="Lora" lineHeight="115%" color="#FFF4DB">Night Glass</Text>
       <Text name="Subject" w="fill" size={40} font="Lora" italic color="#A0E3D7">A century of neon signs</Text>
     </Frame>

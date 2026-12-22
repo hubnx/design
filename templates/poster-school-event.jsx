@@ -32,6 +32,6 @@
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} rounded={20} bg="#14532D">
     <Text name="Address" size={22} font="Inter" weight={600} color="#FAF6EE">218 Maple Ridge Rd · Parking on Oak Ave</Text>
-    <Text name="Site?" size={22} font="Inter" weight={600} color="#FAF6EE">mapleridgepta.org</Text>
+    <Text name="Welcome?" size={22} font="Inter" weight={600} color="#FAF6EE">Everyone welcome</Text>
   </Frame>
 </Frame>

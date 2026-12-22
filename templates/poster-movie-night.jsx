@@ -1,7 +1,7 @@
 <Frame name="Movie night poster" w={1056} h={1632} flex="col" p={52} gap={28} bg="#1C0D14">
   <Frame name="Marquee frame" w="fill" h="fill" flex="col" p={48} gap={36} rounded={24} bg="#1C0D14" stroke="#F5D0A9" strokeWidth={3}>
     <Frame name="Header" w="fill" h="hug" flex="col" gap={18} items="center">
-      <Text name="Kicker?" w="fill" size={22} font="Montserrat" weight={700} letterSpacing={4} textAlign="center" color="#F5D0A9">NEIGHBOURHOOD OUTDOOR CINEMA</Text>
+      <Text name="Kicker?" w="fill" size={22} font="Montserrat" weight={700} letterSpacing={4} textAlign="center" color="#F5D0A9">NEIGHBORHOOD OUTDOOR CINEMA</Text>
       <Text name="Headline" w="fill" size={92} font="Playfair Display" weight={700} lineHeight="102%" textAlign="center" color="#FDF6E9">Moonlight over Cedar Bay</Text>
       <Text name="Tagline?" w="fill" size={28} font="Lora" weight={400} italic textAlign="center" color="#E7D5C4">A classic summer comedy under the stars · Rated PG · 104 min</Text>
     </Frame>

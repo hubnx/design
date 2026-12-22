@@ -1,7 +1,10 @@
 <Frame name="Testimonial" w={1080} h={1080} flex="col" p={68} gap={28} bg="#FAF6F0" items="center">
   <Frame name="Top bar?" w="fill" h="hug" flex="row" justify="between" items="center">
     <Text name="Label" size={22} font="DM Sans" weight={700} letterSpacing={3} color="#8A5A1E">CLIENT STORY</Text>
-    <Text name="Rating" size={22} font="DM Sans" weight={700} color="#8A5A1E">5.0 ★ · Verified review</Text>
+    <Frame name="Stars" w="hug" h="hug" flex="row" gap={6} items="center">
+      <Text name="Rating" size={22} font="DM Sans" weight={700} color="#8A5A1E">5.0</Text>
+      {[1, 2, 3, 4, 5].map(star => <Star name="Star" points={5} innerRadius={0.45} w={24} h={24} bg="#8A5A1E" />)}
+    </Frame>
   </Frame>
   <Frame name="Quote card ⇄" w="fill" h="fill" flex="col" p={60} gap={32} rounded={28} bg="#FFFFFF" stroke="#E5DDD0" strokeWidth={2} justify="center" items="center">
     <Frame name="Quote block" w="fill" h="hug" flex="col" gap={20} justify="center" items="center">
@@ -16,6 +19,6 @@
     </Frame>
   </Frame>
   <Frame name="Studio?" w="fill" h="hug" flex="row" justify="center" items="center">
-    <Text name="Studio name" size={22} font="DM Sans" weight={600} color="#595248" textAlign="center">Harbour &amp; Fig Florists · harbourandfig.co.uk</Text>
+    <Text name="Studio name" size={22} font="DM Sans" weight={600} color="#595248" textAlign="center">Harbour &amp; Fig Florists · Bath</Text>
   </Frame>
 </Frame>

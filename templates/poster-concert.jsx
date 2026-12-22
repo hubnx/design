@@ -22,6 +22,6 @@
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} rounded={20} bg="#F59E0B">
     <Text name="Venue" size={24} font="DM Sans" weight={700} color="#0B1020">The Foundry Music Hall · 412 Mill St</Text>
-    <Text name="Website?" size={24} font="DM Sans" weight={700} color="#0B1020">foundryhall.org</Text>
+    <Text name="Entry note?" size={24} font="DM Sans" weight={700} color="#0B1020">Tickets at the door</Text>
   </Frame>
 </Frame>

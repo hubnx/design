@@ -12,6 +12,6 @@
   <Frame name="Info bar" w="fill" h="hug" flex="row" justify="between" items="center" px={36} py={24} rounded={18} bg="#212D52" gap={24}>
     <Text name="Venue" size={30} font="DM Sans" weight={700} color="#FFFDF7">Waterfront Park, Portland</Text>
     <Text name="Tickets" size={30} font="DM Sans" weight={700} color="#F6B73C">Day pass $25 · Kids under 12 free</Text>
-    <Text name="Website?" size={26} font="DM Sans" weight={500} color="#D8E0F2">northsidejazz.org</Text>
+    <Text name="Box office?" size={26} font="DM Sans" weight={500} color="#D8E0F2">Tickets at the gate</Text>
   </Frame>
 </Frame>

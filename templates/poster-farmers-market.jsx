@@ -26,7 +26,7 @@
     </Frame>
     <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" py={22} px={30} rounded={18} bg="#1B4332">
       <Text name="Place" size={24} font="Inter" weight={600} color="#FAF5E4">Riverfront Plaza · 220 Mill St</Text>
-      <Text name="Entry" size={24} font="Inter" weight={700} color="#FDE68A">Free entry · cedarcreekmarket.org</Text>
+      <Text name="Entry" size={24} font="Inter" weight={700} color="#FDE68A">Free entry · Free parking</Text>
     </Frame>
   </Frame>
 </Frame>

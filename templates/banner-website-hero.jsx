@@ -8,7 +8,7 @@
         <Frame name="Button" w="hug" h="hug" px={28} py={16} rounded={999} bg="#F5B82E">
           <Text name="Button label" size={18} font="Space Grotesk" weight={700} color="#0F2620">Book a test ride</Text>
         </Frame>
-        <Text name="Url?" size={18} font="DM Sans" weight={500} color="#C7DDD4">kestrelcycles.com</Text>
+        <Text name="Url?" size={18} font="DM Sans" weight={500} color="#C7DDD4">kestrelcycles.example</Text>
       </Frame>
     </Frame>
     <Rectangle name="Bike photo?" w="fill" h="fill" rounded={28} fills={[linearGradient([['#E3C48F', 0], ['#7CA692', 0.55], ['#285446', 1]], { transform: [[0.5, 0.5, 0], [-0.5, 0.5, 0.5]] })]} />

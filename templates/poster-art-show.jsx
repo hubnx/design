@@ -17,12 +17,12 @@
   <Rectangle name="Bottom rule?" w="fill" h={2} bg="#C8B9A6" />
   <Frame name="Visit" w="fill" h="hug" flex="row" justify="between" items="center" gap={24}>
     <Frame name="Schedule" w="fill" h="hug" flex="col" gap={4}>
-      <Text name="Dates" w="fill" size={28} font="DM Sans" weight={700} color="#1C1917">Nov 5 – Dec 11 · Opening Fri 6 pm</Text>
+      <Text name="Dates" w="fill" size={28} font="DM Sans" weight={700} color="#1C1917">Nov 5 – Dec 12 · Opening Fri 6 pm</Text>
       <Text name="Address" w="fill" size={22} font="DM Sans" weight={400} color="#44403C">318 Alderbrook St, Portland · Tue–Sun 11 am–6 pm</Text>
     </Frame>
     <Frame name="Admission" w="hug" h="hug" flex="col" items="end" gap={4}>
       <Text name="Entry" size={26} font="Playfair Display" weight={700} color="#6B3A2A">Free admission</Text>
-      <Text name="Website" size={20} font="DM Sans" weight={500} color="#44403C">alderbrookgallery.org</Text>
+      <Text name="Booking" size={20} font="DM Sans" weight={500} color="#44403C">No booking needed</Text>
     </Frame>
   </Frame>
 </Frame>

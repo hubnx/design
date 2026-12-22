@@ -28,7 +28,7 @@
     </Frame>
   </Frame>
   <Frame name="Register bar" w="fill" h="hug" flex="row" justify="between" items="center" px={56} py={26} bg="#FFFFFF">
-    <Text name="Website" size={28} font="Montserrat" weight={800} color="#121212">metrofc.org/tryouts</Text>
+    <Text name="Sign up" size={28} font="Montserrat" weight={800} color="#121212">Register at check-in</Text>
     <Text name="Fee" size={26} font="Montserrat" weight={800} color="#B91C1C">$15 · Tryout jersey included</Text>
   </Frame>
 </Frame>

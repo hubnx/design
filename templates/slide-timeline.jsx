@@ -1,7 +1,7 @@
 <Frame name="Timeline slide" w={1920} h={1080} flex="col" p={80} gap={40} bg="#0F172A">
   <Frame name="Header" w="fill" h="hug" flex="col" gap={12}>
     <Text name="Title" w="fill" size={68} font="Space Grotesk" weight={700} lineHeight="104%" color="#F8FAFC">Harbor Cloud 2027 Roadmap</Text>
-    <Text name="Overview" w="fill" size={26} font="Titillium Web" weight={600} color="#5EEAD4">Four quarterly milestones · harborcloud.io</Text>
+    <Text name="Overview" w="fill" size={26} font="Titillium Web" weight={600} color="#5EEAD4">Four quarterly milestones · harborcloud.example</Text>
   </Frame>
   <Frame name="Milestones ⇄" w="fill" h="fill" flex="row" gap={28} items="stretch">
     <Frame name="Phase 1" w="fill" h="fill" flex="col" p={32} gap={18} rounded={22} bg="#1E293B">
