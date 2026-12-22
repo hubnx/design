@@ -1,6 +1,6 @@
 <Frame name="Concert poster" w={1056} h={1632} flex="col" p={68} gap={36} bg="#0B1020">
   <Frame name="Top bar" w="fill" h="hug" flex="row" justify="between" items="center" gap={20}>
-    <Text name="Kicker?" size={22} font="DM Sans" weight={700} letterSpacing={4} color="#FCD34D">AUTUMN TOUR 2026</Text>
+    <Text name="Kicker?" size={22} font="DM Sans" weight={700} letterSpacing={4} color="#FCD34D">AUTUMN TOUR 2027</Text>
     <Text name="Hall tag?" size={22} font="DM Sans" weight={600} color="#CBD5E1">LIVE AT THE FOUNDRY</Text>
   </Frame>
   <Rectangle name="Stage photo?" w="fill" h="fill" rounded={28} bg={linearGradient([['#1E1B4B', 0], ['#9A3412', 0.55], ['#F59E0B', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })} />
@@ -10,7 +10,7 @@
   </Frame>
   <Frame name="Details ⇄" w="fill" h="hug" flex="row" gap={32} items="center">
     <Frame name="Showtime" w="fill" h="hug" flex="col" gap={10}>
-      <Text name="Date" w="fill" size={42} font="DM Sans" weight={700} color="#FFFBEB">Saturday, October 17</Text>
+      <Text name="Date" w="fill" size={42} font="DM Sans" weight={700} color="#FFFBEB">Saturday, October 16</Text>
       <Text name="Doors" w="fill" size={28} font="DM Sans" weight={500} color="#FCD34D">Doors 7:00 pm · Show 8:00 pm</Text>
       <Text name="Note?" w="fill" size={22} font="DM Sans" weight={400} color="#CBD5E1">All ages welcome · Seated balcony available</Text>
     </Frame>

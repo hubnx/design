@@ -16,7 +16,7 @@
   <Frame name="Highlights ⇄" w="fill" h="hug" flex="row" gap={24}>
     <Frame name="When card" w="fill" h="hug" flex="col" gap={8} p={28} rounded={22} bg="#E4EFE7">
       <Text name="When label" w="fill" size={18} font="Poppins" weight={700} letterSpacing={2} color="#14532D">WHEN</Text>
-      <Text name="Date" w="fill" size={28} font="Poppins" weight={700} color="#14532D">Friday, Nov 6</Text>
+      <Text name="Date" w="fill" size={28} font="Poppins" weight={700} color="#14532D">Friday, Nov 5</Text>
       <Text name="Time" w="fill" size={22} font="Inter" weight={500} color="#1F2937">5:00 – 8:00 pm</Text>
     </Frame>
     <Frame name="Where card" w="fill" h="hug" flex="col" gap={8} p={28} rounded={22} bg="#FEF3C7">

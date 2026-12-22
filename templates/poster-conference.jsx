@@ -14,7 +14,7 @@
     <Frame name="Details" w="fill" h="fill" flex="col" gap={22} justify="center">
       <Frame name="When card" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">
         <Text name="When label?" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing="8%" color="#38BDF8">DATE &amp; HOURS</Text>
-        <Text name="Dates" w="fill" size={34} font="Space Grotesk" weight={700} color="#F8FAFC">Oct 15–16, 2026</Text>
+        <Text name="Dates" w="fill" size={34} font="Space Grotesk" weight={700} color="#F8FAFC">Oct 14–15, 2027</Text>
         <Text name="Hours" w="fill" size={22} font="Titillium Web" weight={400} color="#CBD5E1">9:00 am – 5:30 pm</Text>
       </Frame>
       <Frame name="Where card" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">

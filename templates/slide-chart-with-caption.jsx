@@ -1,6 +1,6 @@
 <Frame name="Chart with caption slide" w={1920} h={1080} flex="col" px={100} py={52} gap={24} bg="#E9EEFF">
   <Frame name="Heading" w="fill" h="hug" flex="col" gap={10}>
-    <Text name="Source" w="fill" size={32} font="Inter" weight={600} letterSpacing="8%" color="#374994">EAST BANK BIKE WORKSHOP · 2026</Text>
+    <Text name="Source" w="fill" size={32} font="Inter" weight={600} letterSpacing="8%" color="#374994">EAST BANK BIKE WORKSHOP · 2027</Text>
     <Text name="Measure" w="fill" size={88} font="Space Grotesk" weight={700} lineHeight="112%" color="#10205C">Bikes repaired each month</Text>
   </Frame>
   <Frame name="Repairs" w="fill" h="fill" flex="row" gap={36}>

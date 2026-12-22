@@ -7,7 +7,7 @@
   <Frame name="Feature ⇄" w="fill" h="fill" flex="col" gap={24}>
     <Rectangle name="Sanctuary photo?" w="fill" h="fill" rounded={28} fills={[linearGradient([['#BFDBFE', 0], ['#FDE68A', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
     <Frame name="Schedule" w="fill" h="hug" flex="col" p={28} gap={10} rounded={20} bg="#EFECE6" items="center">
-      <Text name="When" w="fill" size={34} font="Playfair Display" weight={700} textAlign="center" color="#1E293B">Sunday, July 12 · 5:30 pm</Text>
+      <Text name="When" w="fill" size={34} font="Playfair Display" weight={700} textAlign="center" color="#1E293B">Sunday, July 11 · 5:30 pm</Text>
       <Text name="Where" w="fill" size={22} font="DM Sans" weight={600} textAlign="center" color="#334155">204 Meadowbrook Road · West Lawn</Text>
       <Text name="Note?" w="fill" size={19} font="Lora" weight={400} textAlign="center" color="#475569">Free admission · Nursery care provided · Rain moves inside the hall</Text>
     </Frame>

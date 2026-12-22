@@ -1,6 +1,6 @@
 <Frame name="Timeline slide" w={1920} h={1080} flex="col" p={80} gap={40} bg="#0F172A">
   <Frame name="Header" w="fill" h="hug" flex="col" gap={12}>
-    <Text name="Title" w="fill" size={68} font="Space Grotesk" weight={700} lineHeight="104%" color="#F8FAFC">Harbor Cloud 2026 Roadmap</Text>
+    <Text name="Title" w="fill" size={68} font="Space Grotesk" weight={700} lineHeight="104%" color="#F8FAFC">Harbor Cloud 2027 Roadmap</Text>
     <Text name="Overview" w="fill" size={26} font="Titillium Web" weight={600} color="#5EEAD4">Four quarterly milestones · harborcloud.io</Text>
   </Frame>
   <Frame name="Milestones ⇄" w="fill" h="fill" flex="row" gap={28} items="stretch">
@@ -37,7 +37,7 @@
       <Frame name="Q3 top" w="fill" h="hug" flex="row" justify="between" items="center" gap={12}>
         <Text name="Q3 step" size={38} font="Space Grotesk" weight={700} color="#FBBF24">03</Text>
         <Frame name="Q3 badge" w="hug" h="hug" px={16} py={8} rounded={999} bg="#0F172A">
-          <Text name="Q3 date" size={20} font="Space Grotesk" weight={700} color="#5EEAD4">Q3 · Jul 10</Text>
+          <Text name="Q3 date" size={20} font="Space Grotesk" weight={700} color="#5EEAD4">Q3 · Jul 9</Text>
         </Frame>
       </Frame>
       <Frame name="Q3 body" w="fill" h="fill" flex="col" gap={12} justify="center">

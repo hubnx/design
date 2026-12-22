@@ -4,7 +4,7 @@
     <Text name="Headline" w="fill" size={116} font="Bebas Neue" weight={400} lineHeight="92%" textAlign="center" color="#FFFFFF">HUGE YARD SALE</Text>
   </Frame>
   <Frame name="Date strip" w="fill" h="hug" flex="row" justify="between" items="center" py={16} px={28} rounded={14} bg="#FACC15">
-    <Text name="Dates" size={24} font="Poppins" weight={700} color="#14452F">Sat &amp; Sun · June 6–7</Text>
+    <Text name="Dates" size={24} font="Poppins" weight={700} color="#14452F">Sat &amp; Sun · June 5–6</Text>
     <Text name="Hours" size={22} font="Poppins" weight={600} color="#14452F">8 am – 2 pm · Rain or shine</Text>
   </Frame>
   <Frame name="Showcase ⇄" w="fill" h="fill" flex="row" gap={24}>

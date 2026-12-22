@@ -10,6 +10,6 @@
     <Text name="Budget" size={32} font="Montserrat" weight={700} color="#FFF9EA">Breakfast under €8</Text>
     <Rectangle name="Rule decoration" w="fill" h={4} bg="#6698B8" />
     <Ellipse name="Sun decoration" w={32} h={32} bg="#FFCD65" />
-    <Text name="Edition" size={32} font="Montserrat" weight={700} color="#FFCD65">June 2026</Text>
+    <Text name="Edition" size={32} font="Montserrat" weight={700} color="#FFCD65">June 2027</Text>
   </Frame>
 </Frame>

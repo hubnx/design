@@ -10,9 +10,9 @@
     </Frame>
     <Rectangle name="Ornament rule?" w="fill" h={1} bg="#C4B6A4" />
     <Frame name="Ceremony details" w="fill" h="hug" flex="col" gap={5} items="center">
-      <Text name="Date and time" w="fill" textAlign="center" size={16} font="Playfair Display" weight={700} color="#1E3329">Saturday, September 19 · 4:00 pm</Text>
+      <Text name="Date and time" w="fill" textAlign="center" size={16} font="Playfair Display" weight={700} color="#1E3329">Saturday, September 18 · 4:00 pm</Text>
       <Text name="Venue" w="fill" textAlign="center" size={13} font="Lora" weight={500} color="#1E3329">Cedar Creek Conservatory · 902 River Road, Eugene</Text>
-      <Text name="RSVP" w="fill" textAlign="center" size={12} font="Lora" weight={600} color="#6E5238">Kindly reply by August 15 at claireanddaniel.example</Text>
+      <Text name="RSVP" w="fill" textAlign="center" size={12} font="Lora" weight={600} color="#6E5238">Kindly reply by August 14 at claireanddaniel.example</Text>
       <Text name="Reception note?" w="fill" textAlign="center" size={12} font="Lora" weight={400} italic color="#6E5238">Dinner and dancing to follow under the glasshouse</Text>
     </Frame>
   </Frame>

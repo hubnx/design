@@ -4,7 +4,7 @@
       <Ellipse name="Rider photo?" w={126} h={126} fills={[linearGradient([['#82BDB3', 0], ['#D6E0C4', 0.55], ['#FFE7B5', 1]], { transform: [[0.5, 0.5, 0], [-0.5, 0.5, 0.5]] })]} />
       <Frame name="Rider" w="fill" h="hug" flex="col" gap={4}>
         <Text name="Customer" w="fill" size={46} font="DM Sans" weight={700} color="#ABEFDB">Ellen Price</Text>
-        <Text name="Service and date" w="fill" size={32} font="DM Sans" weight={500} color="#D0E7DE">Full service · 8 December 2026</Text>
+        <Text name="Service and date" w="fill" size={32} font="DM Sans" weight={500} color="#D0E7DE">Full service · 8 April 2027</Text>
       </Frame>
     </Frame>
     <Frame name="Review" w="fill" h="fill" flex="col" justify="center" gap={36}>

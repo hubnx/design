@@ -2,7 +2,7 @@
   <Frame name="Hero ⇄" w="fill" h="fill" flex="row" gap={56} items="center">
     <Frame name="Details" w="fill" h="fill" flex="col" gap={24} justify="center">
       <Frame name="Date badge" w="hug" h="hug" flex="row" px={24} py={10} rounded={10} bg="#F6B73C">
-        <Text name="Event dates" size={28} font="DM Sans" weight={700} letterSpacing="6%" color="#141B34">JULY 18–19, 2026</Text>
+        <Text name="Event dates" size={28} font="DM Sans" weight={700} letterSpacing="6%" color="#141B34">JULY 17–18, 2027</Text>
       </Frame>
       <Text name="Title" w="fill" size={108} font="Montserrat" weight={900} lineHeight="96%" letterSpacing="-2%" color="#FFFDF7">Northside Jazz &amp; Food</Text>
       <Text name="Lineup?" w="fill" size={34} font="DM Sans" weight={500} lineHeight="135%" color="#D8E0F2">Twelve live bands, twenty local kitchens, and a shady lawn by the river.</Text>

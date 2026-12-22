@@ -31,7 +31,7 @@
     </Frame>
   </Frame>
   <Frame name="Deadline" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={20} rounded={18} bg="#381D2B">
-    <Text name="Closes" size={24} font="Inter" weight={600} color="#FFF8F1">Closes Sunday, 14 June at 8 pm</Text>
+    <Text name="Closes" size={24} font="Inter" weight={600} color="#FFF8F1">Closes Sunday, 13 June at 8 pm</Text>
     <Text name="Handle?" size={24} font="Montserrat" weight={800} color="#FFB703">@kilnandclay</Text>
   </Frame>
 </Frame>
