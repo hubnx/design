@@ -16,6 +16,7 @@ export { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serial
 export { blankPageNotice, readAsFig, type OpenableFile } from './open-file.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
+export type { TemplateTree } from './template-tree.ts'
 export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 /** An editor on an empty document, drawing with our own fonts and icons only. */

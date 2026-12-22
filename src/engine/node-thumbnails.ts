@@ -3,6 +3,7 @@ import { computeAllLayouts, installTextMeasurer } from '@open-pencil/core/layout
 import { installTextInkMeasurer, prepareGraphFonts } from '@open-pencil/core/text'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { useLocalFonts } from './node-fonts.ts'
+import { templateTree } from './template-tree.ts'
 import { loadTemplateIntoGraph } from './templates.ts'
 
 useLocalFonts()
@@ -13,7 +14,7 @@ installTextInkMeasurer((node) => renderer.measureTextInk(node))
 export async function renderTemplateThumbnail(source: string): Promise<Uint8Array> {
   const graph = new SceneGraph()
   const page = graph.getPages()[0]!
-  const roots = await loadTemplateIntoGraph(graph, page.id, source)
+  const roots = await loadTemplateIntoGraph(graph, page.id, templateTree(source))
   const root = graph.getNode(roots[0]!.id)!
   const ids = [root.id]
   const { changed, issues } = await prepareGraphFonts(graph, ids)

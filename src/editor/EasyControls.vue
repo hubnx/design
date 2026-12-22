@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { easySelection, isLocked, placeAt, viewportCentre } from '../engine/easy.ts'
+import { easySelection, isLocked, placeAt, putOnTop, viewportCentre } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
@@ -53,6 +53,7 @@ function addText(action: ToolAction) {
     const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
       const id = editor.createShape('TEXT', x, y, 0, 0, parentId)
       editor.updateNodeWithUndo(id, { x, y, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning })
+      putOnTop(editor, [id])
       editor.select([id])
       return id
     })
@@ -114,7 +115,7 @@ function runBarAction(request: BarAction) {
         </div>
       </div>
       <div v-else class="panel-body">
-        <EasySettings :key="[design, openPanel, openPanel !== 'Uploads' && selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
+        <EasySettings :key="[design, openPanel, openPanel === 'Uploads' ? editor.state.currentPageId : selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
       </div>
     </section>
   </div>
