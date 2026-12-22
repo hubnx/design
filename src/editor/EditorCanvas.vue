@@ -93,7 +93,7 @@ function fitRoom() {
   if (keyboardOpen && editor.state.editingTextId) canvasView?.type(room())
   else canvasView?.resize(room())
 }
-watch(() => [props.layout, props.view], fitRoom, { flush: 'post' })
+watch(() => [props.layout, props.view, props.editable], fitRoom, { flush: 'post' })
 watch(() => [editor.state.editingTextId, editor.state.sceneVersion], ([id]) => { if (keyboardOpen && id) fitRoom() }, { flush: 'post' })
 
 const stops: (() => void)[] = []
