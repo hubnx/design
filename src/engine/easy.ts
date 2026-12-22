@@ -61,11 +61,11 @@ export function viewportCentre(editor: Editor) {
   return editor.screenToCanvas(width / 2, height / 2)
 }
 
-/** Where a layer added at a point of the page goes: on top of the design there, outside its layout, or on the page. */
-export function placeAt(editor: Editor, point: { x: number; y: number }) {
+/** Where a layer added at a point of the page goes: on top of the design there, outside its layout, or on the page. `added` are layers that wait there for their place. */
+export function placeAt(editor: Editor, point: { x: number; y: number }, added: ReadonlySet<string> = new Set()) {
   const { graph, state: { currentPageId: page } } = editor
   let design: SceneNode | undefined
-  let layer = graph.hitTestDropTarget(point.x, point.y, new Set(), page) ?? undefined
+  let layer = graph.hitTestDropTarget(point.x, point.y, added, page) ?? undefined
   while (layer && layer.id !== page) {
     if (layer.type !== 'SECTION') design = layer
     layer = graph.getNode(layer.parentId ?? '')
@@ -77,7 +77,7 @@ export function placeAt(editor: Editor, point: { x: number; y: number }) {
 }
 
 /** Resolves once the design may change: a save, or a file being opened, holds it still for a moment. */
-function untilEditable(editor: Editor) {
+export function untilEditable(editor: Editor) {
   return new Promise<void>(resolve => {
     const stop = editor.onEditorEvent('document:read-only-changed', check)
     function check() {
@@ -99,12 +99,11 @@ async function readPicture(file: File) {
   return { bytes, width, height }
 }
 
-/** Adds a picture in the middle of the view, small enough to be seen whole, unless the page has changed meanwhile. */
-export async function addPicture(editor: Editor, file: File, signal?: AbortSignal) {
+/** Adds a picture round a point, or in the middle of the view, small enough to be seen whole, unless the page has changed meanwhile. */
+export async function addPicture(editor: Editor, file: File, signal?: AbortSignal, middle = viewportCentre(editor)) {
   if (editor.state.editingTextId) editor.commitTextEdit()
   const { graph, state } = editor
   const page = state.currentPageId
-  const middle = viewportCentre(editor)
   const picture = await readPicture(file)
   await untilEditable(editor)
   if (signal?.aborted || editor.graph !== graph || state.currentPageId !== page) return

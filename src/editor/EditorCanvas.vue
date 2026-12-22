@@ -5,12 +5,13 @@ import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engi
 import { combineAsVariants } from '../engine/designer.ts'
 import { isLocked, layerKeys, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
+import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, switchFocus } from './focus.ts'
 import type { EditorView } from './view.ts'
 
 const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
-const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string] }>()
+const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
@@ -62,13 +63,16 @@ function openLayer() {
   if (top) editor.select([top.id])
 }
 
-let stopEasyInput: (() => void) | undefined
+const stops: (() => void)[] = []
 onMounted(() => {
-  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, {
-    enabled: () => props.editable && !props.dialogOpen && props.view === 'easy', editText: props.editText,
-  })
+  if (!stage.value) return
+  const enabled = () => props.editable && !props.dialogOpen
+  stops.push(
+    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText }),
+    installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
+  )
 })
-onUnmounted(() => stopEasyInput?.())
+onUnmounted(() => { for (const stop of stops) stop() })
 </script>
 
 <template>
