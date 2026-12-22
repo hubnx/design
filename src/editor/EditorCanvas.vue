@@ -1,13 +1,16 @@
 <script setup lang="ts">
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
-import { onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { onMounted, onUnmounted, useTemplateRef, watchEffect } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { combineAsVariants } from '../engine/designer.ts'
 import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
+import { pageBeside } from '../engine/pages.ts'
 import { installEasyInput } from './easy-input.ts'
-import { focusSettings, switchFocus } from './focus.ts'
+import { focusSettings, leaveField, switchFocus } from './focus.ts'
+import type { EditorView } from './view.ts'
 
-const props = defineProps<{ dialogOpen: boolean; editable: boolean; editText: (id: string) => void }>()
-const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
+const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
+const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
@@ -15,33 +18,60 @@ useEditorKeyboard({
   active: () => !props.dialogOpen && !!editor.textEditor,
   ignore(event) {
     const target = event.target as Element | null
+    // Arrows nudge the artwork only from the canvas or the page itself; a focused control keeps them.
+    if (event.key?.startsWith('Arrow') && target && target.tagName !== 'CANVAS' && target.tagName !== 'BODY') return true
+    // They would move the layer of an open path unseen, and the path would take it back as it ends.
+    if (event.key?.startsWith('Arrow') && editor.state.nodeEditState) return true
     // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
     if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
-    // The engine listens on window in capture, before the panel or the bar can take Escape.
-    if (event.key === 'Escape' && target?.closest('.easy-panel, .easy-selection-bar')) return true
+    // The engine listens on window in capture, before a panel or the bar can take Escape.
+    if (event.key === 'Escape' && target?.closest('.easy-panel, .easy-selection-bar, #designer-properties')) return true
+    if (target?.tagName === 'SELECT' || target?.tagName === 'INPUT') return true
     // The engine binds the arrows apart from its shortcuts, so only this holds them back from locked layers.
-    return target?.tagName === 'SELECT' || (event.key.startsWith('Arrow') && skipLocked(editor))
+    return Boolean(event.key?.startsWith('Arrow')) && skipLocked(editor)
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
-    { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
+    // A Pencil stroke whose mouse is down is no step yet, and without one the engine's Undo and Redo keys do nothing.
+    { id: 'drop-stroke', keys: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'], run: () => editor.state.pencilState ? editor.undoAction() : false },
+    { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
+    // What a key does to the layer of an open path comes after the path, which would write over it. Delete is for its points.
+    { id: 'leave-path', keys: layerKeys.filter(key => !/^\d$|Delete|Backspace/.test(key)), run: () => { if (editor.state.nodeEditState) editor.exitNodeEditMode(true); return false } },
+    // The engine records a nudge after a pause. Pressed sooner, a key would come before it, and Undo would move the layer from where the key put it.
+    { id: 'skip-locked', keys: layerKeys, run: () => { editor.flushNudge(); return skipLocked(editor) } },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
     { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
+    { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
+    { id: 'page-after', keys: 'PageDown', view: true, run: () => turnPage(1) },
   ],
 })
+
+// The engine's Eyedropper reads only a layer's own lock, so nothing locked, or inside something locked, stays selected for it.
+watchEffect(() => {
+  void editor.state.sceneVersion
+  if (editor.state.activeTool === 'EYEDROPPER' && skipLocked(editor)) editor.clearSelection()
+})
+
+function turnPage(step: 1 | -1) {
+  const page = pageBeside(editor, step)
+  if (page) emit('page', page)
+}
 
 // The engine's Enter selects every child, locked and hidden ones too, which Tab can't narrow to one.
 function openLayer() {
   const { selectedIds, penState, nodeEditState, currentPageId } = editor.state
   if (penState || nodeEditState) return false
+  const node = editor.getSelectedNode()
+  if (node && isLocked(editor, node.id)) return
+  // With a tool that draws, the next click in the text or path this opens would draw.
+  if (node) editor.setTool('SELECT')
+  if (props.view !== 'easy') return false
   const open = (id: string) => layersOf(editor, id).filter(child => child.visible && !isLocked(editor, child.id))
   if (selectedIds.size > 1) {
     const inside = [...selectedIds].filter(id => !isLocked(editor, id)).flatMap(open)
     if (inside.length) editor.select(inside.map(child => child.id))
     return
   }
-  const node = editor.getSelectedNode()
-  if (node && isLocked(editor, node.id)) return
   if (node && !node.childIds.length) return node.type === 'TEXT' || node.type === 'VECTOR' ? false : focusSettings()
   const top = open(node?.id ?? currentPageId).at(-1)
   if (top) editor.select([top.id])
@@ -49,13 +79,15 @@ function openLayer() {
 
 let stopEasyInput: (() => void) | undefined
 onMounted(() => {
-  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, { enabled: () => props.editable && !props.dialogOpen, editText: props.editText })
+  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, {
+    enabled: () => props.editable && !props.dialogOpen && props.view === 'easy', editText: props.editText,
+  })
 })
 onUnmounted(() => stopEasyInput?.())
 </script>
 
 <template>
-  <div ref="stage" class="canvas-stage">
+  <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField">
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
       <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>

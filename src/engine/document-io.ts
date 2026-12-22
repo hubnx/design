@@ -1,5 +1,7 @@
 import type { Editor } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
+import Matrix from '@open-pencil/scene-graph/matrix'
 import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
@@ -55,16 +57,63 @@ export function keepOpenText(editor: Editor) {
   if (fromElsewhere) editor.runTextEditStep(() => {})
 }
 
-/** Ends typing, nudges and paths on the design they were made in, or throws while a path can't be kept. With none in progress it changes nothing. */
+/** Where the canvas puts a finished stroke: the innermost frame under its start that holds all of it, or the page. The engine doesn't export its rule. */
+function strokeParent(editor: Editor, points: readonly { x: number; y: number }[]) {
+  const { graph, state: { currentPageId } } = editor
+  let layer = graph.hitTestDropTarget(points[0]!.x, points[0]!.y, new Set(), currentPageId) ?? undefined
+  while (layer && layer.id !== currentPageId) {
+    const toLayer = !['GROUP', 'BOOLEAN_OPERATION', 'COMPONENT_SET'].includes(layer.type) && editor.acceptsChildren(layer.id) &&
+      Matrix.invert(getWorldMatrix(layer, graph))
+    const { width, height } = layer
+    if (toLayer && points.every(point => {
+      const { x, y } = Matrix.mapPoint(toLayer, point)
+      return x >= 0 && y >= 0 && x <= width && y <= height
+    })) return layer.id
+    layer = graph.getNode(layer.parentId ?? '')
+  }
+  return currentPageId
+}
+
+/** Leaves a path that Undo opened again, and nobody has changed since, by Redo: a step of its own would cost all that Redo still holds. True when no path is left open. */
+function leaveByRedo(editor: Editor) {
+  const leaving = editor.state.penState ? 'Draw path' : editor.state.nodeEditState && !hasOpenPath(editor) ? 'Leave path' : null
+  if (leaving && editor.undo.redoLabel === leaving) editor.undo.redo()
+  return !editor.state.penState && !editor.state.nodeEditState
+}
+
+/** Ends typing, nudges, strokes and paths on the design and page they were made in, or throws while a path can't be kept. With none in progress it changes nothing. */
 export function endEdits(editor: Editor) {
+  leaveByRedo(editor)
   const changed = hasOpenPath(editor)
   keepOpenPath(editor)
-  const { penState, nodeEditState, editingTextId } = editor.state
+  const { penState, nodeEditState, pencilState, editingTextId, activeTool } = editor.state
   if (penState) editor.penCommit(false)
+  if (pencilState) editor.pencilCommit(strokeParent(editor, pencilState.points))
   // A path just kept is put back as its layer has it: keeping it once more would add an Undo step for its last digits.
   if (nodeEditState) editor.exitNodeEditMode(!changed, { release: true })
   if (editingTextId) editor.commitTextEdit()
+  // A connector waiting for its second click has no end to keep: it goes with its tool, which is then taken up again.
+  if (activeTool === 'CONNECTOR') { editor.setTool('SELECT'); editor.setTool(activeTool) }
   editor.flushNudge()
+}
+
+/**
+ * Whatever ends a path or a stroke ends it as endEdits does: a tool's key, Enter, Escape or a click beside the path. The
+ * engine alone drops a Pencil stroke whose mouse is down, also for the hand that Space holds, and leaves a path that Undo
+ * opened again with a step of its own.
+ */
+export function guardEdits(editor: Editor) {
+  const { setTool, penCommit, exitNodeEditMode } = editor
+  editor.setTool = (tool, options) => {
+    const { activeTool, nodeEditState, pencilState, penState } = editor.state
+    // The pen goes on with a path being drawn or edited, Move with one being edited, and a tool only held with either.
+    const leavesPath = !options?.held && tool !== 'PEN' && (penState || (nodeEditState && tool !== 'SELECT'))
+    if (leavesPath || (pencilState && tool !== activeTool)) endEdits(editor)
+    setTool(tool, options)
+  }
+  editor.penCommit = (closed) => { if (closed || !leaveByRedo(editor)) penCommit(closed) }
+  editor.exitNodeEditMode = (commit, options) => { if (!commit || !leaveByRedo(editor)) exitNodeEditMode(commit, options) }
+  return () => { Object.assign(editor, { setTool, penCommit, exitNodeEditMode }) }
 }
 
 export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuffer, options: OpenOptions = {}): Promise<boolean> {

@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { endEdits, guardEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
+import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
+import DesignerControls from './DesignerControls.vue'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
 import { parseEditorLaunch } from './route.ts'
+import { createViewController } from './view.ts'
 import './easy.css'
 
 const launch = parseEditorLaunch()
@@ -19,6 +23,17 @@ const initialTemplate = launch.kind === 'template' ? getTemplate(launch.template
 const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?.title ?? 'Untitled'
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
 const storage = createAutosaveController(editor, { initialTitle, initialJob })
+const view = createViewController()
+// Neither view shows the other's controls, so nothing begun in one goes on in the other.
+watch(() => view.effective, (next) => {
+  try { endEdits(editor) } catch (error) { console.error('design.view.edit_left_open', error) }
+  if (next === 'easy') editor.setTool('SELECT')
+})
+const easyControls = useTemplateRef<InstanceType<typeof EasyControls>>('easyControls')
+const designerLeft = useTemplateRef<HTMLElement>('designerLeft')
+const designerToolbar = useTemplateRef<HTMLElement>('designerToolbar')
+const designerRight = useTemplateRef<HTMLElement>('designerRight')
+const editText = (id: string) => easyControls.value?.editText(id)
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
@@ -57,10 +72,23 @@ const canUndo = computed(() => pendingText.value || history.value.canUndo)
 const canRedo = computed(() => !pendingText.value && history.value.canRedo)
 const undoStep = computed(() => pendingText.value ? 'Edit text' : history.value.undo)
 
+const missedPage = ref('')
+async function showPage(id: string) {
+  missedPage.value = ''
+  try { await openPage(editor, id) } catch (error) {
+    console.error('design.page.show_failed', error)
+    missedPage.value = id
+  }
+}
+
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
-const stopHistory = editor.onEditorEvent('history:changed', onHistoryEvent)
-const stopGraph = editor.onEditorEvent('graph:replaced', onHistoryEvent)
-onUnmounted(() => { storage.dispose(); stopHistory(); stopGraph(); editor.dispose() })
+const stops = [
+  showHistoryPages(editor),
+  guardEdits(editor),
+  editor.onEditorEvent('history:changed', onHistoryEvent),
+  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; onHistoryEvent() }),
+]
+onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
 
 const undoHint = computed(() => (canUndo.value ? (undoStep.value ? `Undo ${undoStep.value}` : 'Undo') : 'Nothing to undo'))
 const redoHint = computed(() => (canRedo.value ? (history.value.redo ? `Redo ${history.value.redo}` : 'Redo') : 'Nothing to redo'))
@@ -149,7 +177,18 @@ async function openTemplate(id: string) {
       <a class="brand" href="/">hubnx Design</a>
     </div>
     <div id="toolbar">
-      <div class="toolbar-group" role="group" aria-label="History">
+      <div class="toolbar-group toolbar-file">
+        <FileControls :storage="storage" :canvas-ready="canvasReady" />
+        <div v-if="view.canChoose" class="view-choice" role="group" aria-label="Editor view">
+          <button v-for="option in (['easy', 'designer'] as const)" :key="option" type="button"
+            class="choice-segment" :class="{ selected: view.effective === option }"
+            :aria-pressed="view.effective === option" @click="view.choose(option)">
+            <svg v-if="view.effective === option" class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+            <span>{{ option === 'easy' ? 'Easy' : 'Designer' }}</span>
+          </button>
+        </div>
+      </div>
+      <div class="toolbar-group toolbar-history" role="group" aria-label="History">
         <button type="button" class="icon-button" :disabled="!canUndo" :aria-label="canUndo ? undoHint : 'Undo'"
           :aria-description="canUndo ? undefined : 'Nothing to undo'" :title="undoHint"
           aria-keyshortcuts="Control+Z Meta+Z" @click="runHistory('undo')">
@@ -166,8 +205,7 @@ async function openTemplate(id: string) {
           <button type="button" class="button-quiet" @click="runHistory(historyError.action)">Retry</button>
         </span>
       </div>
-      <div class="toolbar-group">
-        <FileControls :storage="storage" :canvas-ready="canvasReady" />
+      <div class="toolbar-group toolbar-actions">
         <button type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
@@ -178,13 +216,23 @@ async function openTemplate(id: string) {
     <span>{{ activeFailure.message }}</span>
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
   </div>
-  <main class="editor-main">
-    <EasyControls v-slot="{ editText }" :canvas-ready="editable">
-      <div id="canvas">
-        <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :edit-text="editText" @ready="onReady" @download="openDownload" @failed="showFailure" />
-      </div>
-    </EasyControls>
-    <div id="right-panel"></div>
+  <div v-if="missedPage" class="shell-alert" role="alert">
+    <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
+    <span>Couldn’t show that page.</span>
+    <button type="button" class="button-secondary" @click="showPage(missedPage)">Retry</button>
+    <button type="button" class="button-quiet" @click="missedPage = ''">Dismiss</button>
+  </div>
+  <main class="editor-main" :data-view="view.effective">
+    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
+    <div ref="designerLeft" id="designer-left" class="designer-host"></div>
+    <div id="canvas">
+      <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :edit-text="editText" @ready="onReady" @download="openDownload" @page="showPage" @failed="showFailure" />
+    </div>
+    <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
+    <div ref="designerRight" id="right-panel"></div>
+    <DesignerControls v-if="view.effective === 'designer' && designerLeft && designerToolbar && designerRight"
+      :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight"
+      :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>
 </template>

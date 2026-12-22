@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   redoLabel: null as string | null,
 }))
 
+// The shell puts its own Undo over the editor's, so the tests watch the engine's from here.
+const engineUndo = vi.hoisted(() => vi.fn())
 const editor = vi.hoisted(() => ({
   state: null as unknown as {
     activeTool: string
@@ -28,9 +30,13 @@ const editor = vi.hoisted(() => ({
     nodeEditState: null
     penState: null
     pencilState: null
+    hostRestrictions: { readOnly: boolean }
   },
   graph: { closest: () => undefined },
+  runTextEditStep: (change: () => void) => change(),
+  flushNudge: () => {},
   undo: {
+    settle: () => {},
     get canUndo() { return state.canUndo },
     get canRedo() { return state.canRedo },
     peekUndo: () => (state.undoLabel ? { label: state.undoLabel } : undefined),
@@ -46,7 +52,7 @@ const editor = vi.hoisted(() => ({
   zoomToFit: vi.fn(),
   setReadOnly: vi.fn(),
   dispose: vi.fn(),
-  undoAction: vi.fn(),
+  undoAction: engineUndo,
   redoAction: vi.fn(),
   setTool: vi.fn((tool: string) => { editor.state.activeTool = tool }),
   startTextEditing: vi.fn((id: string) => { editor.state.editingTextId = id }),
@@ -67,6 +73,7 @@ editor.state = reactive({
   nodeEditState: null,
   penState: null,
   pencilState: null,
+  hostRestrictions: { readOnly: false },
 })
 
 vi.mock('../engine/index.ts', () => ({
@@ -371,11 +378,11 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   expect(undoButton()['aria-label']).toBe('Undo Edit text')
 
   ;(undoButton().onClick as () => void)()
-  expect(editor.undoAction).toHaveBeenCalledTimes(1)
+  expect(engineUndo).toHaveBeenCalledTimes(1)
 
   // Failed undo logs a named event and offers inline Retry.
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-  editor.undoAction.mockImplementationOnce(() => { throw new Error('boom') })
+  engineUndo.mockImplementationOnce(() => { throw new Error('boom') })
   ;(undoButton().onClick as () => void)()
   await nextTick()
 
@@ -384,7 +391,7 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   expect(textContent(alert)).toContain('Couldn’t undo that step.')
   const retry = findAll(alert, (node) => node.tag === 'button' && textContent(node) === 'Retry')[0]!
   ;(retry.onClick as () => void)()
-  expect(editor.undoAction).toHaveBeenCalledTimes(3)
+  expect(engineUndo).toHaveBeenCalledTimes(3)
 
   app.unmount()
   expect(state.listeners.get('history:changed')?.size ?? 0).toBe(0)
@@ -480,7 +487,7 @@ test('Easy Text panel opens on press, activates the engine Text tool and keeps D
   click(addText, 1)
   await nextTick()
 
-  expect(editor.setTool).toHaveBeenCalledWith('TEXT')
+  expect(editor.state.activeTool).toBe('TEXT')
   expect(findAll(root, (node) => node.class === 'button-main')).toHaveLength(1)
 
   const close = findAll(root, (node) => node.tag === 'button' && node['aria-label'] === 'Close Text panel')[0]!
@@ -690,7 +697,7 @@ test('a slow upload shows Cancel, then progress at five seconds, and Cancel stop
 
 test('Escape inside a tool panel or the selection bar bypasses canvas deselection', async () => {
   const { ignore } = await mountWithText()
-  for (const place of ['.easy-panel', '.easy-selection-bar']) {
+  for (const place of ['.easy-panel', '.easy-selection-bar', '#designer-properties']) {
     const target = { closest: (selector: string) => selector.split(', ').includes(place) }
     expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
   }
