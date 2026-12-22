@@ -15,6 +15,7 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
   sits inside a layer that does, since hiding a parent hides all it holds. Decoration, kickers and taglines go first,
   then second pictures, then the main picture (reviews of parts 9–13, 2026-12-20: 15 templates dropped a fact first).
 - **Fonts: OFL only, served from design.hubnx.com.** The set is below. No font from an outside server at run time.
+- **Templates and slide themes are ours, under CC0-1.0**: anyone may use, change and sell what they make from them, with no credit asked, as the terms page says (decided by design 12-21; a standard published text, not a custom one). Fonts stay OFL-1.1 and the code AGPL-3.0.
 - **Pictures: our own, or CC0, each credited on `/licenses/`.** Picture slots ship as a shape with a soft gradient,
   which says "put your photo here" without a stock photo. Not Pexels or Unsplash: their licences forbid redistribution
   as part of another service (plan › Not doing).
