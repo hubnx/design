@@ -3,7 +3,7 @@ import type { Job } from '../jobs.ts'
 import type { listTemplates } from '../templates/catalogue.ts'
 import { thumbnailUrl } from '../templates/paths.ts'
 
-type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadSource'>
+type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadTree'>
 
 const steps: Record<Job['slug'], [string, string, string]> = {
   'instagram-post': [

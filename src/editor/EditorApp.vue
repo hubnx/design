@@ -100,7 +100,7 @@ async function openTemplate(id: string) {
   const template = getTemplate(id)
   if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link or choose another template.' }; return }
   try {
-    await loadTemplateIntoGraph(graph, page.id, await template.loadSource())
+    await loadTemplateIntoGraph(graph, page.id, await template.loadTree())
     editor.zoomToFit()
     storage.markReady({ title: template.title, job: template.job })
   } catch (error) {

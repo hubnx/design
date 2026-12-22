@@ -15,6 +15,7 @@ export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, t
 export { openFigBytes, serializeDocument } from './document-io.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
+export type { TemplateTree } from './template-tree.ts'
 export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 /** An editor on an empty document, drawing with our own fonts and icons only. */
