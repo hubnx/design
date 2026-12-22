@@ -1,5 +1,6 @@
 import type { Editor } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { vectorNetworksEqual } from '@open-pencil/scene-graph/vector-network'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
 
@@ -14,6 +15,18 @@ interface OpenOptions {
   /** Asked right before the swap: false leaves the open design. */
   wanted?: () => boolean
   deferRelease?: (graph: Editor['graph'], release: () => void) => void
+}
+
+/** Whether a path being drawn or edited holds something the document doesn't yet. One point alone draws nothing. */
+export function hasOpenPath(editor: Editor) {
+  const { penState, nodeEditState } = editor.state
+  return (penState?.vertices.length ?? 0) > 1 || Boolean(nodeEditState && !vectorNetworksEqual(nodeEditState, nodeEditState.origAbsNetwork))
+}
+
+/** Puts it in the document. A path being edited stays open for more. */
+export function keepOpenPath(editor: Editor) {
+  if (editor.state.penState) editor.penCommit(false)
+  if (editor.state.nodeEditState) editor.commitNodeEditChanges()
 }
 
 /** Ends typing, nudges and paths on the design they were made in. With none in progress it changes nothing. */
