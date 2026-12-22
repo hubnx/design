@@ -2,15 +2,17 @@
 import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import type { AutosaveController } from './autosave.ts'
 
-const props = defineProps<{ storage: AutosaveController }>()
+const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 
 const disabled = computed(() => props.storage.state.phase !== 'ready')
+// A design that wasn't found, or a template that didn't load, leaves a person's own file to open.
+const cannotOpen = computed(() => !props.canvasReady || props.storage.state.phase === 'loading')
 const alerts = computed(() => {
   const { saveError, error, errorKind } = props.storage.state
   const alerts = []
   if (saveError) alerts.push({ kind: 'save', message: saveError })
-  if (error && errorKind !== 'load') alerts.push({ kind: errorKind, message: error })
+  if (error) alerts.push({ kind: errorKind, message: error })
   return alerts
 })
 
@@ -57,7 +59,7 @@ onUnmounted(() => {
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ alert.message }}</span>
       <button v-if="alert.kind === 'open'" type="button" class="button-quiet" @click="pickFile">Open</button>
-      <button v-else-if="alert.kind === 'export'" type="button" class="button-quiet" @click="storage.saveAsFile()">Retry</button>
+      <button v-else-if="alert.kind === 'export'" type="button" class="button-quiet" @click="storage.retryExport()">Retry</button>
       <button v-else type="button" class="button-quiet" @click="storage.saveNow()">Retry</button>
     </span>
     <span v-if="storage.state.notice" class="notice-group" role="status">
@@ -67,8 +69,8 @@ onUnmounted(() => {
       </span>
       <button type="button" class="button-quiet" @click="storage.dismissNotice()">Dismiss</button>
     </span>
-    <input ref="fileInput" type="file" accept=".fig" :disabled="disabled" hidden @change="onFileChange">
-    <button type="button" class="button-secondary" :disabled="disabled" @click="pickFile">Open</button>
+    <input ref="fileInput" type="file" accept=".fig" :disabled="cannotOpen" hidden @change="onFileChange">
+    <button type="button" class="button-secondary" :disabled="cannotOpen" @click="pickFile">Open</button>
     <button type="button" class="button-secondary" :disabled="disabled" @click="storage.saveAsFile()">Save as file</button>
   </div>
 </template>

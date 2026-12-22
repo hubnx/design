@@ -20,7 +20,7 @@ function findAll(root: Node, predicate: (node: Node) => boolean): Node[] {
   return out
 }
 
-function mountControls(storage: AutosaveController) {
+function mountControls(storage: AutosaveController, canvasReady = true) {
   const listeners = new Map<string, Set<EventListener>>()
   const win = {
     addEventListener(type: string, fn: EventListener) { (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn) },
@@ -56,7 +56,7 @@ function mountControls(storage: AutosaveController) {
       return parent.children[parent.children.indexOf(node) + 1] ?? null
     },
   })
-  const app = renderer.createApp(FileControls, { storage })
+  const app = renderer.createApp(FileControls, { storage, canvasReady })
   app.mount(root)
   return {
     app,
@@ -77,7 +77,7 @@ afterEach(() => {
 
 test('FileControls edits the title, shows status and errors with Retry, opens/saves files and handles Ctrl/Cmd+S', async () => {
   const state = reactive<AutosaveState>({
-    phase: 'ready', saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, error: null, errorKind: null,
+    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, error: null, errorKind: null,
   })
   const storage = {
     state,
@@ -86,6 +86,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
     saveNow: vi.fn(async () => {}),
     openFile: vi.fn(async () => true),
     saveAsFile: vi.fn(async () => true),
+    retryExport: vi.fn(async () => true),
     dismissNotice: vi.fn(() => { state.notice = null }),
   } as unknown as AutosaveController
 
@@ -123,6 +124,10 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   const retry = findAll(alert, (n) => n.tag === 'button' && textContent(n) === 'Retry')[0]!
   ;(retry.onClick as () => void)()
   expect(storage.saveNow).toHaveBeenCalledTimes(1)
+  const retryFile = findAll(alerts[1]!, (n) => n.tag === 'button' && textContent(n) === 'Retry')[0]!
+  ;(retryFile.onClick as () => void)()
+  expect(storage.retryExport).toHaveBeenCalledTimes(1)
+  expect(storage.saveAsFile).not.toHaveBeenCalled()
 
   // Conflict notice shows words and Dismiss.
   state.notice = 'Saved as “Flyer (copy)” because another tab updated the original.'
@@ -150,4 +155,19 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   // Unmount removes keydown listener.
   app.unmount()
   expect(keydownCount()).toBe(0)
+})
+
+test.each([
+  { phase: 'loading', canvasReady: true, enabled: [] },
+  { phase: 'failed', canvasReady: true, enabled: ['file', 'Open'] },
+  { phase: 'failed', canvasReady: false, enabled: [] },
+  { phase: 'ready', canvasReady: true, enabled: ['Design title', 'file', 'Open', 'Save as file'] },
+] as const)('$phase with the canvas ready $canvasReady offers $enabled', ({ phase, canvasReady, enabled }) => {
+  const state = reactive<AutosaveState>({
+    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, error: null, errorKind: null,
+  })
+  const { app, root } = mountControls({ state } as AutosaveController, canvasReady)
+  const controls = findAll(root, (n) => n.tag === 'button' || n.tag === 'input').filter((n) => !n.disabled)
+  expect(controls.map((n) => n.type === 'file' ? 'file' : n['aria-label'] ?? textContent(n))).toEqual(enabled)
+  app.unmount()
 })

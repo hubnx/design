@@ -41,6 +41,7 @@ const editor = vi.hoisted(() => ({
     return () => set.delete(listener)
   }),
   zoomToFit: vi.fn(),
+  setReadOnly: vi.fn(),
   dispose: vi.fn(),
   undoAction: vi.fn(),
   redoAction: vi.fn(),
@@ -197,7 +198,7 @@ test.each([
   expect(load).toHaveBeenCalledTimes(renders)
   if (error) {
     expect(editor.zoomToFit).not.toHaveBeenCalled()
-    expect(message()).toContain('Changes aren’t being saved')
+    expect(message()).toContain('open a file')
   }
 })
 
@@ -220,13 +221,37 @@ test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait
     const group = findAll(root, node => node['aria-label'] === 'File')[0]!
     return findAll(group, node => node.tag === 'button' || node.tag === 'input').map(node => node.disabled)
   }
+  click(findAll(root, node => node.tag === 'button' && node.title === 'Text')[0]!)
+  await nextTick()
+  const addText = findAll(root, node => node.tag === 'button' && textContent(node).trim() === 'Add text')[0]!
   const initial = disabled()
   ready()
   await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 10_000 })
   expect(disabled()).toEqual([true, true, true, true])
   expect(initial).toEqual([true, true, true, true])
+  expect(addText.disabled).toBe(true)
+  expect(editor.setReadOnly.mock.lastCall).toEqual([true])
   pending.resolve()
   await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
+  expect(addText.disabled).toBe(false)
+  expect(editor.setReadOnly.mock.lastCall).toEqual([false])
+})
+
+test('opening a file after a template failed puts its alert away', async () => {
+  resetFixture()
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { app, ready, root, error } = mount('?template=flyer/missing')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  await nextTick()
+  expect(error()).toContain('Template not found')
+  openFigBytes.mockResolvedValueOnce(true)
+  const input = findAll(root, node => node.tag === 'input' && node.type === 'file')[0]!
+  const file = { name: 'Mine.fig', arrayBuffer: async () => new ArrayBuffer(1) }
+  ;(input.onChange as (event: unknown) => void)({ target: { files: [file], value: 'Mine.fig' } })
+  const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
+  await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
+  expect(error()).toBe('')
 })
 
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
@@ -334,8 +359,10 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
   expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
 })
 
-async function mountWithText() {
-  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+// Loaded with the file, outside any test's time limit: on a busy Mac the engine alone takes most of a minute.
+const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+
+async function mountWithText(search = '') {
   const design = engine.createDesignEditor()
   const { editor, page } = design
   // Initialise the engine's text editor without a drawing surface in Node.
@@ -344,7 +371,7 @@ async function mountWithText() {
   editor.removeCanvasRenderer(renderer)
   vi.mocked(createDesignEditor).mockReturnValueOnce(design)
   vi.mocked(useEditor).mockReturnValue(editor)
-  const { app, root, ready, error } = mount('')
+  const { app, root, ready, error } = mount(search)
   onTestFinished(() => { app.unmount(); vi.mocked(useEditor).mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
   ready()
   const button = (label: string) => findAll(root, node => node.tag === 'button' &&
@@ -413,6 +440,19 @@ test('Escape inside the text panel bypasses canvas deselection', async () => {
   const target = { closest: (selector: string) => selector === '#easy-text-panel' }
   expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
   expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
+})
+
+test('a click on text edits nothing while the saved design is loading', async () => {
+  vi.stubGlobal('indexedDB', { open: () => ({}) }) // browser storage that never answers
+  const { editor, page, root } = await mountWithText('?doc=slow')
+  vi.spyOn(editor, 'hitTestAtPoint').mockReturnValue(editor.graph.createNode('TEXT', page.id))
+  const start = vi.spyOn(editor, 'startTextEditing')
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    (stage[type] as (event: Partial<MouseEvent>) => void)({ button: 0, clientX: 10, clientY: 10 })
+  }
+  expect(start).not.toHaveBeenCalled()
+  expect(() => editor.createShape('TEXT', 0, 0, 10, 10)).toThrow(/read-only/)
 })
 
 test('canvas text errors use the selection bar log, message and Retry', async () => {

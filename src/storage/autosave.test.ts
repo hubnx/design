@@ -30,6 +30,7 @@ function makeFakeEditor(name = 'Untitled') {
     },
     replaceGraph(next: unknown) { editor.graph = next as typeof editor.graph; state.sceneVersion++ },
     releaseGraphResources: vi.fn(),
+    setReadOnly: vi.fn(),
     zoomToFit: vi.fn(),
   }
   return editor as unknown as ReturnType<typeof makeEditor>
@@ -153,8 +154,7 @@ describe('loss-proof saving, Open and Save as file', () => {
 
     // Case 1: corrupt stored design
     expect(await controller.restore('corrupt')).toBe(false)
-    expect(controller.state.errorKind).toBe('load')
-    expect(controller.state.error).toMatch(/autosave is off/i)
+    expect(controller.state.loadError).toMatch(/autosave is off/i)
 
     // Try every trigger that could possibly start a save: edits, timers, pagehide, visibilitychange, saveNow.
     editor.state.sceneVersion++
@@ -170,7 +170,7 @@ describe('loss-proof saving, Open and Save as file', () => {
 
     // Case 2: missing stored design
     expect(await controller.restore('missing')).toBe(false)
-    expect(controller.state.error).toMatch(/wasn’t found/i)
+    expect(controller.state.loadError).toMatch(/wasn’t found/i)
     editor.state.sceneVersion++
     await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_WAIT_MS)
     await controller.saveNow()
@@ -783,4 +783,155 @@ test.each([true, false, 'rejected'])('persistent storage is requested once after
 test('privacy explains inactivity eviction and the lasting file copy', () => {
   const privacy = readFileSync('privacy/index.html', 'utf8')
   expect(privacy).toMatch(/unused.*Safari.*7 days.*<em>Save as file<\/em>.*copy/)
+})
+
+test('the canvas takes no edits until a design is ready', async () => {
+  stubBrowserWindow('?doc=saved')
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  await store.save({ id: 'saved', name: 'Saved', job: null, bytes: await serializeDocument(makeEditor()), expectedRevision: 0 })
+  const editor = makeEditor()
+  const controller = createAutosaveController(editor, { store })
+  const addText = () => editor.createShape('TEXT', 0, 0, 10, 10)
+  expect(addText).toThrow(/read-only/)
+  expect(await controller.restore('missing')).toBe(false)
+  expect(addText).toThrow(/read-only/)
+  const load = store.load
+  vi.spyOn(store, 'load').mockImplementationOnce(id => { expect(addText).toThrow(/read-only/); return load(id) })
+  expect(await controller.restore('saved')).toBe(true)
+  expect(addText).not.toThrow()
+  controller.dispose()
+})
+
+test('a design that wasn’t found leaves Open working, and the file starts a design of its own', async () => {
+  const { url } = stubBrowserWindow('?doc=broken')
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  await store.save({ id: 'broken', name: 'Precious', job: null, bytes: new Uint8Array([9]), expectedRevision: 0 })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const editor = makeEditor()
+  const controller = createAutosaveController(editor, { store, createId: () => 'mine' })
+  await controller.restore('broken')
+  const reason = controller.state.loadError
+
+  // A file that can't be read leaves the first reason standing beside its own.
+  expect(await controller.openFile(fileFromBytes('Bad.fig', new Uint8Array([1])))).toBe(false)
+  expect(controller.state).toMatchObject({ phase: 'failed', loadError: reason, errorKind: 'open' })
+
+  const opening = controller.openFile(fileFromBytes('Mine.fig', await serializeDocument(makeEditor())))
+  expect(controller.state.phase).toBe('loading')
+  expect(await controller.openFile(fileFromBytes('Second.fig', new Uint8Array([1])))).toBe(false)
+  expect(await opening).toBe(true)
+  expect(controller.state).toMatchObject({ phase: 'ready', status: 'saved', id: 'mine', title: 'Mine', loadError: null, error: null })
+  expect(url()).toBe('/editor/?doc=mine')
+  expect([...(await store.load('broken'))!.bytes]).toEqual([9])
+  editor.createShape('TEXT', 0, 0, 10, 10)
+  await controller.flush()
+  expect((await store.load('mine'))?.meta.revision).toBe(2)
+  controller.dispose()
+})
+
+test.each((['dispose', 'markFailed'] as const).flatMap(stop => (['queue', 'read', 'parse', 'last save'] as const).map(at => ({ stop, at }))))(
+  '$stop during the $at of an Open swaps and writes nothing more', async ({ stop, at }) => {
+    const { editor, controller, store, replaceState } = readyDesign()
+    await controller.saveNow()
+    const bytes = await serializeDocument(makeEditor())
+    const original = editor.graph
+    const { meta } = (await store.load('first'))!
+    const save = vi.spyOn(store, 'save').mockImplementation(async () => { controller[stop](); return { status: 'saved', meta } })
+    const open = engine.openFigBytes
+    vi.spyOn(engine, 'openFigBytes').mockImplementation((...args) => {
+      const opening = open(...args)
+      if (at === 'parse') controller[stop]()
+      return opening
+    })
+    replaceState.mockClear()
+    const opening = controller.openFile({ name: 'Next.fig', async arrayBuffer() {
+      if (at === 'read') controller[stop]()
+      if (at === 'last save') controller.setTitle('Edited while reading')
+      return new Uint8Array(bytes).buffer
+    } })
+    if (at === 'queue') controller[stop]()
+    expect(await opening).toBe(false)
+    expect(editor.graph).toBe(original)
+    expect(save).toHaveBeenCalledTimes(at === 'last save' ? 1 : 0)
+    expect(replaceState).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+
+test('Retry after a failed address update sets it before saying Saved', async () => {
+  const { controller, replaceState, url, store } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await controller.saveNow()
+  replaceState.mockImplementationOnce(() => { throw new Error('SecurityError') })
+  expect(await controller.openFile(fileFromBytes('Next.fig', await serializeDocument(makeEditor())))).toBe(false)
+  expect(url()).toBe('/editor/?doc=first')
+  expect(controller.state).toMatchObject({ id: 'second', status: 'error', saveError: expect.any(String) })
+  await controller.saveNow()
+  expect(url()).toBe('/editor/?doc=second')
+  expect(controller.state).toMatchObject({ id: 'second', status: 'saved', saveError: null })
+  expect(await store.load('third')).toBeNull()
+  controller.dispose()
+})
+
+test('a text edit that can’t finish keeps the design open and doesn’t blame the file', async () => {
+  const { editor, controller } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const original = editor.graph
+  vi.spyOn(editor, 'flushNudge').mockImplementationOnce(() => { throw new Error('Commit failed') })
+  expect(await controller.openFile(fileFromBytes('Good.fig', await serializeDocument(makeEditor())))).toBe(false)
+  expect(editor.graph).toBe(original)
+  expect(controller.state).toMatchObject({ phase: 'ready', errorKind: 'open' })
+  expect(controller.state.error).toMatch(/edit in progress/)
+  expect(controller.state.error).not.toMatch(/valid \.fig/)
+  controller.dispose()
+})
+
+test('Retry of a failed export writes the design it was asked for, with every page, after another opened', async () => {
+  const { controller, editor } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const source = makeEditor()
+  source.graph.createNode('TEXT', source.state.currentPageId, { text: 'Chosen' })
+  source.graph.createNode('TEXT', source.graph.addPage('Other page').id, { text: 'Also chosen' })
+  await controller.openFile(fileFromBytes('Chosen.fig', await serializeDocument(source)))
+  const chosen = editor.graph
+  const release = vi.spyOn(editor, 'releaseGraphResources')
+  const picker = deferred()
+  const write = vi.fn(async (_: Uint8Array) => {})
+  const names: unknown[] = []
+  window.showSaveFilePicker = async options => {
+    names.push(options?.suggestedName)
+    await picker.promise
+    return { createWritable: async () => ({ write, close: async () => {} }) }
+  }
+  const saving = controller.saveAsFile()
+  await controller.openFile(fileFromBytes('Other.fig', await serializeDocument(makeEditor())))
+  write.mockRejectedValueOnce(new Error('Disk full'))
+  picker.resolve()
+  expect(await saving).toBe(false)
+  expect(controller.state.error).toContain('“Chosen”')
+  expect(release).not.toHaveBeenCalledWith(chosen)
+
+  expect(await controller.retryExport()).toBe(true)
+  expect(names).toEqual(['Chosen.fig', 'Chosen.fig'])
+  const exported = makeEditor()
+  await engine.openFigBytes(exported, write.mock.calls.at(-1)![0])
+  expect([...exported.graph.nodes.values()].some(node => node.text === 'Chosen')).toBe(true)
+  expect(exported.graph.getPages()).toHaveLength(2)
+  expect(controller.state.error).toBeNull()
+  expect(release).toHaveBeenCalledWith(chosen)
+  controller.dispose()
+})
+
+test('Retry of a failed export writes the open design as it is now', async () => {
+  const { controller, editor } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const write = vi.fn(async (_: Uint8Array) => {})
+  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: async () => {} }) })
+  write.mockRejectedValueOnce(new Error('Disk full'))
+  expect(await controller.saveAsFile()).toBe(false)
+  editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Added since' })
+  expect(await controller.retryExport()).toBe(true)
+  const exported = makeEditor()
+  await engine.openFigBytes(exported, write.mock.calls.at(-1)![0])
+  expect([...exported.graph.nodes.values()].some(node => node.text === 'Added since')).toBe(true)
+  controller.dispose()
 })
