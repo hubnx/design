@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
-import { onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { onMounted, onUnmounted, useTemplateRef, watchEffect } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { combineAsVariants } from '../engine/designer.ts'
 import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
@@ -37,6 +37,12 @@ useEditorKeyboard({
     { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
     { id: 'page-after', keys: 'PageDown', view: true, run: () => turnPage(1) },
   ],
+})
+
+// The engine's Eyedropper reads only a layer's own lock, so nothing locked, or inside something locked, stays selected for it.
+watchEffect(() => {
+  void editor.state.sceneVersion
+  if (editor.state.activeTool === 'EYEDROPPER' && skipLocked(editor)) editor.clearSelection()
 })
 
 function turnPage(step: 1 | -1) {

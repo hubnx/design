@@ -97,6 +97,34 @@ function toggleProperties() {
   if (opening && isOverlay.value) void nextTick(() => closePropertiesButton.value?.focus())
 }
 
+/** What is being typed, drawn or moved ends before another tool is taken up; the pen picked again lets its path go on. */
+const pickTool = (tool: Tool) => runSafe(() => {
+  if (!(tool === 'PEN' && editor.state.penState)) endEdits(editor)
+  editor.setTool(tool)
+}, 'Couldn’t switch tools.', showProperties.value ? 'properties' : 'layers')
+function editText(id: string) {
+  runSafe(() => {
+    editor.startTextEditing(id)
+    // The engine can decline without an error, as for lettering on a path whose font is missing.
+    if (editor.state.editingTextId !== id) throw new Error('The text did not open')
+  }, 'Couldn’t open text for editing.')
+}
+let variantChoice = 0
+/** A variant the file holds unbuilt is loaded here, where a failure can be said: the engine's control loads it and tells no one. */
+function setVariant(propertyId: string, value: string) {
+  const choice = ++variantChoice
+  runSafe(() => {
+    const selection = editor.state.selectedIds
+    const toLoad = [...new Set([...selection].flatMap((id) => editor.variantsToLoad(id, propertyId, value)))]
+    if (!toLoad.length) return componentProps.setValue(propertyId, value)
+    return editor.loadSavedVariants(toLoad).then((loaded) => {
+      // Another choice or selection since then leaves this one.
+      if (choice !== variantChoice || selection !== editor.state.selectedIds) return
+      if (!loaded) throw new Error('The variant did not load')
+      componentProps.setValue(propertyId, value)
+    })
+  }, 'Couldn’t change that variant.')
+}
 function newPage() {
   runSafe(() => {
     endEdits(editor)
@@ -262,7 +290,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           <div v-if="editingText || selectedText" class="prop-group">
             <h3 class="prop-heading">Text</h3>
             <button v-if="editingText" type="button" class="button-secondary panel-action" @click="runSafe(() => editor.commitTextEdit(), 'Couldn’t finish text editing.')">Done</button>
-            <button v-else-if="selectedText" type="button" class="button-secondary panel-action" @click="runSafe(() => editor.startTextEditing(selectedText!.id), 'Couldn’t open text for editing.')">Edit text</button>
+            <button v-else-if="selectedText" type="button" class="button-secondary panel-action" @click="editText(selectedText!.id)">Edit text</button>
           </div>
           <div class="prop-group">
             <h3 class="prop-heading">Auto layout</h3>
@@ -286,7 +314,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
             <button v-if="commands['selection.createInstance'].enabled.value" type="button" class="button-secondary panel-action" @click="invoke('selection.createInstance', 'Create instance')">Create instance</button>
             <button v-if="variantAuthoring.active.value" type="button" class="button-secondary panel-action" @click="runSafe(() => variantAuthoring.addVariant(), 'Couldn’t add a variant.')">Add variant</button>
             <label v-for="control in variantControls" :key="control.id" class="field-label">{{ control.name }}
-              <select class="prop-select" :value="typeof control.value === 'string' ? control.value : ''" @change="runSafe(() => componentProps.setValue(control.id, ($event.target as HTMLSelectElement).value), 'Couldn’t change that variant.')">
+              <select class="prop-select" :value="typeof control.value === 'string' ? control.value : ''" @change="setVariant(control.id, ($event.target as HTMLSelectElement).value)">
                 <option v-if="typeof control.value !== 'string'" value="" disabled>Mixed</option>
                 <option v-for="opt in control.options" :key="opt.value" :value="opt.value" :disabled="opt.disabled">{{ opt.label }}</option>
               </select>
@@ -308,7 +336,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
     <div v-rove class="designer-toolbar" role="toolbar" aria-label="Designer tools">
       <div class="designer-tools-scroll">
         <button v-for="tool in DESIGNER_TOOLS" :key="tool.key" data-rove="tool" type="button" class="designer-tool" :class="{ active: editor.state.activeTool === tool.key }"
-          :aria-pressed="editor.state.activeTool === tool.key" :title="tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label" @click="editor.setTool(tool.key)">
+          :aria-pressed="editor.state.activeTool === tool.key" :title="tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label" @click="pickTool(tool.key)">
           <svg class="icon-toolbar" v-bind="SVG"><path :d="ICONS[tool.key]" /></svg>
           <span class="rail-caption">{{ tool.label }}</span>
         </button>

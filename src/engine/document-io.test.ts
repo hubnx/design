@@ -168,3 +168,19 @@ test.each([
   expect(editor.undo.canUndo).toBe(false)
   expect(editor.graph.getNode(layer.id)?.x).toBe(100)
 })
+
+test('a stroke the app ends goes into the frame that holds all of it, as one let go does', () => {
+  const editor = createEditor()
+  const page = editor.state.currentPageId
+  const outer = editor.graph.createNode('FRAME', page, { x: 100, width: 300, height: 300 })
+  const inner = editor.graph.createNode('FRAME', outer.id, { x: 20, y: 20, width: 80, height: 80, rotation: 10 })
+  const stroke = (...points: [number, number][]) => {
+    editor.pencilBegin(...points[0]!)
+    for (const point of points.slice(1)) editor.pencilAddPoint(...point)
+    endEdits(editor)
+    return [...editor.graph.nodes.values()].filter(node => node.type === 'VECTOR').at(-1)!.parentId
+  }
+  expect(stroke([140, 40], [170, 70], [180, 50])).toBe(inner.id)
+  expect(stroke([140, 40], [300, 200], [350, 100])).toBe(outer.id)
+  expect(stroke([140, 40], [300, 200], [450, 100])).toBe(page)
+})

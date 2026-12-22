@@ -18,15 +18,47 @@ export function pageBeside(editor: Editor, step: 1 | -1) {
   return at < 0 ? undefined : pages[at + step]?.id
 }
 
-/** Undo and Redo show the page their step was made on: the engine changes it out of sight, and a pen path it reopens would go on from another page. */
+/**
+ * Undo and Redo show the page their step was made on before the engine takes it: it would change another page out of sight,
+ * where what is open here goes on, and leaving a page after a path is reopened on it loses Redo.
+ */
 export function showHistoryPages(editor: Editor) {
   const madeOn = new WeakMap<object, string>()
-  return editor.onEditorEvent('history:changed', (change, step) => {
-    if (!step) return
-    if (change === 'record') madeOn.set(step, editor.state.currentPageId)
-    const pageId = madeOn.get(step)
-    if ((change !== 'undo' && change !== 'redo') || !pageId || pageId === editor.state.currentPageId) return
-    // It has been on screen before, so nothing of it is left to load.
-    if (editor.commitPageSwitch({ pageId, generation: editor.pageSwitchCount() })) editor.layOutStaleCurrentPage()
+  const stop = editor.onEditorEvent('history:changed', (change, step) => {
+    if (change === 'record' && step) madeOn.set(step, editor.state.currentPageId)
   })
+  const { undoAction, redoAction } = editor
+
+  const showingItsPage = (act: () => void, next: () => object | undefined) => () => {
+    if (editor.state.hostRestrictions.readOnly) return act()
+    // A stroke still being drawn is all that is taken back.
+    if (editor.state.pencilState) {
+      editor.pencilCancel()
+      editor.cancelGesture()
+      return
+    }
+    // What has been typed, nudged or placed with the pen becomes a step first: it is what Undo takes back. The engine
+    // records a pen point only as Undo starts, through a method its types keep to itself.
+    editor.runTextEditStep(() => {})
+    editor.flushNudge()
+    ;(editor.undo as unknown as { settle(): void }).settle()
+    const elsewhere = () => {
+      const step = next()
+      const id = step && madeOn.get(step)
+      return id && id !== editor.state.currentPageId && editor.graph.getNode(id) ? id : undefined
+    }
+    if (elsewhere()) {
+      endEdits(editor)
+      const pageId = elsewhere() // what just ended may be a step of this page, which then comes first
+      // It has been on screen before, so nothing of it is left to load.
+      if (pageId && editor.commitPageSwitch({ pageId, generation: editor.pageSwitchCount() })) editor.layOutStaleCurrentPage()
+    }
+    act()
+  }
+  editor.undoAction = showingItsPage(undoAction, () => editor.undo.peekUndo())
+  editor.redoAction = showingItsPage(redoAction, () => editor.undo.peekRedo())
+  return () => {
+    stop()
+    Object.assign(editor, { undoAction, redoAction })
+  }
 }
