@@ -35,6 +35,7 @@ const designerLeft = useTemplateRef<HTMLElement>('designerLeft')
 const designerToolbar = useTemplateRef<HTMLElement>('designerToolbar')
 const designerRight = useTemplateRef<HTMLElement>('designerRight')
 const editText = (id: string) => easyControls.value?.editText(id)
+const addText = (point: { x: number; y: number }) => easyControls.value?.addText('place', point)
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
@@ -82,12 +83,15 @@ async function showPage(id: string) {
   }
 }
 
+const cannotAdd = ref('')
+
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
   showHistoryPages(editor),
   guardEdits(editor),
   editor.onEditorEvent('history:changed', onHistoryEvent),
-  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; onHistoryEvent() }),
+  editor.onEditorEvent('edit:discarded', syncHistory),
+  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; onHistoryEvent() }),
 ]
 onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
 
@@ -223,11 +227,16 @@ async function openTemplate(id: string) {
     <button type="button" class="button-secondary" @click="showPage(missedPage)">Retry</button>
     <button type="button" class="button-quiet" @click="missedPage = ''">Dismiss</button>
   </div>
+  <div v-if="cannotAdd" class="shell-alert" role="alert">
+    <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
+    <span>{{ cannotAdd }}</span>
+    <button type="button" class="button-quiet" @click="cannotAdd = ''">Dismiss</button>
+  </div>
   <main class="editor-main" :data-view="view.effective">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :edit-text="editText" @ready="onReady" @download="openDownload" @page="showPage" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>

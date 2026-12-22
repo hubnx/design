@@ -3,14 +3,18 @@
 import { onMounted, onUnmounted, useTemplateRef, watchEffect } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { combineAsVariants } from '../engine/designer.ts'
-import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
+import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
+import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, leaveField, switchFocus } from './focus.ts'
 import type { EditorView } from './view.ts'
 
-const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
-const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string] }>()
+const props = defineProps<{
+  dialogOpen: boolean; editable: boolean; view: EditorView
+  editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
+}>()
+const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
@@ -40,6 +44,7 @@ useEditorKeyboard({
     // The engine records a nudge after a pause. Pressed sooner, a key would come before it, and Undo would move the layer from where the key put it.
     { id: 'skip-locked', keys: layerKeys, run: () => { editor.flushNudge(); return skipLocked(editor) } },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
+    { id: 'hidden-tools', keys: hiddenToolKeys, run: () => props.view === 'easy' ? undefined : false },
     { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
     { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
     { id: 'page-after', keys: 'PageDown', view: true, run: () => turnPage(1) },
@@ -77,13 +82,16 @@ function openLayer() {
   if (top) editor.select([top.id])
 }
 
-let stopEasyInput: (() => void) | undefined
+const stops: (() => void)[] = []
 onMounted(() => {
-  if (stage.value) stopEasyInput = installEasyInput(stage.value, editor, {
-    enabled: () => props.editable && !props.dialogOpen && props.view === 'easy', editText: props.editText,
-  })
+  if (!stage.value) return
+  const enabled = () => props.editable && !props.dialogOpen
+  stops.push(
+    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),
+    installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
+  )
 })
-onUnmounted(() => stopEasyInput?.())
+onUnmounted(() => { for (const stop of stops) stop() })
 </script>
 
 <template>

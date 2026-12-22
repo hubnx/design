@@ -40,6 +40,7 @@ function createStagePair(rect: { left: number; top: number; width: number; heigh
   function fire(type: string, init: Record<string, unknown> = {}) {
     const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), init)
     for (const entry of [...(stageListeners.get(type) ?? [])]) if (entry.capture) entry.fn(event)
+    if (event.cancelBubble) return event
     for (const entry of [...(canvasListeners.get(type) ?? [])]) entry.fn(event)
     for (const entry of [...(stageListeners.get(type) ?? [])]) if (!entry.capture) entry.fn(event)
     return event
@@ -215,6 +216,42 @@ describe('installEasyInput', () => {
 
     expect(selectSpy).not.toHaveBeenCalled()
     expect(editSpy).not.toHaveBeenCalled()
+    stop()
+  })
+
+  test('with the Text tool a click, a drawn box or a tap picks the place for new words, and the engine’s own tool never sees the press', () => {
+    const { editor, title } = createNestedFixture()
+    editor.state.zoom = 2
+    const { stage, canvas, fire } = createStagePair({ left: 10, top: 20, width: 800, height: 600 })
+    const [addText, editText, press] = [vi.fn(), vi.fn(), vi.fn()]
+    canvas.addEventListener('mousedown', press)
+    canvas.addEventListener('touchstart', press)
+    const stop = installEasyInput(stage, editor, { addText, editText, isPhone: () => false })
+    editor.select([title.id])
+    editor.state.activeTool = 'TEXT'
+    fire('mousedown', { button: 0, clientX: 110, clientY: 120, shiftKey: true })
+    fire('mousemove', { button: 0, clientX: 210, clientY: 220 })
+    fire('mouseup', { button: 0, clientX: 210, clientY: 220 })
+    expect(addText).toHaveBeenLastCalledWith({ x: 50, y: 50 })
+    const finger = touchPoint(1, 90, 60)
+    expect(fire('touchstart', { touches: [finger], changedTouches: [finger] }).defaultPrevented).toBe(true)
+    fire('touchend', { touches: [], changedTouches: [finger] })
+    expect(addText).toHaveBeenLastCalledWith({ x: 40, y: 20 })
+    fire('touchstart', { touches: [finger], changedTouches: [finger] })
+    fire('touchmove', { touches: [touchPoint(1, 90, 160)], changedTouches: [] })
+    fire('touchend', { touches: [], changedTouches: [touchPoint(1, 90, 160)] })
+    expect(addText).toHaveBeenCalledTimes(2)
+    expect(press).not.toHaveBeenCalled()
+    expect(editText).not.toHaveBeenCalled()
+    const right = fire('mousedown', { button: 2, clientX: 110, clientY: 120 })
+    expect(right.cancelBubble).toBe(true)
+    fire('mouseup', { button: 2, clientX: 110, clientY: 120 })
+    expect(addText).toHaveBeenCalledTimes(2)
+    expect(press).not.toHaveBeenCalled()
+    // Panning with the middle button and pinching stay the engine's.
+    fire('mousedown', { button: 1, clientX: 110, clientY: 120 })
+    fire('touchstart', { touches: [finger, touchPoint(2, 200, 200)], changedTouches: [] })
+    expect(press).toHaveBeenCalledTimes(2)
     stop()
   })
 
