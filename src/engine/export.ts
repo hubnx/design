@@ -8,7 +8,7 @@ import { WHITE } from '@open-pencil/scene-graph/constants'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paintShows } from '@open-pencil/scene-graph/paints'
 import { sizePDFsForPaper } from './pdf-paper.ts'
-import { dropUnusedPictures } from './prune-images.ts'
+import { withoutUnusedPictures } from './prune-images.ts'
 import { drawAlikeEverywhere } from './svg-shapes.ts'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
@@ -140,11 +140,11 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
 
     // Start with clean pictures. Passing the renderer keeps raster export from laying out
     // a partial selection again without its unselected siblings.
-    const { data, mimeType, extension, warnings } = await (isRaster(format) || format === 'fig'
+    const write = () => isRaster(format) || format === 'fig'
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
-      : io.exportContent(format, request, settings))
-    const content = format === 'fig' ? dropUnusedPictures(request.graph, data as Uint8Array)
-      : shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
+      : io.exportContent(format, request, settings)
+    const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, write) : write())
+    const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
     return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
   } catch (error) {
     console.error('design.export.failed', format, error)

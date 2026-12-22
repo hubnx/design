@@ -9,6 +9,7 @@ import { icons as lucide } from '@iconify-json/lucide'
 import { JOBS, getJob } from './src/jobs.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
+import { templateTree } from './src/engine/template-tree.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -58,10 +59,24 @@ const templateMetadata: Plugin = {
   },
 }
 
+// `/templates/x.jsx?tree` is the template as a plain tree, built here in Node: the browser never turns JSX text into
+// a tree itself, because that runs `new Function`, which the site's content policy refuses (src/engine/template-tree.ts).
+export const templateTrees: Plugin = {
+  name: 'design-template-trees',
+  enforce: 'pre',
+  load(id) {
+    const [file, query] = id.split('?')
+    if (query !== 'tree' || !file!.endsWith('.jsx')) return
+    this.addWatchFile(file!)
+    const tree = templateTree(readFileSync(file!, 'utf8'))
+    return { code: `export default JSON.parse(${JSON.stringify(JSON.stringify(tree))})`, moduleType: 'js' }
+  },
+}
+
 // The catalogue needs Vite's import.meta.glob and the editor's virtual metadata module.
 function loadCatalogue() {
   return runnerImport<typeof import('./src/templates/catalogue.ts')>('./src/templates/catalogue.ts', {
-    plugins: [templateMetadata],
+    plugins: [templateMetadata, templateTrees],
   })
 }
 let catalogue: ReturnType<typeof loadCatalogue> | undefined
@@ -74,6 +89,7 @@ export default defineConfig({
   plugins: [
     vue(),
     templateMetadata,
+    templateTrees,
     {
       name: 'design-job-pages',
       configResolved(config) {

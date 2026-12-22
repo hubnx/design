@@ -13,11 +13,13 @@ async function picturesIn(bytes: Uint8Array) {
   return [...(await parseFigFile(bytes.slice().buffer, { populate: 'all' })).images.keys()].sort()
 }
 
-test.each([
+const writers = [
   ['saved', serializeDocument],
   ['downloaded', async (editor: Editor) =>
     (await exportDesign(editor, { format: 'fig', scope: 'document' })).data as Uint8Array],
-])('a replaced picture is left out of the %s .fig and Undo brings it back', async (_, write) => {
+] as const
+
+test.each(writers)('a replaced picture is left out of the %s .fig and Undo brings it back', async (_, write) => {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())
   const old = editor.storeImage(picture(1))
@@ -35,6 +37,34 @@ test.each([
   editor.undoAction()
   expect(graph.getNode(layer.id)?.fills[0]?.imageHash).toBe(old)
   expect(await picturesIn(await write(editor))).toEqual([elsewhere, old].sort())
+})
+
+// The engine copies the list of pictures right after it has written the layers, and compresses the file after that.
+function onceLayersAreWritten({ images }: Editor['graph'], run: () => void) {
+  const iterate = images[Symbol.iterator].bind(images)
+  images[Symbol.iterator] = () => {
+    images[Symbol.iterator] = iterate
+    run()
+    return iterate()
+  }
+}
+
+test.each(writers)('Undo while the %s .fig is being written leaves the picture with the layer that is in it', async (_, write) => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const layer = editor.recordEdit({ label: 'Add picture', selection: 'restore' }, () =>
+    graph.createNode('RECTANGLE', page.id, { fills: [stillFramePaint(editor.storeImage(picture(1)))] }).id)
+  onceLayersAreWritten(graph, () => editor.undoAction())
+  const during = await write(editor)
+  expect(graph.getNode(layer)).toBeUndefined()
+  expect(await picturesIn(during)).toHaveLength(1)
+  expect(await picturesIn(await write(editor))).toHaveLength(0)
+  // Shown neither when the writing starts nor when it ends, but in between.
+  onceLayersAreWritten(graph, () => editor.undoAction())
+  const writing = write(editor)
+  editor.redoAction()
+  expect(await picturesIn(await writing)).toHaveLength(1)
+  expect(await picturesIn(await write(editor))).toHaveLength(0)
 })
 
 // A picture no layer shows stands for one that only a record the engine can't read uses.

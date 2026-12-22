@@ -3,7 +3,7 @@
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { combineAsVariants } from '../engine/designer.ts'
-import { isLocked, layerKeys, skipLocked } from '../engine/easy.ts'
+import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, switchFocus } from './focus.ts'
@@ -51,7 +51,7 @@ function openLayer() {
   const node = editor.getSelectedNode()
   if (node && isLocked(editor, node.id)) return
   if (props.view !== 'easy') return false
-  const open = (id: string) => editor.graph.getChildren(id).filter(child => child.visible && !isLocked(editor, child.id))
+  const open = (id: string) => layersOf(editor, id).filter(child => child.visible && !isLocked(editor, child.id))
   if (selectedIds.size > 1) {
     const inside = [...selectedIds].filter(id => !isLocked(editor, id)).flatMap(open)
     if (inside.length) editor.select(inside.map(child => child.id))
