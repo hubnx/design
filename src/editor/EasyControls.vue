@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, isLocked, placeAt, viewportCentre } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
@@ -18,6 +18,9 @@ type ToolAction = 'place' | 'toggle'
 type BarAction = { action: 'edit'; id: string } | { action: 'commit' }
 const panelError = ref<{ action: ToolAction; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
+const design = ref(0)
+// What failed, or is under way, is about its own design: a layer of the next one can have the same id.
+onUnmounted(editor.onEditorEvent('graph:replaced', () => { design.value++; panelError.value = null; barError.value = null }))
 
 const textToolActive = computed(() => editor.state.activeTool === 'TEXT')
 const editingText = computed(() => Boolean(editor.state.editingTextId))
@@ -107,11 +110,11 @@ function runBarAction(request: BarAction) {
         <div v-if="panelError" class="inline-error" role="alert">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ panelError.message }}</span>
-          <button type="button" class="button-quiet" @click="addText(panelError.action)">Retry</button>
+          <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action)">Retry</button>
         </div>
       </div>
       <div v-else class="panel-body">
-        <EasySettings :key="openPanel === 'Uploads' ? openPanel : openPanel + selectedNode?.id" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
+        <EasySettings :key="[design, openPanel, openPanel !== 'Uploads' && selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
       </div>
     </section>
   </div>
@@ -122,7 +125,7 @@ function runBarAction(request: BarAction) {
     </template>
     <template v-else-if="selectedText">
       <span class="selection-label">{{ selectedText.name || 'Text' }}</span>
-      <button v-if="settings" type="button" class="button-secondary" @click="editText(selectedText.id)">Edit text</button>
+      <button v-if="settings" type="button" class="button-secondary" :disabled="!canvasReady" @click="editText(selectedText.id)">Edit text</button>
     </template>
     <template v-else-if="selectedCount > 0">
       <span class="selection-label">{{ selectedCount === 1 ? (selectedNode?.name || 'Selected layer') : `${selectedCount} layers selected` }}</span>
@@ -132,11 +135,11 @@ function runBarAction(request: BarAction) {
       <span v-else class="selection-hint">Empty page</span>
     </template>
     <span v-if="selectedLocked" class="selection-hint">Locked</span>
-    <EasySettings v-if="settings" :key="selectedNode?.id" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
+    <EasySettings v-if="settings" :key="`${design} ${selectedNode?.id}`" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
     <div v-if="barError" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ barError.message }}</span>
-      <button type="button" class="button-quiet" @click="runBarAction(barError.request)">Retry</button>
+      <button type="button" class="button-quiet" :disabled="!canvasReady" @click="runBarAction(barError.request)">Retry</button>
     </div>
   </div>
 </template>
