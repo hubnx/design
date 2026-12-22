@@ -691,6 +691,27 @@ test('a path still being drawn keeps the design unsaved, and saving, exporting o
   controller.dispose()
 })
 
+test('words being typed into text that shows a variable are in the save, though Done isn’t pressed', async () => {
+  const { editor, controller, store } = readyDesign()
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  const { graph, state } = editor
+  const word = graph.createVariable('Word', 'STRING', graph.createCollection('Brand').id, 'Before')
+  const text = graph.createNode('TEXT', state.currentPageId, { name: 'Words', text: 'Before' })
+  editor.bindVariable(text.id, 'text', word.id)
+  editor.startTextEditing(text.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('After', text)
+  editor.updateTextEditNode(text.id, { text: 'After' })
+  await controller.flush()
+  expect(controller.state.status).toBe('saved')
+  const { graph: kept } = await reopened((await store.load('first'))!.bytes)
+  expect([...kept.nodes.values()].find(node => node.name === 'Words')?.text).toBe('After')
+  expect(state.editingTextId).toBe(text.id)
+  controller.dispose()
+})
+
 test('a change to a path being edited keeps the design unsaved until saving, exporting, hiding, leaving or Open puts it in', async () => {
   const { editor, controller, store, win, doc } = readyDesign()
   const points = async (bytes: Uint8Array) => [...(await reopened(bytes)).graph.nodes.values()].find(node => node.type === 'VECTOR')?.vectorNetwork?.vertices.length

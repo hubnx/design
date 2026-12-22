@@ -1,5 +1,5 @@
 import type { Editor } from '@open-pencil/core'
-import { keepOpenPath } from './document-io.ts'
+import { keepOpenPath, keepOpenText } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
 import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { prepareGraphFonts } from '@open-pencil/core/text'
@@ -125,6 +125,7 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     throw new Error('The path in progress couldn’t be finished, so nothing was downloaded. Try again.')
   }
   try {
+    keepOpenText(editor)
     if (format !== 'fig') await waitForFonts(editor)
     const request = exportRequest(editor, options)
     const shapes = format === 'svg' && request.target.scope === 'selection' ? await drawAlikeEverywhere(request.graph, request.target.nodeIds) : null
