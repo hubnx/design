@@ -1,5 +1,5 @@
 import type { Editor } from '@open-pencil/core'
-import { keepOpenPath } from './document-io.ts'
+import { keepOpenPath, keepOpenText } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
 import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { WHITE } from '@open-pencil/scene-graph/constants'
@@ -107,6 +107,7 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     throw new Error('The path in progress couldn’t be finished, so nothing was downloaded. Try again.')
   }
   try {
+    keepOpenText(editor)
     const request = exportRequest(editor, options)
     let settings: unknown
     if (isRaster(format)) settings = { format: format.toUpperCase(), scale, quality }

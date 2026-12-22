@@ -77,6 +77,7 @@ vi.mock('../engine/index.ts', () => ({
   isRaster: () => false,
   hasOpenPath: () => false,
   keepOpenPath: vi.fn(),
+  keepOpenText: vi.fn(),
   endEdits: vi.fn(),
   openFigBytes,
   serializeDocument,
@@ -552,4 +553,22 @@ test('canvas text errors use the selection bar log, message and Retry', async ()
   expect(error()).toContain('Couldn’t open text for editing.')
   click(button('Retry'))
   expect(editor.state.editingTextId).toBe(title.id)
+})
+
+test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {
+  const { editor, page, root, error, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id)
+  vi.spyOn(editor, 'hitTestAtPoint').mockReturnValue(title)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'startTextEditing').mockImplementationOnce(() => { throw new Error('boom') })
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    (stage[type] as (event: Partial<MouseEvent>) => void)({ button: 0, clientX: 10, clientY: 10 })
+  }
+  await nextTick()
+  expect(button('Retry')).toBeDefined()
+  editor.replaceGraph(engine.createDesignEditor().editor.graph)
+  await nextTick()
+  expect(error()).toBe('')
+  expect(button('Retry')).toBeUndefined()
 })

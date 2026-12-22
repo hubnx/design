@@ -1,6 +1,6 @@
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
-import { endEdits, hasOpenPath, keepOpenPath, openFigBytes, serializeDocument, UnreadableFileError, type Editor } from '../engine/index.ts'
+import { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError, type Editor } from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
 
@@ -170,9 +170,10 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   async function saveDesign(): Promise<boolean> {
     if (disposed) return false
     clearTimers()
-    const capturedScene = editor.state.sceneVersion, capturedTitle = titleVersion
     state.status = 'saving'
     try {
+      keepOpenText(editor)
+      const capturedScene = editor.state.sceneVersion, capturedTitle = titleVersion
       const bytes = await serializeDocument(editor)
       // A closing editor lets go of its pictures, so these bytes may lack some.
       return !disposed && await writeSnapshot(bytes, capturedScene, capturedTitle)
@@ -352,6 +353,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     }
     return enqueue(async () => {
       try {
+        if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
         const bytes = disposed ? null : await serializeDocument(item)
         if (!bytes || disposed) return false
