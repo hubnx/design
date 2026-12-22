@@ -1,6 +1,7 @@
 import type { Editor } from '@open-pencil/core'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
 import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { computeAllLayouts } from '@open-pencil/core/layout'
 import { prepareGraphFonts } from '@open-pencil/core/text'
 import { WHITE } from '@open-pencil/scene-graph/constants'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
@@ -104,10 +105,12 @@ function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequ
 /** Text whose font is still on its way would be left out of a picture, or drawn in another font. */
 async function waitForFonts(editor: Editor) {
   const { graph } = editor
-  const page = [editor.state.currentPageId]
-  const { changed } = await prepareGraphFonts(graph, page)
-  if (changed) await editor.loadFontsForNodes(page) // lays the text out in them, as the canvas does
+  const page = editor.state.currentPageId
+  const { changed } = await prepareGraphFonts(graph, [page])
   if (editor.graph !== graph) throw new Error('Another design was opened meanwhile')
+  if (!changed) return
+  computeAllLayouts(graph, page) // lays the text out in them, as the canvas does
+  editor.requestRender()
 }
 
 function cutTo(svg: string, viewBox: number[]) {
