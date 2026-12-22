@@ -1,6 +1,6 @@
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
-import { endEdits, openFigBytes, serializeDocument, UnreadableFileError, type Editor } from '../engine/index.ts'
+import { endEdits, hasOpenPath, keepOpenPath, openFigBytes, serializeDocument, UnreadableFileError, type Editor } from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
 
@@ -53,6 +53,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   let revision = 0, titleVersion = 0, savedTitleVersion = 0
   let savedSceneVersion = editor.state.sceneVersion
   let disposed = false, forceNextSave = false
+  // Whether a design of the person's is on the canvas. A load that failed before one came leaves nothing to save.
+  let holdsDesign = false
+  const canSave = () => holdsDesign && !disposed && state.phase !== 'loading'
   let persistenceRequested = false
   let urlId: string | null = null
   const runningExports = new Set<FileExport>()
@@ -71,9 +74,10 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     return run
   }
   const isDirty = () => editor.state.sceneVersion !== savedSceneVersion || titleVersion !== savedTitleVersion
-  // A path being drawn joins the design, and so its saves, only when it is finished. One point alone draws nothing and is dropped.
-  const drawing = () => (editor.state.penState?.vertices.length ?? 0) > 1
-  const finishPath = () => { if (editor.state.penState) editor.penCommit(false) }
+  // Autosave leaves an open path alone, so the design counts as unsaved until the path is kept.
+  function keepPath() {
+    try { keepOpenPath(editor) } catch (error) { console.error('design.path.keep_failed', error) }
+  }
   // An export's unopened pages live in its graph, so a replaced graph stays until no export, running or failed, needs it.
   function releaseGraphs() {
     for (const [graph, release] of replacedGraphs) {
@@ -156,7 +160,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       savedSceneVersion = capturedScene; savedTitleVersion = capturedTitle
       state.saveError = null
       void requestPersistence()
-      if (isDirty()) { state.status = 'unsaved'; void enqueueSave() } else state.status = drawing() ? 'unsaved' : 'saved'
+      if (isDirty()) { state.status = 'unsaved'; void enqueueSave() } else state.status = hasOpenPath(editor) ? 'unsaved' : 'saved'
       return true
     } catch (error) {
       return saveFailed(error)
@@ -178,13 +182,13 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
 
   function enqueueSave(force = false): Promise<void> {
-    if (disposed || state.phase !== 'ready') return queue
+    if (!canSave()) return queue
     if (force) forceNextSave = true
     if (queuedSave) return queuedSave
     queuedSave = enqueue(async () => {
       queuedSave = null
       const forced = forceNextSave; forceNextSave = false
-      if (state.phase === 'ready' && (forced || isDirty())) await saveDesign()
+      if (canSave() && (forced || isDirty())) await saveDesign()
     })
     return queuedSave
   }
@@ -193,7 +197,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     if (disposed) return
     if (meta.title !== undefined && titleVersion === 0) { state.title = cleanTitle(meta.title); editor.state.documentName = state.title }
     if (meta.job !== undefined) state.job = meta.job
-    savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion; state.phase = 'ready'
+    savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion; state.phase = 'ready'; holdsDesign = true
   }
 
   // dispose(), markFailed() or a newer load ends the one before it for good, whatever that one still waits for.
@@ -206,12 +210,14 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const markLoading = () => { state.phase = 'loading' }
   const markFailed = () => { loads++; clearTimers(); state.phase = 'failed' }
 
+  /** Opens the design this page was asked for. Once one is on the canvas, only Open replaces it, after saving it. */
   async function restore(id: string): Promise<boolean> {
+    if (disposed || holdsDesign) return false
+    clearTimers(); state.loadError = null; state.openError = null; state.notice = null
+    const wanted = startLoad()
     return enqueue(async () => {
-      clearTimers(); state.loadError = null; state.openError = null; state.notice = null
-      const wanted = startLoad()
       try {
-        const stored = await store.load(id)
+        const stored = wanted() ? await store.load(id) : null
         if (!wanted()) return false
         if (!stored) {
           state.phase = 'failed'
@@ -222,7 +228,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
-        state.phase = 'ready'; state.status = 'saved'
+        state.phase = 'ready'; state.status = 'saved'; holdsDesign = true
         return true
       } catch (error) {
         console.error('design.storage.restore_failed', id, error)
@@ -238,21 +244,25 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     const from = state.phase
     if (disposed || from === 'loading') return false
     state.openError = null
-    if (from === 'ready') {
+    if (holdsDesign) {
       try { endEdits(editor) } catch (error) {
         console.error('design.open.failed', error)
         state.openError = 'Couldn’t finish the edit in progress, so the file wasn’t opened. Try again.'
         return false
       }
     }
+    const { id } = state
     const clean = !isDirty()
     // Nothing can be edited from here until a design is ready again, so one last save holds all of this one.
     const wanted = startLoad()
     // The engine counts that itself as a change.
     if (clean) savedSceneVersion = editor.state.sceneVersion
     return enqueue(async () => {
-      const saved = from === 'failed' || !isDirty() || await saveDesign()
-      const bytes = saved && wanted() ? await swapIn(file, wanted) : null
+      const saved = !holdsDesign || !isDirty() || await saveDesign()
+      // Another tab has the old address, so a copy saved since Open was pressed is shown before anything replaces it.
+      const copied = id !== null && state.id !== id
+      if (copied && wanted()) state.openError = 'The file wasn’t opened, because your design was just saved as a copy. Open it again to go on.'
+      const bytes = saved && !copied && wanted() ? await swapIn(file, wanted) : null
       if (!wanted()) return false
       if (!bytes) { state.phase = from; return false }
       clearTimers()
@@ -260,7 +270,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       state.id = null; state.title = nextTitle; state.job = null; state.notice = null; state.loadError = null
       editor.state.documentName = nextTitle
       revision = 0
-      state.phase = 'ready'
+      state.phase = 'ready'; holdsDesign = true
       savedSceneVersion = -1
       state.status = 'saving'
       return writeSnapshot(bytes, editor.state.sceneVersion, titleVersion)
@@ -283,7 +293,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         wanted,
         deferRelease(graph, release) {
           // A Retry writes this design as it was left, so under the title it had then.
-          for (const item of failedExports.values()) if (item.graph === graph) item.state.documentName = editor.state.documentName
+          for (const item of [...failedExports.values(), ...runningExports]) if (item.graph === graph) item.state.documentName = editor.state.documentName
           replacedGraphs.set(graph, release)
           releaseGraphs()
         },
@@ -301,8 +311,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     try { return await exportFile(item) }
     finally { runningExports.delete(item); releaseGraphs() }
   }
-  const saveAsFile = () => {
-    finishPath()
+  async function saveAsFile(): Promise<boolean> {
+    if (disposed) return false
+    keepPath()
     return runExport({ graph: editor.graph, state: { documentName: editor.state.documentName } })
   }
   // Another design may be open by now. Retry still writes the one that failed.
@@ -357,27 +368,33 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     onEdit()
   }
   const commitTitle = () => { state.title = cleanTitle(state.title) }
-  const saveNow = () => (state.phase !== 'ready' ? queue : (finishPath(), clearTimers(), enqueueSave(true)))
-  const flush = () => (state.phase !== 'ready' || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
+  const saveNow = () => (!canSave() ? queue : (keepPath(), clearTimers(), enqueueSave(true)))
+  const flush = () => (!canSave() || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
   const dismissNotice = () => { state.notice = null }
+  const settled = () => state.status === 'idle' || state.status === 'saved'
 
   const cleanups = [
     // An edit made before a design is ready is lost when the design arrives, or is never saved.
     watch(() => state.phase, phase => editor.setReadOnly(phase !== 'ready'), { immediate: true, flush: 'sync' }),
     // Whatever the phase: an Open is saving this design's last edits while the next one loads.
-    watch(() => state.status !== 'idle' && state.status !== 'saved', (pending, _, onCleanup) => {
+    watch(() => !settled(), (pending, _, onCleanup) => {
       if (!pending) return
       onCleanup(listen(globalThis.window, 'beforeunload', event => {
-        if (!isDirty() && !drawing()) return
+        if (!isDirty() && !hasOpenPath(editor)) return
         event.preventDefault()
         ;(event as BeforeUnloadEvent).returnValue = true
       }))
     }, { flush: 'sync' }),
     watch(() => editor.state.sceneVersion, onEdit, { flush: 'sync' }),
     editor.onEditorEvent('render:requested', onEdit),
-    listen(typeof window === 'undefined' ? null : window, 'pagehide', () => { finishPath(); void flush() }),
+    // A change to a path being edited only repaints until it is kept.
+    editor.onEditorEvent('repaint:requested', () => { if (state.phase === 'ready' && settled() && hasOpenPath(editor)) state.status = 'unsaved' }),
+    listen(typeof window === 'undefined' ? null : window, 'pagehide', () => { keepPath(); void flush() }),
     listen(typeof document === 'undefined' ? null : document, 'visibilitychange', () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') void flush()
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return
+      // The last word on a phone. A path being drawn goes on when the person comes back.
+      if (!editor.state.penState) keepPath()
+      void flush()
     }),
   ]
   const dispose = () => { disposed = true; clearTimers(); forgetExports(() => true); for (const stop of cleanups) stop() }
