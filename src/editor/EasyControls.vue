@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { easySelection, isLocked, viewportCentre } from '../engine/easy.ts'
+import { easySelection, isLocked, placeAt, viewportCentre } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
+import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 
 const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
@@ -20,6 +21,7 @@ const barError = ref<{ request: BarAction; message: string } | null>(null)
 
 const textToolActive = computed(() => editor.state.activeTool === 'TEXT')
 const editingText = computed(() => Boolean(editor.state.editingTextId))
+const selectedLocked = computed(() => selectedCount.value === 1 && Boolean(selectedNode.value) && !settings.value)
 const selectedText = computed(() => (selectedCount.value === 1 && selectedNode.value?.type === 'TEXT' ? selectedNode.value : null))
 const pageSize = computed(() => { void editor.state.sceneVersion; return downloadDimensions(editor, 'page', 1) })
 
@@ -42,12 +44,12 @@ function addText(action: ToolAction) {
       editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
       return
     }
-    const { x, y } = viewportCentre(editor)
     editor.commitTextEdit()
     editor.setTool('SELECT')
+    const { x, y, parentId, layoutPositioning } = placeAt(editor, viewportCentre(editor))
     const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
-      const id = editor.createShape('TEXT', x, y, 0, 0)
-      editor.updateNodeWithUndo(id, { textAutoResize: 'WIDTH_AND_HEIGHT' })
+      const id = editor.createShape('TEXT', x, y, 0, 0, parentId)
+      editor.updateNodeWithUndo(id, { x, y, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning })
       editor.select([id])
       return id
     })
@@ -113,7 +115,7 @@ function runBarAction(request: BarAction) {
       </div>
     </section>
   </div>
-  <div class="easy-selection-bar" role="region" aria-label="Selection">
+  <div class="easy-selection-bar" role="region" aria-label="Selection" @keydown.esc.stop="focusCanvas(editor)">
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
       <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>
@@ -121,7 +123,6 @@ function runBarAction(request: BarAction) {
     <template v-else-if="selectedText">
       <span class="selection-label">{{ selectedText.name || 'Text' }}</span>
       <button v-if="settings" type="button" class="button-secondary" @click="editText(selectedText.id)">Edit text</button>
-      <span v-else class="selection-hint">Locked</span>
     </template>
     <template v-else-if="selectedCount > 0">
       <span class="selection-label">{{ selectedCount === 1 ? (selectedNode?.name || 'Selected layer') : `${selectedCount} layers selected` }}</span>
@@ -130,6 +131,7 @@ function runBarAction(request: BarAction) {
       <span v-if="pageSize" class="selection-dimensions">{{ pageSize.width }} × {{ pageSize.height }} px</span>
       <span v-else class="selection-hint">Empty page</span>
     </template>
+    <span v-if="selectedLocked" class="selection-hint">Locked</span>
     <EasySettings v-if="settings" :key="selectedNode?.id" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
     <div v-if="barError" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>

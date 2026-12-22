@@ -102,7 +102,8 @@ function choosePicture() {
       <span class="easy-size">
         <input type="number" aria-label="Font size in px" required min="1" step="any" :value="settings.fontSize"
           :aria-describedby="failure?.action === 'size' ? 'size-error' : undefined"
-          @keydown.enter="($event.target as HTMLInputElement).blur()" @change="resize($event.target as HTMLInputElement)" /><span>px</span>
+          @keydown.enter="($event.target as HTMLInputElement).blur()"
+          @keydown.esc="($event.target as HTMLInputElement).value = String(settings.fontSize)" @change="resize($event.target as HTMLInputElement)" /><span>px</span>
       </span>
     </label>
   </template>

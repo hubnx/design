@@ -2,13 +2,15 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
-import { endEdits } from '../engine/document-io.ts'
-import { isLocked } from '../engine/easy.ts'
+import { combineAsVariants } from '../engine/designer.ts'
+import { isLocked, layerKeys, skipLocked } from '../engine/easy.ts'
+import { pageBeside } from '../engine/pages.ts'
 import { installEasyInput } from './easy-input.ts'
+import { focusSettings, switchFocus } from './focus.ts'
 import type { EditorView } from './view.ts'
 
 const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
-const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: [] }>()
+const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
@@ -20,26 +22,44 @@ useEditorKeyboard({
     if (event.key?.startsWith('Arrow') && target && target.tagName !== 'CANVAS' && target.tagName !== 'BODY') return true
     // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
     if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
-    // The engine listens on window in capture, before the panel can stop Escape.
-    if (event.key === 'Escape' && target?.closest('.easy-panel, #designer-properties')) return true
-    const selected = event.key === 'Enter' && editor.getSelectedNode()
-    return target?.tagName === 'SELECT' || target?.tagName === 'INPUT' || Boolean(selected && isLocked(editor, selected.id))
+    // The engine listens on window in capture, before a panel or the bar can take Escape.
+    if (event.key === 'Escape' && target?.closest('.easy-panel, .easy-selection-bar, #designer-properties')) return true
+    if (target?.tagName === 'SELECT' || target?.tagName === 'INPUT') return true
+    // The engine binds the arrows apart from its shortcuts, so only this holds them back from locked layers.
+    return Boolean(event.key?.startsWith('Arrow')) && skipLocked(editor)
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
+    { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
+    { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
-    // Declines, so the engine's own shortcut still changes the page.
-    { id: 'end-edits-on-page-key', keys: ['PageUp', 'PageDown'], run: () => { endEdits(editor); return false } },
+    { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
+    { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
+    { id: 'page-after', keys: 'PageDown', view: true, run: () => turnPage(1) },
   ],
 })
 
-// In Easy the engine's Enter, which selects every child, leaves Tab no single one to move from; open onto the topmost alone.
+function turnPage(step: 1 | -1) {
+  const page = pageBeside(editor, step)
+  if (page) emit('page', page)
+}
+
+// The engine's Enter selects every child, locked and hidden ones too, which Tab can't narrow to one.
 function openLayer() {
-  if (props.view !== 'easy' || editor.state.selectedIds.size > 1) return false
-  const parent = editor.getSelectedNode()?.id ?? editor.state.currentPageId
-  const top = editor.graph.getChildren(parent).findLast(child => child.visible)
-  if (!top) return false
-  editor.select([top.id])
+  const { selectedIds, penState, nodeEditState, currentPageId } = editor.state
+  if (penState || nodeEditState) return false
+  const node = editor.getSelectedNode()
+  if (node && isLocked(editor, node.id)) return
+  if (props.view !== 'easy') return false
+  const open = (id: string) => editor.graph.getChildren(id).filter(child => child.visible && !isLocked(editor, child.id))
+  if (selectedIds.size > 1) {
+    const inside = [...selectedIds].filter(id => !isLocked(editor, id)).flatMap(open)
+    if (inside.length) editor.select(inside.map(child => child.id))
+    return
+  }
+  if (node && !node.childIds.length) return node.type === 'TEXT' || node.type === 'VECTOR' ? false : focusSettings()
+  const top = open(node?.id ?? currentPageId).at(-1)
+  if (top) editor.select([top.id])
 }
 
 let stopEasyInput: (() => void) | undefined
@@ -54,7 +74,8 @@ onUnmounted(() => stopEasyInput?.())
 <template>
   <div ref="stage" class="canvas-stage">
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
-      <CanvasSurface tabindex="0" aria-label="Design canvas" style="width: 100%; height: 100%; display: block" />
+      <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
+    <p id="canvas-keys" class="canvas-keys">Enter opens or edits a layer. Tab goes to the next. F6 goes to its settings. Esc lets go.</p>
   </div>
 </template>

@@ -62,6 +62,14 @@ function fire(type: string, detail: object = {}) {
   return event
 }
 const holding = (...held: File[]) => ({ types: [held.length ? 'Files' : 'text/plain'], files: held, dropEffect: 'none' })
+/** The files waiting for an editor, by name. */
+const stored = () => new Promise<string[]>(resolve => {
+  const opening = stub.idb.open('hubnx-design-pending', 1)
+  opening.onsuccess = () => {
+    const all = opening.result.transaction(['files'], 'readonly').objectStore('files').getAll()
+    all.onsuccess = () => resolve((all.result as { file: File }[]).map(({ file }) => file.name))
+  }
+})
 const comeBack = () => fire('pageshow', { persisted: true })
 const leaves = (times = 1) => vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(times), { timeout: 10_000 })
 
@@ -163,32 +171,48 @@ test('a file it can’t open and storage that refuses each say so, and the next 
   await leaves()
 })
 
-test('of two quick files only the first is stored and opened, until the person is back or the editor didn’t load', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout'] })
-  const before = stub.transactions.length
+test('of two files the newer one opens, and the earlier one isn’t kept', async () => {
+  const keys = ['one', 'two', 'three'].map((_, index) => `${index}0000000-0000-4000-8000-000000000000` as const)
+  const next = vi.spyOn(crypto, 'randomUUID')
+  for (const key of keys) next.mockReturnValueOnce(key)
+  const opened = () => assign.mock.calls.map(([url]) => url)
   pick(new File(['1'], 'first.png'))
   fire('drop', { dataTransfer: holding(new File(['2'], 'second.png')) })
   expect(status.textContent).toBe('Opening…')
-  await vi.waitUntil(() => assign.mock.calls.length)
+  await leaves()
+  expect(opened()).toEqual([`/editor/?import=${keys[1]}`])
+  // The editor is slow to load, and the person has found the right file.
   pick(new File(['3'], 'third.png'))
-  expect(stub.transactions.length).toBe(before + 1)
-  vi.advanceTimersByTime(10_000)
-  expect(status.textContent).toBe('')
-  pick(new File(['4'], 'fourth.png'))
-  await vi.waitUntil(() => assign.mock.calls.length > 1)
-  comeBack()
-  pick(new File(['5'], 'fifth.png'))
-  await vi.waitUntil(() => assign.mock.calls.length > 2)
+  await leaves(2)
+  expect(opened()[1]).toBe(`/editor/?import=${keys[2]}`)
+  await vi.waitFor(async () => expect(await stored()).toEqual(['third.png']), { timeout: 10_000 })
+  await files.take(keys[2]!)
 })
 
-test('a file whose editor never loaded is deleted after a day', async () => {
+test('“Opening…” goes after ten seconds, and never for a file that came later', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  pick(new File(['1'], 'first.png'))
+  await vi.waitUntil(() => assign.mock.calls.length)
+  comeBack()
+  expect(status.textContent).toBe('')
+  vi.advanceTimersByTime(6_000)
+  pick(new File(['2'], 'second.png'))
+  await vi.waitUntil(() => assign.mock.calls.length > 1)
+  vi.advanceTimersByTime(6_000)
+  expect(status.textContent).toBe('Opening…')
+  vi.advanceTimersByTime(4_000)
+  expect(status.textContent).toBe('')
+})
+
+test('a file whose editor never loaded is gone after a day, also for its own editor', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: 0 })
   await files.put('old', new File(['1'], 'Old.fig'))
+  await files.put('older', new File(['1'], 'Older.fig'))
   vi.setSystemTime(86_400_000)
   await files.put('recent', new File(['2'], 'Recent.fig'))
   vi.setSystemTime(86_400_001)
-  await files.take('any')
   expect(await files.take('old')).toBeNull()
+  expect(await stored()).toEqual(['Recent.fig'])
   expect((await files.take('recent'))?.name).toBe('Recent.fig')
 })
 
@@ -210,4 +234,8 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
     ['/editor/?doc=new', '<b>Newer</b>', expect.not.stringContaining('·')],
     ['/editor/?doc=old%201', 'Older', expect.stringMatching(/^Flyer · /)],
   ])
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  stub.failNextOpen = new Error('Storage is off')
+  comeBack()
+  await vi.waitFor(() => expect(lists()).toHaveLength(0), { timeout: 10_000 })
 })

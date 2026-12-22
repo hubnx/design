@@ -38,10 +38,11 @@ test.each([
 })
 
 // A picture no layer shows stands for one that only a record the engine can't read uses.
-test('an opened file keeps a picture until a layer has shown it, on any page', async () => {
+test('every picture a file arrived with stays in it, and one added and removed since goes', async () => {
   const source = createDesignEditor()
   onTestFinished(() => source.editor.dispose())
   const [both, first, second, unread] = [1, 2, 3, 4].map(id => source.editor.storeImage(picture(id)))
+  const arrived = [both!, first!, second!, unread!].sort()
   const other = source.graph.createNode('CANVAS', source.graph.rootId, { name: 'Second' })
   source.graph.createNode('RECTANGLE', source.page.id, { name: 'One', fills: [both, first].map(hash => stillFramePaint(hash!)) })
   source.graph.createNode('RECTANGLE', other.id, { name: 'Two', fills: [both, second].map(hash => stillFramePaint(hash!)) })
@@ -49,16 +50,17 @@ test('an opened file keeps a picture until a layer has shown it, on any page', a
   const { editor } = createDesignEditor()
   onTestFinished(() => editor.dispose())
   await openFigBytes(editor, await exportFigFile(source.graph))
-  const clear = (name: string) => {
+  const set = (name: string, hashes: string[]) => {
     const layer = [...editor.graph.nodes.values()].find(node => node.name === name)!
-    editor.updateNodeWithUndo(layer.id, { fills: [] }, 'Clear')
+    editor.updateNodeWithUndo(layer.id, { fills: hashes.map(hash => stillFramePaint(hash)) }, 'Set pictures')
   }
   const last = editor.graph.getPages()[1]!
-  clear('One')
+  const added = editor.storeImage(picture(5))
+  set('One', [added])
   expect(isFigPagePending(editor.graph, last.id)).toBe(true)
-  expect(await picturesIn(await serializeDocument(editor))).toEqual([both, second, unread].sort())
+  expect(await picturesIn(await serializeDocument(editor))).toEqual([...arrived, added].sort())
+  set('One', [])
   populateFigPage(editor.graph, last.id)
-  expect(await picturesIn(await serializeDocument(editor))).toEqual([both, second, unread].sort())
-  clear('Two')
-  expect(await picturesIn(await serializeDocument(editor))).toEqual([unread])
+  set('Two', [])
+  expect(await picturesIn(await serializeDocument(editor))).toEqual(arrived)
 })

@@ -16,7 +16,7 @@ const harness = vi.hoisted(() => ({
   triggerReady: null as (() => void) | null,
   keys: null as null | {
     ignore: (event: KeyboardEvent) => boolean
-    shortcuts: { keys: string | string[]; run: () => unknown }[]
+    shortcuts: { id: string; run: () => unknown }[]
   },
 }))
 
@@ -391,6 +391,8 @@ test('Designer bypasses Easy canvas tap-to-edit while Easy still activates it', 
 
 const DESIGNER = { [VIEW_STORAGE_KEY]: 'designer' }
 const box = (name: string, x = 0) => ({ name, x, y: 0, width: 40, height: 40 })
+const key = (id: string) => harness.keys!.shortcuts.find((shortcut) => shortcut.id === id)!.run()
+const shows = (editor: Editor, page: string) => vi.waitFor(() => expect(editor.state.currentPageId).toBe(page), { timeout: 10_000 })
 const enter = (node: Node | undefined, value: string) => (node!.onChange as (e: { target: { value: string } }) => void)({ target: { value } })
 
 test('the empty Designer hosts stay hidden in Easy view', () => {
@@ -407,7 +409,7 @@ test('changing page ends the open path and text edit on the page they were made 
   await nextTick()
   const open = async (name: string, id: string) => {
     click(button(name))
-    await vi.waitFor(() => expect(editor.state.currentPageId).toBe(id), { timeout: 10_000 })
+    await shows(editor, id)
   }
 
   editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
@@ -421,12 +423,84 @@ test('changing page ends the open path and text edit on the page they were made 
   await open('Page 2', page2.id)
   expect(editor.state.editingTextId).toBeNull()
 
-  // The engine's Page Up and Down keys end them too, then go on to change the page.
+  // Page Down does the same, and a stroke whose mouse is still down stays where it was drawn.
   await open('Page 1', page.id)
+  editor.setTool('PENCIL'); editor.pencilBegin(0, 0); editor.pencilAddPoint(20, 30); editor.pencilAddPoint(60, 10)
+  const cancelled = vi.fn()
+  editor.onEditorEvent('gesture:cancelled', cancelled)
+  key('page-after')
+  await shows(editor, page2.id)
+  expect(cancelled).toHaveBeenCalledOnce()
+  expect(editor.state.pencilState).toBeNull()
+  expect(graph.getChildren(page.id).filter((node) => node.type === 'VECTOR')).toHaveLength(2)
+  expect(graph.getChildren(page2.id)).toEqual([])
+  key('page-after')
+  key('page-before')
+  await shows(editor, page.id)
+})
+
+test('what is started while the next page loads ends on the page it was started on', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  await nextTick()
+  const loading = Promise.withResolvers<void>()
+  const prepare = editor.preparePage
+  vi.spyOn(editor, 'preparePage').mockImplementationOnce(async (...asked) => {
+    const ready = await prepare(...asked)
+    await loading.promise
+    return ready
+  })
+  click(button('Page 2'))
   editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
-  const pageKey = harness.keys!.shortcuts.find((shortcut) => [shortcut.keys].flat().includes('PageDown'))!
-  expect(pageKey.run()).toBe(false)
+  loading.resolve()
+  await shows(editor, page2.id)
   expect(editor.state.penState).toBeNull()
+  expect(graph.getChildren(page.id).map((node) => node.type)).toEqual(['VECTOR'])
+  expect(graph.getChildren(page2.id)).toEqual([])
+})
+
+test('Undo and Redo show the page their step was made on', async () => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penCommit(false)
+  const nextPage = async () => { key('page-after'); await shows(editor, page2.id) }
+  await nextPage()
+  editor.undoAction()
+  // The path is open again, on the page it belongs to.
+  expect(editor.state.currentPageId).toBe(page.id)
+  expect(editor.state.penState).not.toBeNull()
+  await nextPage()
+  const made = editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  expect(graph.getNode(made)?.parentId).toBe(page2.id)
+  key('page-before')
+  await shows(editor, page.id)
+  editor.undoAction()
+  expect(editor.state.currentPageId).toBe(page2.id)
+  key('page-before')
+  await shows(editor, page.id)
+  editor.redoAction()
+  expect(editor.state.currentPageId).toBe(page2.id)
+})
+
+test('a page that can’t be shown says so, whichever way it was asked for, and Retry shows it', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  await nextTick()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const alerts = () => findAll(root, (n) => n.role === 'alert').map(textContent)
+  for (const ask of [() => click(button('Page 2')), () => key('page-after')]) {
+    log.mockClear()
+    vi.spyOn(editor, 'preparePage').mockRejectedValueOnce(new Error('nope'))
+    ask()
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    await nextTick()
+    expect(alerts().join()).toContain('Couldn’t show that page.')
+    expect(editor.state.currentPageId).toBe(page.id)
+  }
+  click(button('Retry'))
+  await shows(editor, page2.id)
+  await nextTick()
+  expect(alerts()).toEqual([])
 })
 
 test('Add page is one Undo step', async () => {
@@ -465,6 +539,25 @@ test('a typed size moves constrained children, as one Undo step', async () => {
   expect(graph.getNode(child.id)?.x).toBe(140)
 })
 
+test('a size or opacity set by hand leaves the variable it followed, in the same Undo step', async () => {
+  const { root, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const brand = graph.createCollection('Brand')
+  const layer = graph.createNode('RECTANGLE', page.id, box('Box'))
+  for (const [path, value] of [['width', 40], ['opacity', 50]] as const) {
+    editor.bindVariable(layer.id, path, graph.createVariable(path, 'FLOAT', brand.id, value).id)
+  }
+  const bound = structuredClone({ width: layer.width, opacity: layer.opacity, boundVariables: layer.boundVariables })
+  expect(Object.keys(bound.boundVariables)).toEqual(['width', 'opacity'])
+  editor.select([layer.id])
+  await nextTick()
+  enter(findAll(root, (n) => n.class === 'number-input')[0], '80')
+  enter(findAll(root, (n) => n['aria-label'] === 'Opacity')[0], '90')
+  expect(layer).toMatchObject({ width: 80, opacity: 0.9, boundVariables: {} })
+  expect(layer.boundVariables).toEqual({})
+  editor.undoAction(); editor.undoAction()
+  expect(layer).toMatchObject(bound)
+})
+
 test('Combine as variants undoes in one step, names included', async () => {
   const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
   const a = graph.createNode('COMPONENT', page.id, box('Button/Primary'))
@@ -477,13 +570,14 @@ test('Combine as variants undoes in one step, names included', async () => {
   expect(graph.getChildren(page.id).map((node) => node.name)).toEqual(['Button/Primary', 'Button/Secondary'])
 })
 
-test('ordinarily named components combine into a variant property that Add variant extends', async () => {
+test.each(['the button', 'its shortcut'])('ordinarily named components combined by %s make a variant property that Add variant extends', async (way) => {
   const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
   const a = graph.createNode('COMPONENT', page.id, box('Rectangle 1'))
   const b = graph.createNode('COMPONENT', page.id, box('Rectangle 2', 60))
   editor.select([a.id, b.id])
   await nextTick()
-  click(button('Combine as variants'))
+  if (way === 'the button') click(button('Combine as variants'))
+  else expect(key('combine-variants')).not.toBe(false)
   await nextTick()
   const set = editor.getSelectedNode()!
   expect(set.name).toBe('Rectangle 1')
@@ -505,9 +599,73 @@ test('commands the engine would decline for layers in different parents are not 
   expect(button('Wrap in auto layout')?.['aria-description']).toBeTruthy()
   expect(button('Create component')).toBeUndefined()
   expect(button('Union')).toBeUndefined()
-  editor.select([graph.createNode('COMPONENT', page.id, box('Made', 120)).id])
+  const component = graph.createNode('COMPONENT', page.id, box('Made', 120))
+  graph.createNode('RECTANGLE', component.id, box('Part'))
+  editor.select([component.id])
   await nextTick()
   expect(button('Create component')).toBeUndefined()
+  expect(key('combine-variants')).toBe(false)
+
+  // The parts of an instance keep their places.
+  const instance = graph.createInstance(component.id, page.id)!
+  editor.select([graph.getChildren(instance.id)[0]!.id])
+  await nextTick()
+  expect(button('Wrap in auto layout')?.disabled).toBe(true)
+  expect(button('Create component')).toBeUndefined()
+})
+
+test('a layer locked while it is selected can’t be changed until it is unlocked', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const [a, b] = ['One', 'Two'].map((name, index) => graph.createNode('RECTANGLE', page.id, box(name, index * 60)))
+  editor.select([a!.id, b!.id])
+  await nextTick()
+  const off = () => [
+    findAll(root, (n) => n.tag === 'fieldset')[0]!.disabled,
+    ...['Blend mode', 'Opacity'].map((label) => findAll(root, (n) => n['aria-label'] === label)[0]!.disabled),
+  ]
+  expect(off()).toEqual([false, false, false])
+  click(button('Lock One'))
+  await nextTick()
+  expect(off()).toEqual([true, true, true])
+  expect(textContent(root)).toContain('Unlock them in Layers')
+  click(button('Unlock One'))
+  await nextTick()
+  expect(off()).toEqual([false, false, false])
+})
+
+test('choosing, hiding or locking a layer in Layers ends the text being typed', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  const other = graph.createNode('RECTANGLE', page.id, box('Panel', 60))
+  await nextTick()
+  const pressed = { metaKey: false, ctrlKey: false, shiftKey: false }
+  for (const act of [() => click(findAll(root, (n) => n.title === 'Panel')[0], pressed), () => click(button('Hide Panel')), () => click(button('Lock Panel'))]) {
+    editor.select([text.id]); editor.startTextEditing(text.id)
+    await nextTick()
+    act()
+    await nextTick()
+    expect(editor.state.editingTextId).toBeNull()
+    expect(button('Done')).toBeUndefined()
+  }
+  expect(graph.getNode(other.id)).toMatchObject({ visible: false, locked: true })
+})
+
+test('a refused change in Properties or Layers says so', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const frame = graph.createNode('FRAME', page.id, { ...box('Card'), width: 200 })
+  editor.select([graph.createNode('RECTANGLE', frame.id, box('Pinned')).id])
+  await nextTick()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const refuse = () => { throw new Error('nope') }
+  const alert = () => findAll(root, (n) => n.role === 'alert').map(textContent)
+  vi.spyOn(editor, 'updateNodeWithUndo').mockImplementation(refuse)
+  enter(findAll(root, (n) => n.tag === 'select' && n.class === 'prop-select')[0], 'MAX')
+  await nextTick()
+  expect(alert()).toEqual(['Couldn’t change that constraint.'])
+  vi.spyOn(editor, 'toggleNodeLock').mockImplementation(refuse)
+  click(button('Lock Card'))
+  await nextTick()
+  expect(alert()).toEqual(['Couldn’t lock or unlock that layer.'])
 })
 
 test('the toolbar lists the engine tools that work on the canvas, without Comment', async () => {
@@ -518,6 +676,16 @@ test('the toolbar lists the engine tools that work on the canvas, without Commen
     click(button(label!))
     expect(editor.state.activeTool).toBe(tool)
   }
+})
+
+test('switching to Designer ends the text being typed in Easy', async () => {
+  const { editor, graph, page, button, click } = mountEditor()
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  await nextTick()
+  editor.select([text.id]); editor.startTextEditing(text.id)
+  click(button('Designer'))
+  await nextTick()
+  expect(editor.state.editingTextId).toBeNull()
 })
 
 test.each([['switching', 1280], ['narrowing', 700]] as const)('%s to Easy ends Designer’s tool and open path', async (how, width) => {

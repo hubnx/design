@@ -37,8 +37,31 @@ export const CONSTRAINT_OPTIONS: Readonly<Record<'horizontal' | 'vertical', Read
 
 export const canEditNodeSize = (node: SceneNode | null) => Boolean(node && node.type !== 'CANVAS')
 
+/** A value set by hand leaves the variable it followed, which would put it back when the file is opened. Called inside that change's Undo step. */
+export function leaveVariables(editor: Editor, ids: Iterable<string>, followed: (path: string) => boolean) {
+  for (const id of ids) {
+    for (const path of Object.keys(editor.graph.getNode(id)?.boundVariables ?? {})) if (followed(path)) editor.unbindVariable(id, path)
+  }
+}
+
+/** Whether the selected layers sit side by side where the engine takes new ones, so not inside an instance: it declines the rest without a word. */
+export function canRegroup(editor: Editor) {
+  const [parent, ...others] = new Set(editor.getSelectedNodes().map((node) => node.parentId))
+  return Boolean(parent) && !others.length && editor.acceptsChildren(parent!)
+}
+
+/** One Undo step, names included. False when the selected layers aren't components side by side. */
+export function combineAsVariants(editor: Editor) {
+  const nodes = editor.getSelectedNodes()
+  if (nodes.length < 2 || nodes.some((node) => node.type !== 'COMPONENT') || !canRegroup(editor)) return false
+  editor.recordEdit({ label: 'Combine as variants', selection: 'restore' }, () => {
+    nameVariants(editor, nodes)
+    editor.createComponentSetFromComponents()
+  })
+}
+
 /** The engine reads variant properties from names alone, and makes none without `/` or `Property=Value`. */
-export function nameVariants(editor: Editor, nodes: readonly SceneNode[]) {
+function nameVariants(editor: Editor, nodes: readonly SceneNode[]) {
   if (deriveVariantProperties(nodes, () => '')) return
   const plain = (name: string) => name.replace(/[/=,]/g, ' ').trim()
   const set = plain(nodes[0]?.name ?? '')

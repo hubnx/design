@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { endEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
+import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
@@ -23,11 +24,10 @@ const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
 const storage = createAutosaveController(editor, { initialTitle, initialJob })
 const view = createViewController()
-// Designer's tools have no controls in Easy, so nothing of theirs may go on running there.
+// Neither view shows the other's controls, so nothing begun in one goes on in the other.
 watch(() => view.effective, (next) => {
-  if (next !== 'easy') return
-  endEdits(editor)
-  editor.setTool('SELECT')
+  try { endEdits(editor) } catch (error) { console.error('design.view.edit_left_open', error) }
+  if (next === 'easy') editor.setTool('SELECT')
 })
 const easyControls = useTemplateRef<InstanceType<typeof EasyControls>>('easyControls')
 const designerLeft = useTemplateRef<HTMLElement>('designerLeft')
@@ -38,6 +38,9 @@ const editText = (id: string) => easyControls.value?.editText(id)
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
 const downloadOpen = ref(false)
+function openDownload() { downloadOpen.value = editable.value }
+// The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
+watch(editable, ready => { if (!ready) downloadOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
 // A file opened after a failed start leaves that failure behind.
 const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
@@ -69,10 +72,22 @@ const canUndo = computed(() => pendingText.value || history.value.canUndo)
 const canRedo = computed(() => !pendingText.value && history.value.canRedo)
 const undoStep = computed(() => pendingText.value ? 'Edit text' : history.value.undo)
 
+const missedPage = ref('')
+async function showPage(id: string) {
+  missedPage.value = ''
+  try { await openPage(editor, id) } catch (error) {
+    console.error('design.page.show_failed', error)
+    missedPage.value = id
+  }
+}
+
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
-const stopHistory = editor.onEditorEvent('history:changed', onHistoryEvent)
-const stopGraph = editor.onEditorEvent('graph:replaced', onHistoryEvent)
-onUnmounted(() => { view.dispose(); storage.dispose(); stopHistory(); stopGraph(); editor.dispose() })
+const stops = [
+  showHistoryPages(editor),
+  editor.onEditorEvent('history:changed', onHistoryEvent),
+  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; onHistoryEvent() }),
+]
+onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
 
 const undoHint = computed(() => (canUndo.value ? (undoStep.value ? `Undo ${undoStep.value}` : 'Undo') : 'Nothing to undo'))
 const redoHint = computed(() => (canRedo.value ? (history.value.redo ? `Redo ${history.value.redo}` : 'Redo') : 'Nothing to redo'))
@@ -180,7 +195,7 @@ async function openTemplate(id: string) {
       </div>
       <div class="toolbar-group toolbar-actions">
         <button type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
-          aria-keyshortcuts="Control+Shift+E Meta+Shift+E" @click="downloadOpen = true">Download</button>
+          aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
     </div>
   </header>
@@ -189,17 +204,23 @@ async function openTemplate(id: string) {
     <span>{{ activeFailure.message }}</span>
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
   </div>
+  <div v-if="missedPage" class="shell-alert" role="alert">
+    <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
+    <span>Couldn’t show that page.</span>
+    <button type="button" class="button-secondary" @click="showPage(missedPage)">Retry</button>
+    <button type="button" class="button-quiet" @click="missedPage = ''">Dismiss</button>
+  </div>
   <main class="editor-main" :data-view="view.effective">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :edit-text="editText" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :edit-text="editText" @ready="onReady" @download="openDownload" @page="showPage" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>
     <DesignerControls v-if="view.effective === 'designer' && designerLeft && designerToolbar && designerRight"
       :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight"
-      :canvas-ready="editable" :view="view" />
+      :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>
 </template>
