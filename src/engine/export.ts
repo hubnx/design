@@ -30,7 +30,12 @@ function exportLayers(editor: Editor, scope: DesignExportOptions['scope']) {
   const { currentPageId, selectedIds } = editor.state
   // Undoing Add page removes the page on screen a moment before the engine opens another.
   const page = editor.graph.getNode(currentPageId)!
-  if (scope !== 'selection' || !selectedIds.size) return [...page?.childIds ?? []]
+  if (scope !== 'selection' || !selectedIds.size) {
+    const layers = page?.childIds ?? []
+    const frames = layers.filter((id) => { const { type, visible } = editor.graph.getNode(id)!; return type === 'FRAME' && visible })
+    // The only frame on a page is the design. What lies beside it is no part of it, as in print and in Canva.
+    return frames.length === 1 ? frames : [...layers]
+  }
 
   // Stop at each selected root so its descendants are painted only once.
   function selectedRoots(id: string): string[] {
@@ -58,7 +63,10 @@ export function downloadDimensions(editor: Editor, scope: DesignExportOptions['s
   const nodeIds = exportLayers(editor, scope)
   const graph = options?.transparent && options.format === 'png' ? exportGraph(editor, nodeIds, options) : editor.graph
   const bounds = exportBounds(graph, nodeIds)
-  return bounds && rasterSize(bounds, scale)
+  const size: { width: number; height: number; leavesOut?: true } | undefined = bounds && rasterSize(bounds, scale)
+  const shown = editor.graph.getChildren(editor.state.currentPageId).filter(({ visible }) => visible)
+  // The dialog says so when something beside the design stays out.
+  return size && scope === 'page' && shown.length > nodeIds.length ? { ...size, leavesOut: true as const } : size
 }
 
 class MissingPicture extends Error {}

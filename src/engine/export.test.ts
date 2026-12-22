@@ -84,6 +84,23 @@ test('transparent SVG removes only root fills and leaves the design and history 
   expect(editor.undo.canUndo).toBe(false)
 })
 
+test('a page with one frame downloads as that frame, and says when something lies beside it', async () => {
+  const { editor, graph, frame, pageId } = design()
+  const beside = graph.createNode('RECTANGLE', pageId, { x: 300, width: 40, height: 40, fills: [{ ...ink, color: { r: 0, g: 1, b: 0, a: 1 } }] })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100, leavesOut: true })
+  expect((await exportDesign(editor, { format: 'svg', scope: 'page' })).data).not.toContain('#00FF00')
+  // Nobody misses a hidden layer.
+  graph.updateNode(beside.id, { visible: false })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100 })
+  graph.updateNode(beside.id, { visible: true })
+  // With two frames, or none, nothing says which layers are the design.
+  const second = graph.createNode('FRAME', pageId, { x: 400, width: 50, height: 50 })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 450, height: 100 })
+  graph.deleteNode(second.id)
+  graph.deleteNode(frame.id)
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 40, height: 40 })
+})
+
 test('SVG returns readable warnings for omitted effects', async () => {
   const { editor, graph, frame } = design()
   graph.updateNode(frame.id, { effects: [{ type: 'GLASS', visible: true } as typeof frame.effects[number]] })

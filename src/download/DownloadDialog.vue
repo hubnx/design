@@ -66,6 +66,7 @@ async function download() {
           <label><input v-model="scope" type="radio" value="selection" name="scope"
             :disabled="!editor.state.selectedIds.size"> Selection</label>
         </div>
+        <span v-if="prefs.format !== 'fig' && size?.leavesOut">What lies beside the design is left out.</span>
         <label v-if="prefs.format === 'png' || prefs.format === 'svg'" class="check">
           <input v-model="transparent" type="checkbox"> Transparent background
         </label>
