@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { easySelection, isLocked, placeAt, startingStyle, viewportCentre } from '../engine/easy.ts'
+import { easySelection, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
@@ -16,7 +16,8 @@ const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 type ToolAction = 'place' | 'toggle'
 type BarAction = { action: 'edit'; id: string } | { action: 'commit' }
-const panelError = ref<{ action: ToolAction; message: string } | null>(null)
+type Point = { x: number; y: number }
+const panelError = ref<{ action: ToolAction; point?: Point; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
 const design = ref(0)
 // What failed, or is under way, is about its own design: a layer of the next one can have the same id.
@@ -40,30 +41,16 @@ function closePanel() {
   panelError.value = null
 }
 
-function addText(action: ToolAction, clicked?: { x: number; y: number }) {
-  panelError.value = null
+function addText(action: ToolAction, point?: Point) {
+  panelError.value = barError.value = null
   try {
-    if (action === 'toggle') {
-      editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
-      return
-    }
-    editor.commitTextEdit()
-    editor.setTool('SELECT')
-    const point = clicked ?? viewportCentre(editor)
-    const { x, y, parentId, layoutPositioning } = placeAt(editor, point)
-    const style = startingStyle(editor, parentId, point)
-    // The line's middle, about 0.6 of its size down, comes where the person pointed.
-    const top = y - 0.6 * (style.fontSize ?? 0)
-    const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
-      const id = editor.createShape('TEXT', x, top, 0, 0, parentId)
-      editor.updateNodeWithUndo(id, { x, y: top, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning, ...style })
-      editor.select([id])
-      return id
-    })
-    editText(id)
+    if (action === 'place') startText(editor, point)
+    else editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
   } catch (error) {
     console.error('design.easy.text_tool_failed', error)
-    panelError.value = { action, message: action === 'place' ? 'Couldn’t add text.' : 'Couldn’t switch to the Text tool.' }
+    // T picks the tool while its panel is folded away.
+    props.view.showPanel('Text')
+    panelError.value = { action, point, message: action === 'place' ? 'Couldn’t add text.' : 'Couldn’t switch to the Text tool.' }
   }
 }
 
@@ -114,11 +101,11 @@ function runBarAction(request: BarAction) {
         <div v-if="panelError" class="inline-error" role="alert">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ panelError.message }}</span>
-          <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action)">Retry</button>
+          <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action, panelError.point)">Retry</button>
         </div>
       </div>
       <div v-else class="panel-body">
-        <EasySettings :key="[design, openPanel, openPanel !== 'Uploads' && selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
+        <EasySettings :key="[design, openPanel, openPanel === 'Uploads' ? editor.state.currentPageId : selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
       </div>
     </section>
   </div>

@@ -243,6 +243,11 @@ describe('installEasyInput', () => {
     expect(addText).toHaveBeenCalledTimes(2)
     expect(press).not.toHaveBeenCalled()
     expect(editText).not.toHaveBeenCalled()
+    const right = fire('mousedown', { button: 2, clientX: 110, clientY: 120 })
+    expect(right.cancelBubble).toBe(true)
+    fire('mouseup', { button: 2, clientX: 110, clientY: 120 })
+    expect(addText).toHaveBeenCalledTimes(2)
+    expect(press).not.toHaveBeenCalled()
     // Panning with the middle button and pinching stay the engine's.
     fire('mousedown', { button: 1, clientX: 110, clientY: 120 })
     fire('touchstart', { touches: [finger, touchPoint(2, 200, 200)], changedTouches: [] })

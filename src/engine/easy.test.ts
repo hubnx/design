@@ -1,9 +1,12 @@
+import { withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { computeAllLayouts } from '@open-pencil/core/layout'
 import { fontManager } from '@open-pencil/core/text'
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor, openFigBytes, serializeDocument } from './index.ts'
-import { addPicture, easySelection, hiddenToolKeys, layerKeys, localFonts, placeAt, skipLocked, startingStyle } from './easy.ts'
+import { createDesignEditor, openFigBytes, serializeDocument, type SceneNode } from './index.ts'
+import { addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText } from './easy.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -81,6 +84,22 @@ test('a text styled in parts shows its first character, whose size and colour th
   select(text.id).setColour('#abcdef')
   expect(text).toMatchObject({ fontSize: 24, styleRuns: [] })
   expect(select(text.id)).toMatchObject({ fontSize: 24, colour: '#ABCDEF' })
+})
+
+test('a font chosen while typing loads the faces of every character, as it goes to them all', async () => {
+  const { editor, text, select } = fixture()
+  // Gives the engine its text editor, without a drawing surface.
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  const load = vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
+  const controls = select(text.id)
+  editor.startTextEditing(text.id)
+  expect(editor.state.editingTextId).toBe(text.id)
+  await controls.setFont('Poppins')
+  expect(load.mock.calls.sort()).toEqual([['Poppins', 'Bold Italic'], ['Poppins', 'Regular Italic']])
+  expect(text.fontFamily).toBe('Poppins')
+  expect(text.styleRuns.some(run => run.style.fontFamily)).toBe(false)
 })
 
 test('a family without the weight or slant takes the nearest it has', async () => {
@@ -216,26 +235,155 @@ test('a picture added over a design goes on top of it, outside its layout', asyn
   expect(placeAt(editor, { x: 400, y: 300 })).toEqual({ x: 400, y: 300, parentId: page.id, layoutPositioning: 'AUTO' })
 })
 
-test('words start large enough to read, black or white by what is painted behind them', () => {
+test('a picture stays whole inside a design that is not in the middle of the view', async () => {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())
-  const at = { x: 50, y: 50 }
-  expect(startingStyle(editor, page.id, at)).toEqual({})
+  editor.setViewportSize(800, 600)
+  // The view's middle is at 400, 300: 300, 200 in the design, whose own is at 250, 250.
+  const design = graph.createNode('FRAME', page.id, { x: 100, y: 100, width: 500, height: 500 })
+  pictureSized(2000, 2000)
+  await addPicture(editor, file)
+  expect(editor.getSelectedNode()).toMatchObject({ parentId: design.id, x: 0, y: 0, width: 500, height: 500 })
+  pictureSized(450, 100)
+  await addPicture(editor, file)
+  expect(editor.getSelectedNode()).toMatchObject({ x: 50, y: 150, width: 450, height: 100 })
+})
+
+test('a design in a group is still the design, and one inside a component is left alone', () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const inside = (type: 'GROUP' | 'SECTION' | 'COMPONENT', x: number) => {
+    const holder = graph.createNode(type, page.id, { x, width: 200, height: 200 })
+    return graph.createNode('FRAME', holder.id, { width: 200, height: 200 })
+  }
+  for (const [type, x] of [['GROUP', 0], ['SECTION', 300]] as const) {
+    const design = inside(type, x)
+    graph.createNode('FRAME', design.id, { width: 200, height: 200 })
+    expect(placeAt(editor, { x: x + 50, y: 60 })).toEqual({ x: 50, y: 60, parentId: design.id, layoutPositioning: 'AUTO' })
+  }
+  inside('COMPONENT', 600)
+  expect(placeAt(editor, { x: 650, y: 60 })).toMatchObject({ x: 650, y: 60, parentId: page.id })
+})
+
+test('a picture goes on top of a design that draws its first layer on top, and Undo and Redo keep the order', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  editor.setViewportSize(800, 600)
+  const design = graph.createNode('FRAME', page.id, { width: 800, height: 600, layoutMode: 'VERTICAL', itemReverseZIndex: true,
+    primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
+  const cards = [1, 2].map(() => graph.createNode('RECTANGLE', design.id, { width: 800, height: 300 }).id)
+  pictureSized(100, 100)
+  await addPicture(editor, file)
+  const picture = editor.getSelectedNode()!.id
+  const order = [cards[1], cards[0], picture]
+  expect(layersOf(editor, design.id).map(layer => layer.id)).toEqual(order)
+  editor.undoAction()
+  expect(design.childIds).toEqual(cards)
+  editor.redoAction()
+  expect(layersOf(editor, design.id).map(layer => layer.id)).toEqual(order)
+  expect(cards.map(id => graph.getNode(id)!.y)).toEqual([0, 300])
+})
+
+test('words start large enough to read, black or white by what the canvas shows where they go', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
   const design = graph.createNode('FRAME', page.id, { width: 1080, height: 1920, fills: [colorToFill('#101820')] })
-  const colour = () => startingStyle(editor, design.id, at).fills?.[0]?.color
-  const [black, white] = [{ r: 0, g: 0, b: 0, a: 1 }, { r: 1, g: 1, b: 1, a: 1 }]
-  expect(startingStyle(editor, design.id, at).fontSize).toBe(60)
-  expect(colour()).toEqual(white)
-  const card = graph.createNode('RECTANGLE', design.id, { width: 100, height: 100, fills: [{ ...gradient, opacity: 1, gradientStops: [
-    { position: 0, color: colorToFill('#ffffff').color }, { position: 1, color: colorToFill('#ffd9a0').color }] }] })
-  graph.createNode('TEXT', design.id, { text: 'Bake sale', width: 100, height: 100, fills: [colorToFill('#101820')] })
-  expect(colour()).toEqual(black)
-  graph.updateNode(card.id, { fills: [{ ...colorToFill('#ffffff'), opacity: 0.2 }] })
-  expect(colour()).toEqual(white)
-  graph.updateNode(card.id, { fills: [stillFramePaint('photo')] })
-  expect(colour()).toBeUndefined()
-  graph.updateNode(design.id, { width: 90, height: 90 })
-  expect(startingStyle(editor, design.id, at).fontSize).toBe(12)
+  const [dark, light] = [colorToFill('#101820'), colorToFill('#ffffff')]
+  const card = (y: number, fills: SceneNode['fills'], type: 'RECTANGLE' | 'ELLIPSE' = 'RECTANGLE') =>
+    graph.createNode(type, design.id, { y, width: 400, height: 200, fills })
+  card(200, [light])
+  graph.createNode('TEXT', design.id, { y: 200, text: 'Bake sale', width: 400, height: 200, fontSize: 60, fills: [dark] })
+  graph.updateNode(card(400, [{ ...gradient, opacity: 1, gradientTransform: { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 },
+    gradientStops: [{ position: 0, color: dark.color }, { position: 1, color: light.color }] }]).id, { width: 1080 })
+  card(600, [light], 'ELLIPSE')
+  card(800, [light])
+  card(800, [dark, { ...light, opacity: 0.2 }])
+  const picture = card(1000, [])
+  const ink = (x: number, y: number) => {
+    const { fontSize, fills } = startingStyle(editor, design.id, { x, y }, true)
+    return [fontSize, fills?.[0]?.color.r]
+  }
+  expect(ink(50, 100)).toEqual([60, undefined])
+  await withHeadlessExport(async (renderer, kit) => {
+    const paper = kit.MakeSurface(2, 2)!
+    paper.getCanvas().clear(kit.WHITE)
+    graph.updateNode(picture.id, { fills: [stillFramePaint(editor.storeImage(paper.makeImageSnapshot().encodeToBytes()!))] })
+    await renderer.prepareForExport(graph, page.id, [design.id])
+    editor.setCanvasKit(kit, renderer)
+    const [black, white] = [[60, 0], [60, 1]]
+    expect({ design: ink(50, 100), card: ink(50, 300), gradient: [ink(50, 500), ink(850, 500)], besideAnEllipse: ink(380, 620),
+      overlay: ink(50, 900), picture: ink(50, 1100) })
+      .toEqual({ design: white, card: black, gradient: [white, black], besideAnEllipse: white, overlay: white, picture: black })
+    expect(startingStyle(editor, page.id, { x: 3000, y: 0 })).toEqual({ fills: [colorToFill('#000000')] })
+    graph.updateNode(design.id, { width: 90, height: 90 })
+    expect(startingStyle(editor, design.id, { x: 0, y: 0 }).fontSize).toBe(12)
+    editor.removeCanvasRenderer(renderer)
+  })
+})
+
+/** An editor that takes typing without a canvas, and a design whose first layer is drawn on top. */
+function typist() {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  const design = graph.createNode('FRAME', page.id, { width: 1080, height: 1080, layoutMode: 'VERTICAL', itemReverseZIndex: true,
+    primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
+  const cards = [1, 2].map(() => graph.createNode('RECTANGLE', design.id, { width: 1080, height: 540 }))
+  computeAllLayouts(graph, page.id)
+  function type(words: string) {
+    const node = graph.getNode(editor.state.editingTextId!)!
+    editor.textEditor!.insert(words, node)
+    editor.updateTextEditNode(node.id, { text: editor.textEditor!.state!.text })
+  }
+  const steps = () => editor.undo.stacks.undo.map(step => step.label)
+  return { editor, graph, design, cards, type, steps }
+}
+
+test('a new text and the words typed into it are one Undo step, on top of the design, and move nothing', () => {
+  const { editor, design, cards, type, steps } = typist()
+  editor.select([cards[0]!.id])
+  startText(editor, { x: 100, y: 200 })
+  const id = editor.state.editingTextId!
+  expect(editor.graph.getNode(id)).toMatchObject({ parentId: design.id, x: 100, y: 164, fontSize: 60, layoutPositioning: 'ABSOLUTE' })
+  expect(layersOf(editor, design.id).at(-1)!.id).toBe(id)
+  type('Open ')
+  type('late')
+  easySelection(editor, id)!.setSize(80)
+  expect(steps()).toEqual(['Add text', 'Font size 80 px'])
+  expect(cards.map(({ y }) => y)).toEqual([0, 540])
+  editor.undoAction()
+  editor.undoAction()
+  expect(design.childIds).toEqual(cards.map(({ id }) => id))
+  expect([...editor.state.selectedIds]).toEqual([cards[0]!.id])
+  editor.redoAction()
+  expect(editor.graph.getNode(id)).toMatchObject({ text: 'Open late', fontSize: 60 })
+  editor.undoAction()
+  startText(editor, { x: 100, y: 200 })
+  type('Closed')
+  editor.undoAction()
+  expect([design.childIds.length, editor.state.editingTextId, steps().length]).toEqual([2, null, 0])
+})
+
+test('a text left empty goes again without a step, and what is typed as another design opens stays out of its history', () => {
+  const { editor, design, cards, type, steps } = typist()
+  editor.updateNodeWithUndo(cards[0]!.id, { opacity: 0.5 }, 'Opacity')
+  editor.select([cards[0]!.id])
+  for (const words of ['', ' ']) {
+    startText(editor)
+    if (words) type(words)
+    editor.commitTextEdit()
+    expect(design.childIds).toHaveLength(2)
+    expect(steps()).toEqual(['Opacity'])
+    expect([...editor.state.selectedIds]).toEqual([cards[0]!.id])
+  }
+  startText(editor)
+  type('Open late')
+  editor.replaceGraph(new SceneGraph())
+  editor.commitTextEdit()
+  editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  expect(steps()).toEqual(['Create rectangle'])
 })
 
 test('the keys Easy view holds back are those of tools it does not show', () => {
@@ -318,6 +466,15 @@ test('colour and picture controls edit what shows, not a fill hidden under an op
   const region = { windingRule: 'NONZERO' as const, loops: [], fills: [top] }
   const drawing = graph.createNode('VECTOR', group.id, { fills: [ink, photo], vectorNetwork: { vertices: [], segments: [], regions: [region] } })
   expect(select(drawing.id)).toMatchObject({ colour: undefined, canReplace: false })
+})
+
+test('a picture that fills a text can be replaced only while a character shows it', () => {
+  const { graph, group, select } = fixture()
+  const own = (start: number, length: number) => ({ start, length, style: { fills: [colorToFill('#123456')] } })
+  const text = graph.createNode('TEXT', group.id, { text: 'Bake sale', fills: [photo], styleRuns: [own(0, 4)] })
+  expect(select(text.id).canReplace).toBe(true)
+  graph.updateNode(text.id, { styleRuns: [own(0, 4), own(4, 5)] })
+  expect(select(text.id)).toMatchObject({ canReplace: false, colour: '#123456' })
 })
 
 test('a Display P3 document shows and stores the same colour', () => {

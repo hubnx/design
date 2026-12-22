@@ -106,8 +106,13 @@ test('a copy pastes on top of another design, which is told which pictures staye
 test.each([
   { what: 'words', data: () => clipboard([], { 'text/plain': 'Saturday 14 March' }), step: 'Paste text', layer: { type: 'TEXT', text: 'Saturday 14 March', fontSize: 33 } },
   { what: 'a long text', data: () => clipboard([], { 'text/plain': 'Everyone is welcome. '.repeat(20) }), step: 'Paste text', layer: { type: 'TEXT', width: 640 } },
-  { what: 'an SVG', data: () => clipboard([], { 'text/plain': badge }), step: 'Paste SVG', layer: { width: 40, height: 40 } },
-  { what: 'a picture', data: () => clipboard([picture], { 'text/plain': 'Cover.png' }), step: 'Add picture Cover.png', layer: { type: 'RECTANGLE', name: 'Cover', width: 100, height: 50 } },
+  { what: 'words with a picture of them', data: () => clipboard([picture], { 'text/plain': 'Open late', 'text/html': '<style>p { color: red }</style><p>Open&nbsp;late</p>' }), step: 'Paste text', layer: { type: 'TEXT', text: 'Open late' } },
+  { what: 'a page about Figma', data: () => clipboard([], { 'text/plain': 'Its mark is (figma)', 'text/html': '<p>Its mark is (figma)</p>' }), step: 'Paste text', layer: { type: 'TEXT', text: 'Its mark is (figma)' } },
+  { what: 'an SVG', data: () => clipboard([], { 'text/plain': badge }), step: 'Paste SVG', layer: { type: 'FRAME', width: 40, height: 40, fills: [] } },
+  { what: 'an SVG larger than the design', data: () => clipboard([], { 'text/plain': badge.replace(/="40"/g, '="1200"') }), step: 'Paste SVG', layer: { width: 600, height: 600 } },
+  { what: 'a picture', data: () => clipboard([picture], { 'text/plain': 'Cover.png' }), step: 'Add Cover.png', layer: { type: 'RECTANGLE', name: 'Cover', width: 100, height: 50 } },
+  { what: 'a picture copied from a web page', data: () => clipboard([picture], { 'text/plain': 'https://example.org/cover.png', 'text/html': '<meta charset="utf-8"><img src="https://example.org/cover.png" alt="Cover">' }),
+    step: 'Add Cover.png', layer: { type: 'RECTANGLE', width: 100, height: 50 } },
 ])('$what from elsewhere lands in the middle on top of the design, as one step that moves nothing else', async ({ data, step, layer }) => {
   const { editor, graph, frame, words, fire, steps } = open()
   const { x, y } = words
@@ -123,6 +128,91 @@ test.each([
   expect(graph.getChildren(editor.state.currentPageId)).toHaveLength(1)
   editor.redoAction()
   expect(graph.getChildren(frame.id)).toHaveLength(2)
+})
+
+/** The layers of a copy made in another design, as they go to one that never saw them. */
+async function copied() {
+  const from = open()
+  from.editor.select([from.words.id])
+  from.fire('copy', clipboard())
+  await settled(() => expect(from.whole['text/html']).toContain('(figma)'))
+  return from.whole
+}
+
+test('what is pasted twice at once lands on top of the design each time, above a first layer that is drawn on top', async () => {
+  const layers = await copied()
+  const { editor, graph, frame, fire, steps } = open()
+  graph.updateNode(frame.id, { itemReverseZIndex: true })
+  const drawing = () => clipboard([new File([badge], 'Badge.svg', { type: 'image/svg+xml' })])
+  for (const what of [drawing, drawing, () => clipboard([], layers), () => clipboard([], layers), () => clipboard([], { 'text/plain': 'Open late' })]) {
+    fire('paste', what())
+  }
+  await settled(() => expect(steps()).toHaveLength(5))
+  const added = graph.getChildren(frame.id).slice(0, -1)
+  expect(names(added).sort()).toEqual(['Badge', 'Badge', 'Open late', 'Words', 'Words'])
+  expect(added.every(({ layoutPositioning }) => layoutPositioning === 'ABSOLUTE')).toBe(true)
+  expect(graph.getChildren(editor.state.currentPageId)).toHaveLength(1)
+  for (let step = 0; step < 5; step++) editor.undoAction()
+  expect(graph.getChildren(frame.id)).toHaveLength(1)
+})
+
+test('a file still being read when another page is opened is let go', async () => {
+  const { editor, graph, frame, fire, steps } = open()
+  const read = Promise.withResolvers<string>()
+  const slow = Object.assign(new File([badge], 'Badge.svg', { type: 'image/svg+xml' }), { text: () => read.promise })
+  fire('drop', clipboard([slow]), { clientX: 200, clientY: 150 })
+  const other = graph.createNode('CANVAS', graph.rootId, { name: 'Second' })
+  await editor.switchPage(other.id)
+  read.resolve(badge)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect([other.childIds.length, frame.childIds.length, steps().length]).toEqual([0, 1, 0])
+})
+
+test('the frame a double-click entered keeps its layers where they are', async () => {
+  const layers = await copied()
+  const { editor, graph, frame, fire, steps } = open()
+  const card = graph.createNode('FRAME', frame.id, { width: 300, height: 200, ...flow })
+  const line = graph.createNode('RECTANGLE', card.id, { width: 300, height: 20 })
+  for (const data of [clipboard([], layers), clipboard([], { 'text/plain': badge }), clipboard([], { 'text/plain': 'Open late' })]) {
+    editor.select([line.id])
+    editor.enterContainer(card.id)
+    const before = steps().length
+    fire('paste', data)
+    await settled(() => expect(steps()).toHaveLength(before + 1))
+    expect(editor.getSelectedNode()).toMatchObject({ parentId: frame.id, layoutPositioning: 'ABSOLUTE' })
+  }
+  expect(card.childIds).toEqual([line.id])
+  expect(line).toMatchObject({ x: 0, y: 0 })
+})
+
+test('Undo after a paste that follows a nudge takes back the paste, then the nudge', async () => {
+  const layers = await copied()
+  for (const data of [clipboard([], layers), clipboard([], { 'text/plain': 'Open late' }), clipboard([picture])]) {
+    const { editor, graph, frame, fire, steps } = open()
+    const badge = graph.createNode('RECTANGLE', frame.id, { x: 50, y: 60, layoutPositioning: 'ABSOLUTE' })
+    editor.select([badge.id])
+    editor.nudgeSelected(5, 0)
+    fire('paste', data)
+    await settled(() => expect(steps()).toHaveLength(2))
+    expect(editor.getSelectedNode()).toMatchObject({ parentId: frame.id, layoutPositioning: 'ABSOLUTE' })
+    editor.undoAction()
+    expect(frame.childIds).toHaveLength(2)
+    expect(badge.x).toBe(55)
+    editor.undoAction()
+    expect(badge.x).toBe(50)
+  }
+})
+
+test('files dropped together are one step, and the ones that can’t be added are named', async () => {
+  const { editor, frame, fire, steps, tellLast } = open()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const other = (name: string) => new File(['x'], name)
+  fire('drop', clipboard([picture, other('Notes.docx'), new File([badge], 'Badge.svg', { type: 'image/svg+xml' }), other('Empty.svg')]), { clientX: 200, clientY: 150 })
+  await settled(() => expect(tellLast()).toBe('Couldn’t add “Notes.docx” and “Empty.svg”. Add a PNG, JPG, WebP or SVG file.'))
+  expect(steps()).toEqual(['Add 2 files'])
+  expect(names(editor.getSelectedNodes())).toEqual(['Cover', 'Badge'])
+  editor.undoAction()
+  expect(frame.childIds).toHaveLength(1)
 })
 
 test('a dropped picture lands where it was let go, a .fig opens, and no file makes the browser leave the design', async () => {

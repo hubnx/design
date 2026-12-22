@@ -553,13 +553,16 @@ test('words added in Easy view land on top of the design where they are clicked,
   const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
   const event = { button: 0, clientX: 500, clientY: 400, stopPropagation() {}, preventDefault() {} }
   for (const type of ['mousedown', 'mouseup']) (stage[type] as (press: Partial<MouseEvent>) => void)(event)
-  expect(editor.getSelectedNode()).toMatchObject({ type: 'TEXT', text: '', parentId: design.id, x: 500, y: 364, fontSize: 60,
-    layoutPositioning: 'ABSOLUTE', fills: [{ color: { r: 1, g: 1, b: 1 } }] })
+  expect(editor.getSelectedNode()).toMatchObject({ type: 'TEXT', text: '', parentId: design.id, x: 500, y: 364, fontSize: 60, layoutPositioning: 'ABSOLUTE' })
   expect(editor.textEditor!.isActive).toBe(true)
   expect(editor.state.activeTool).toBe('SELECT')
   expect(title).toMatchObject({ x, y })
-  editor.undoAction()
+  await nextTick()
+  expect(button('Undo').disabled).toBe(false)
+  click(button('Done'))
+  await nextTick()
   expect(editor.graph.getChildren(design.id)).toEqual([title])
+  expect(button('Undo').disabled).toBe(true)
 })
 
 test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {
@@ -596,6 +599,12 @@ test('Enter opens onto layers that can be edited: hidden and locked ones stay cl
   editor.select([])
   key('open-layer')
   expect([...editor.state.selectedIds]).toEqual([second!.id])
+  // Set to draw its first layer on top, a design opens onto that one.
+  const stacked = editor.graph.createNode('FRAME', page.id, { layoutMode: 'VERTICAL', itemReverseZIndex: true })
+  const [top] = [child(stacked.id), child(stacked.id)]
+  editor.select([stacked.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([top])
 })
 
 test('arrows and keys that change a layer pass a locked one by', async () => {
@@ -811,6 +820,24 @@ test('Uploads and Colours share one panel and cancellation keeps the selected pi
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
   expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
   expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
+})
+
+test('a failed upload’s Retry goes with its page, so it never adds the picture to another one', async () => {
+  const { editor, root, button } = await mountWithText()
+  const other = editor.graph.createNode('CANVAS', editor.graph.rootId, { name: 'Second' })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(easy, 'addPicture').mockRejectedValue(new Error('damaged'))
+  click(button('Uploads'))
+  await nextTick()
+  const input = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  markRaw(input).click = () => (input.onchange as () => void)()
+  input.files = [{ name: 'Cover.png' }]
+  click(button('Add picture'))
+  await vi.waitFor(() => expect(button('Retry')).toBeDefined())
+  await editor.switchPage(other.id)
+  await nextTick()
+  expect(button('Retry')).toBeUndefined()
+  expect(button('Add picture').disabled).toBe(false)
 })
 
 test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {

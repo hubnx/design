@@ -88,6 +88,7 @@ const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
   showHistoryPages(editor),
   editor.onEditorEvent('history:changed', onHistoryEvent),
+  editor.onEditorEvent('edit:discarded', syncHistory),
   editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; onHistoryEvent() }),
 ]
 onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
@@ -151,7 +152,7 @@ async function openTemplate(id: string) {
   const template = getTemplate(id)
   if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link, choose another template or open a file.' }; return }
   try {
-    await loadTemplateIntoGraph(graph, page.id, await template.loadSource())
+    await loadTemplateIntoGraph(graph, page.id, await template.loadTree())
     editor.zoomToFit()
     storage.markReady({ title: template.title, job: template.job })
   } catch (error) {

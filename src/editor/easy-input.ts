@@ -71,9 +71,11 @@ export function installEasyInput(
   const onMouseDown = (event: Event) => {
     const e = event as MouseEvent
     if (pending?.kind === 'touch') return
-    const adds = e.button === 0 && picksPlace()
-    if (adds) take(e)
-    else if (e.button !== 0 || modified(e) || !canInspect(editor, enabled)) { pending = null; return }
+    pending = null
+    const adds = picksPlace()
+    // The middle button pans. The engine's Text tool would take any other for a click.
+    if (adds && e.button !== 1) take(e)
+    if (e.button !== 0 || !adds && (modified(e) || !canInspect(editor, enabled))) return
     pending = { kind: 'mouse', x: e.clientX, y: e.clientY, prior: soleSelectedId(editor), adds }
   }
   const onMouseMove = (event: Event) => {
