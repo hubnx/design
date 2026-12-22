@@ -12,7 +12,7 @@ export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, type DownloadFormat } from './export.ts'
-export { endEdits, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
+export { endEdits, hasOpenPath, keepOpenPath, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
 export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
