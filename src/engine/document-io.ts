@@ -41,6 +41,18 @@ export function keepOpenPath(editor: Editor) {
   if (hasOpenPath(editor)) throw new Error('The path was not kept')
 }
 
+/**
+ * Records what is being typed where a file would still have the words from before it: in a text that shows a variable,
+ * and in a component or a copy of one. The typing goes on.
+ */
+export function keepOpenText(editor: Editor) {
+  const id = editor.state.editingTextId
+  const node = id ? editor.graph.getNode(id) : undefined
+  if (!node) return
+  const fromElsewhere = 'text' in node.boundVariables || editor.graph.closest(node.id, ({ type }) => type === 'INSTANCE' || type === 'COMPONENT')
+  if (fromElsewhere) editor.runTextEditStep(() => {})
+}
+
 /** Ends typing, nudges and paths on the design they were made in, or throws while a path can't be kept. With none in progress it changes nothing. */
 export function endEdits(editor: Editor) {
   const changed = hasOpenPath(editor)

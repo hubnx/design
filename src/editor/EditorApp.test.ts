@@ -78,6 +78,7 @@ vi.mock('../engine/index.ts', () => ({
   isRaster: () => false,
   hasOpenPath: () => false,
   keepOpenPath: vi.fn(),
+  keepOpenText: vi.fn(),
   endEdits: vi.fn(),
   openFigBytes,
   serializeDocument,
@@ -701,6 +702,30 @@ test('the selection bar finishes typing before a size change and shows font fail
   expect(load).toHaveBeenCalledTimes(2)
 })
 
+test('a font that failed on one design says nothing about the next, though its layer has the same id', async () => {
+  const { editor, page, root, error, button } = await mountWithText()
+  const [next, words] = [engine.createDesignEditor(), { text: 'Words', fontFamily: 'Inter' }]
+  const text = editor.graph.createNode('TEXT', page.id, words)
+  const twin = next.editor.graph.createNode('TEXT', next.page.id, words)
+  expect(twin.id).toBe(text.id)
+  editor.select([text.id])
+  const settings = easy.easySelection(editor, text.id)!
+  vi.spyOn(settings, 'setFont').mockRejectedValueOnce(new Error('offline'))
+  vi.spyOn(easy, 'easySelection').mockReturnValueOnce(settings)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  selectedNode.value = text
+  selectedCount.value = 1
+  await nextTick()
+  const changeFont = findAll(root, node => node.tag === 'select')[0]!.onChange as (event: object) => void
+  changeFont({ target: { value: 'Lora' } })
+  await vi.waitFor(() => expect(error()).toContain('Font missing'), { timeout: 10_000 })
+  editor.replaceGraph(next.editor.graph)
+  selectedNode.value = twin
+  await nextTick()
+  expect(button('Edit text')).toBeDefined()
+  expect(error()).toBe('')
+})
+
 test('Uploads and Colours share one panel and cancellation keeps the selected picture and history', async () => {
   const { editor, page, root, button } = await mountWithText()
   const canvas = findAll(root, node => node.tag === 'canvas-root')[0]
@@ -730,4 +755,21 @@ test('Uploads and Colours share one panel and cancellation keeps the selected pi
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
   expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
   expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
+
+test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {
+  const { editor, page, root, error, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id)
+  vi.spyOn(editor, 'hitTestAtPoint').mockReturnValue(title)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'startTextEditing').mockImplementationOnce(() => { throw new Error('boom') })
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    (stage[type] as (event: Partial<MouseEvent>) => void)({ button: 0, clientX: 10, clientY: 10 })
+  }
+  await nextTick()
+  expect(button('Retry')).toBeDefined()
+  editor.replaceGraph(engine.createDesignEditor().editor.graph)
+  await nextTick()
+  expect(error()).toBe('')
+  expect(button('Retry')).toBeUndefined()
 })
