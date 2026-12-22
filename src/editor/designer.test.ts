@@ -104,6 +104,8 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
       win.innerHeight = h
       for (const fn of listeners.get('resize') ?? []) fn(new Event('resize'))
     },
+    /** A key or the pointer, as the window hears it before anything in the page does. */
+    press(type: 'keydown' | 'pointerdown', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
   }
   vi.stubGlobal('window', win)
   vi.stubGlobal('localStorage', storage)
@@ -944,17 +946,47 @@ test('a key that changes the layer of an open path ends the path first, and the 
 })
 
 test('a key pressed right after a nudge is an Undo step of its own after it', async () => {
-  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const { win, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
   const panel = graph.createNode('RECTANGLE', page.id, box('Panel', 300))
   editor.select([panel.id])
   await nextTick()
-  editor.nudgeSelected(1, 0)
-  expect(key('skip-locked')).toBe(false)
-  editor.groupSelected()
+  // Shift and an arrow go on with the nudge.
+  editor.nudgeSelected(1, 0); win.press('keydown', 'Shift'); win.press('keydown', 'ArrowRight'); editor.nudgeSelected(10, 0)
+  win.press('keydown', 'g'); editor.groupSelected()
   editor.undoAction()
-  expect(panel).toMatchObject({ x: 301, parentId: page.id })
+  expect(panel).toMatchObject({ x: 311, parentId: page.id })
   editor.undoAction()
   expect(panel.x).toBe(300)
+})
+
+test.each([['keydown', 'Tab'], ['pointerdown', undefined]] as const)('a layer picked by %s %s right after a nudge moves in an Undo step of its own', async (type, pressed) => {
+  const { win, editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const [one, two] = [0, 100].map(x => graph.createNode('RECTANGLE', page.id, box('Panel', x)))
+  await nextTick()
+  editor.select([one!.id]); editor.nudgeSelected(1, 0)
+  win.press(type, pressed)
+  editor.select([two!.id]); editor.nudgeSelected(1, 0)
+  expect([one!.x, two!.x]).toEqual([1, 101])
+  editor.undoAction()
+  expect([one!.x, two!.x]).toEqual([1, 100])
+  editor.undoAction()
+  expect([one!.x, two!.x]).toEqual([0, 100])
+})
+
+test('a path opened right after a nudge closes before Undo takes the nudge back', async () => {
+  const { win, editor, graph } = mountEditor(1280, 900, DESIGNER)
+  const id = openPath(editor)
+  editor.exitNodeEditMode(true)
+  await nextTick()
+  editor.nudgeSelected(10, 0)
+  win.press('keydown', 'Enter')
+  expect(key('open-layer')).toBe(false) // the engine then opens the path
+  editor.enterNodeEditMode(id)
+  editor.undoAction()
+  expect(editor.state.nodeEditState).toBeNull()
+  expect(graph.getNode(id)?.x).toBe(10)
+  editor.undoAction()
+  expect(graph.getNode(id)?.x).toBe(0)
 })
 
 test.each([

@@ -14,6 +14,14 @@ const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; pa
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
+// The engine records a nudge only after a pause, for the layers its run began with. Whatever is pressed sooner comes after
+// it: a layer picked in between would move with no Undo step, and a path opened in between keep points that Undo took back.
+// These listen before the engine's own keys, and Shift only makes the next arrow of the run go further.
+const presses = ['keydown', 'pointerdown']
+const recordNudge = (event: Event) => { if (!/^(Arrow|Shift)/.test((event as KeyboardEvent).key ?? '')) editor.flushNudge() }
+for (const press of presses) window.addEventListener(press, recordNudge, true)
+onUnmounted(() => { for (const press of presses) window.removeEventListener(press, recordNudge, true) })
+
 useEditorKeyboard({
   active: () => !props.dialogOpen && !!editor.textEditor,
   ignore(event) {
@@ -37,8 +45,7 @@ useEditorKeyboard({
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
     // What a key does to the layer of an open path comes after the path, which would write over it. Delete is for its points.
     { id: 'leave-path', keys: layerKeys.filter(key => !/^\d$|Delete|Backspace/.test(key)), run: () => { if (editor.state.nodeEditState) editor.exitNodeEditMode(true); return false } },
-    // The engine records a nudge after a pause. Pressed sooner, a key would come before it, and Undo would move the layer from where the key put it.
-    { id: 'skip-locked', keys: layerKeys, run: () => { editor.flushNudge(); return skipLocked(editor) } },
+    { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
     { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
     { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
