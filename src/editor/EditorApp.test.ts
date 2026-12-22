@@ -755,6 +755,7 @@ test('Uploads and Colours share one panel and cancellation keeps the selected pi
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
   expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
   expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
+})
 
 test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {
   const { editor, page, root, error, button } = await mountWithText()
