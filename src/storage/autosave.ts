@@ -228,7 +228,10 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
-        state.phase = 'ready'; state.status = 'saved'; holdsDesign = true
+        state.status = 'saved'; holdsDesign = true
+        // The canvas can fail as a design is put on it. The design has its own id all the same, and takes no edits.
+        if (!wanted()) return false
+        state.phase = 'ready'
         return true
       } catch (error) {
         console.error('design.storage.restore_failed', id, error)
@@ -263,14 +266,15 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       const copied = id !== null && state.id !== id
       if (copied && wanted()) state.openError = 'The file wasn’t opened, because your design was just saved as a copy. Open it again to go on.'
       const bytes = saved && !copied && wanted() ? await swapIn(file, wanted) : null
-      if (!wanted()) return false
-      if (!bytes) { state.phase = from; return false }
+      if (!bytes && wanted()) state.phase = from
+      if (!bytes || disposed) return false
       clearTimers()
       const nextTitle = titleFromFileName(file.name)
       state.id = null; state.title = nextTitle; state.job = null; state.notice = null; state.loadError = null
       editor.state.documentName = nextTitle
       revision = 0
-      state.phase = 'ready'; holdsDesign = true
+      holdsDesign = true
+      if (wanted()) state.phase = 'ready'
       savedSceneVersion = -1
       state.status = 'saving'
       return writeSnapshot(bytes, editor.state.sceneVersion, titleVersion)
@@ -313,8 +317,13 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
   async function saveAsFile(): Promise<boolean> {
     if (disposed) return false
-    keepPath()
-    return runExport({ graph: editor.graph, state: { documentName: editor.state.documentName } })
+    const { documentName } = editor.state
+    const item = { graph: editor.graph, state: { documentName } }
+    // A file without the path would say it holds the design, and could replace one that does.
+    try { keepOpenPath(editor) } catch (error) {
+      return exportFailed(item, 'design.save_as.path_failed', error, `Couldn’t save “${documentName}” as a file, because the path in progress couldn’t be finished. Try again.`)
+    }
+    return runExport(item)
   }
   // Another design may be open by now. Retry still writes the one that failed.
   function retryExport(id: number) {
