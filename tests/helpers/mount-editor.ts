@@ -21,6 +21,7 @@ vi.mock('../../src/engine/index.ts', async () => {
     useSelectionState: () => ({ selectedNode: ref(null), selectedCount: ref(0) }),
     downloadDimensions: () => ({ width: 1, height: 1 }),
     isRaster: () => false, openFigBytes: vi.fn(), serializeDocument: vi.fn(), hasOpenPath: () => false, keepOpenText: vi.fn(),
+    outsidePictures: () => [],
     useEditorKeyboard: vi.fn(), CanvasRoot, CanvasSurface: 'canvas-surface' }
 })
 

@@ -1,13 +1,17 @@
+import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { layerDependencies } from '@open-pencil/scene-graph/transfer'
 
-// The pictures an opened file arrived with. The engine writes back records it can't read, and any of them can use one
-// of these in Figma, even one that a layer here shows too, so none is ever cut.
-const arrived = new WeakMap<SceneGraph, Set<string>>()
+// For each opened file: the pictures it came with, and those of them that came from another program's file. The engine
+// writes back records it can't read, and any of them can use one of those in Figma, so none of those is ever cut.
+const opened = new WeakMap<SceneGraph, { came: Set<string>; outside: Set<string> }>()
 
-export function keepArrivedPictures(graph: SceneGraph) {
-  arrived.set(graph, new Set(graph.images.keys()))
+export function keepArrivedPictures(graph: SceneGraph, outside: Iterable<string> = graph.images.keys()) {
+  opened.set(graph, { came: new Set(graph.images.keys()), outside: new Set(outside) })
 }
+
+/** What to keep with a saved design, so that opening it again protects the same pictures and no others. */
+export const outsidePictures = (graph: SceneGraph) => [...opened.get(graph)?.outside ?? []]
 
 /**
  * Writes a .fig, then cuts from it the pictures nothing in the design uses: the engine writes every stored one, replaced
@@ -15,8 +19,8 @@ export function keepArrivedPictures(graph: SceneGraph) {
  * picture that any layer showed at any moment of it stays.
  */
 export async function withoutUnusedPictures<T extends { data: unknown }>(graph: SceneGraph, write: () => Promise<T>): Promise<T> {
-  const kept = arrived.get(graph)
-  const unused = new Set([...graph.images.keys()].filter(hash => !kept?.has(hash)))
+  const { came, outside } = opened.get(graph) ?? {}
+  const unused = new Set([...graph.images.keys()].filter(hash => !outside?.has(hash)))
   // A picture too many is better than a design that can't be saved.
   const keepAll = (error: unknown) => {
     unused.clear()
@@ -31,6 +35,16 @@ export async function withoutUnusedPictures<T extends { data: unknown }>(graph: 
   const stop = graph.onNodeEvents({ created: layer => use([layer]), updated: useLayer, previewUpdated: useLayer })
   try {
     const file = await write()
+    // A page not loaded yet can show a picture that no layer in the graph does, so look again with every page.
+    if ([...unused].some(hash => came?.has(hash))) {
+      try {
+        populateAllFigPages(graph)
+        use(graph.nodes.values())
+      } catch (error) {
+        for (const hash of came!) unused.delete(hash)
+        console.error('design.pictures.pages_failed', error)
+      }
+    }
     if (!unused.size) return file
     try { return { ...file, data: withoutEntries(file.data as Uint8Array, name => name.startsWith('images/') && unused.has(name.slice(7))) } }
     catch (error) { keepAll(error); return file }

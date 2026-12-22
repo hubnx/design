@@ -4,12 +4,15 @@ import { serializeDocument, UnreadableFileError } from './document-io.ts'
 
 export type OpenableFile = Pick<File, 'name' | 'arrayBuffer'> & { type?: string }
 
-/** The file as .fig bytes: its own, or those of a new design holding the picture or SVG. The open design isn't touched. */
-export async function readAsFig(editor: Editor, file: OpenableFile): Promise<Uint8Array> {
+/**
+ * The file as .fig bytes: its own, or those of a new design holding the picture or SVG, which has no picture from
+ * another program's file (`outside`, for openFigBytes). The open design isn't touched.
+ */
+export async function readAsFig(editor: Editor, file: OpenableFile): Promise<{ bytes: Uint8Array; outside?: [] }> {
   const format = classifyOpenFile(file)
   if (!format) throw new UnreadableFileError('Design doesn’t open this type of file.')
   const bytes = new Uint8Array(await file.arrayBuffer())
-  if (format.kind === 'fig') return bytes
+  if (format.kind === 'fig') return { bytes }
 
   const documentName = titleFromOpenFile(file.name)
   const placing = createEditor()
@@ -20,16 +23,18 @@ export async function readAsFig(editor: Editor, file: OpenableFile): Promise<Uin
     const placed = await placing.placeFiles([new File([bytes], file.name || documentName, { type: format.mime })], 0, 0)
       .catch((cause: unknown) => { throw new UnreadableFileError('This file can’t be placed.', { cause }) })
     if (!placed) throw new UnreadableFileError('This file is damaged, or draws nothing.')
-    return await serializeDocument({ graph: placing.graph, state: { documentName } })
+    return { bytes: await serializeDocument({ graph: placing.graph, state: { documentName } }), outside: [] }
   } finally {
     placing.dispose()
   }
 }
 
 /** What to say when a file opens on a page with nothing on it, which looks like a file that didn't open. */
-export function blankPageNotice({ graph, state }: Editor, title: string) {
+export function blankPageNotice({ graph, state }: Editor, title: string, reopened = false) {
   if (graph.getChildren(state.currentPageId).length) return null
   const pages = graph.getPages().length
-  return pages === 1 ? `“${title}” is open, but there’s nothing on its page.`
-    : `“${title}” is open on its page “${graph.getNode(state.currentPageId)?.name}”, which is empty. It has ${pages} pages.`
+  const page = graph.getNode(state.currentPageId)?.name
+  // A design of one empty page, opened again from Recent, is simply a new one.
+  if (pages === 1) return reopened ? null : `“${title}” is open, but its only page, “${page}”, is empty.`
+  return `“${title}” is open on its page “${page}”, which is empty. It has ${pages} pages.`
 }

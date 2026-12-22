@@ -74,30 +74,48 @@ function setComing(key: string) {
   openStatus.textContent = key && 'Opening…'
 }
 
+/** Removes stored files that no editor is to take. */
+function letGo(...keys: string[]) {
+  for (const key of keys) {
+    if (key) void pendingFiles.take(key).catch((error: unknown) => console.error('design.start.drop_failed', error))
+  }
+}
+
+/** Fails once storage has taken 30 seconds, so that “Opening…” can’t stay for good. */
+async function inTime(storing: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Storage didn’t answer.')), 30_000) })
+  try { await Promise.race([storing, late]) } finally { clearTimeout(timer) }
+}
+
 async function openInEditor(file: File | undefined) {
   if (!file) return
   setAlert(openError, '')
+  const earlier = coming
+  // The editor of the one before may be loading, and mustn't open now.
+  if (earlier) window.stop()
   if (!classifyOpenFile(file)) {
     console.error('design.start.unsupported_file', file.name, file.type)
+    setComing('')
+    letGo(earlier)
     setAlert(openError, CANNOT_OPEN_FILE)
     return
   }
-  const earlier = coming
   const key = crypto.randomUUID()
   setComing(key)
   try {
-    await pendingFiles.put(key, file)
+    await inTime(pendingFiles.put(key, file))
     if (coming === key) {
       window.location.assign(`/editor/?import=${key}`)
       // Still here by then: the person stopped it, or it takes long enough that the browser says so itself.
       setTimeout(() => { if (coming === key) openStatus.textContent = '' }, 10_000)
     }
     // One overtaken while it was being stored also clears the one it had replaced.
-    for (const unwanted of coming === key ? [earlier] : [earlier, key]) {
-      if (unwanted) void pendingFiles.take(unwanted).catch((error: unknown) => console.error('design.start.drop_failed', error))
-    }
+    letGo(earlier, coming === key ? '' : key)
   } catch (error) {
     console.error('design.start.stage_failed', error)
+    // This one too, should storage take it after all.
+    letGo(earlier, key)
     if (coming !== key) return
     setComing('')
     setAlert(openError, 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
@@ -132,6 +150,9 @@ window.addEventListener('paste', event => {
   event.preventDefault()
   void openInEditor(file)
 })
+
+// A file whose editor never loaded goes after a day, also if no other file is ever opened.
+void pendingFiles.clean().catch((error: unknown) => console.error('design.start.clean_failed', error))
 
 const designs = createBrowserStore()
 let recent: HTMLElement | undefined

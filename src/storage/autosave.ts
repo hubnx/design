@@ -1,8 +1,8 @@
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
 import {
-  blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
-  type Editor, type OpenableFile,
+  blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, outsidePictures, readAsFig, serializeDocument,
+  UnreadableFileError, type Editor, type OpenableFile,
 } from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, titleFromOpenFile } from '../open-formats.ts'
@@ -143,11 +143,12 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     const targetId = state.id ?? createId()
     const name = cleanTitle(state.title)
     try {
-      const result = await store.save({ id: targetId, name, job: state.job, bytes, expectedRevision: revision })
+      const design = { job: state.job, bytes, outsidePictures: outsidePictures(editor.graph) }
+      const result = await store.save({ ...design, id: targetId, name, expectedRevision: revision })
       if (result.status === 'conflict') {
         const copyTitle = `${name} (copy)`
         const copyId = createId()
-        const copy = await store.save({ id: copyId, name: copyTitle, job: state.job, bytes, expectedRevision: 0 })
+        const copy = await store.save({ ...design, id: copyId, name: copyTitle, expectedRevision: 0 })
         if (copy.status !== 'saved') throw new Error('Couldn’t save a copy.')
         state.id = copyId; revision = copy.meta.revision
         if (titleVersion === capturedTitle) {
@@ -227,9 +228,10 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
           state.loadError = 'This saved design wasn’t found in this browser. Autosave is off so nothing is overwritten.'
           return false
         }
-        if (!await openFigBytes(editor, stored.bytes, { wanted })) return false
+        if (!await openFigBytes(editor, stored.bytes, { wanted, outside: stored.meta.outsidePictures ?? [] })) return false
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
+        state.notice = blankPageNotice(editor, stored.meta.name, true)
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
         state.status = 'saved'; holdsDesign = true
         // The canvas can fail as a design is put on it. The design has its own id all the same, and takes no edits.
@@ -292,15 +294,16 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       if (wanted()) state.openError = reason
       return null
     }
-    let bytes: Uint8Array
-    try { bytes = await readAsFig(editor, file) } catch (error) {
+    let read: Awaited<ReturnType<typeof readAsFig>>
+    try { read = await readAsFig(editor, file) } catch (error) {
       return refuse('design.open.read_failed', error, error instanceof UnreadableFileError
         ? CANNOT_OPEN_FILE : 'Couldn’t read that file. Try choosing it again.')
     }
     if (!wanted()) return null
     try {
-      const opened = await openFigBytes(editor, bytes, {
+      const opened = await openFigBytes(editor, read.bytes, {
         wanted,
+        outside: read.outside,
         deferRelease(graph, release) {
           // A Retry writes this design as it was left, so under the title it had then.
           for (const item of [...failedExports.values(), ...runningExports]) if (item.graph === graph) item.state.documentName = editor.state.documentName
@@ -308,7 +311,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
           releaseGraphs()
         },
       })
-      return opened ? bytes : null
+      return opened ? read.bytes : null
     } catch (error) {
       return refuse('design.open.failed', error, error instanceof UnreadableFileError ? CANNOT_OPEN_FILE : 'Couldn’t open this file. Try again.')
     }

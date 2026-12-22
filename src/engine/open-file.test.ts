@@ -68,7 +68,10 @@ test.each([
 ])('$name is read as a design of its own, holding only itself', async ({ name, content, size, pictures }) => {
   const { editor, expectUntouched } = await openDesign()
   const opened = createEditor()
-  await openFigBytes(opened, await readAsFig(editor, new File([content], name)))
+  const { bytes, outside } = await readAsFig(editor, new File([content], name))
+  // None of these pictures came from another program's file.
+  expect(outside).toEqual([])
+  await openFigBytes(opened, bytes, { outside })
   expect(opened.graph.getChildren(opened.state.currentPageId)).toEqual([expect.objectContaining(size)])
   expect([...opened.graph.images.values()]).toEqual(pictures)
   expectUntouched()

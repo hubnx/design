@@ -15,6 +15,8 @@ export class UnreadableFileError extends Error {}
 interface OpenOptions {
   /** Asked right before the swap: false leaves the open design. */
   wanted?: () => boolean
+  /** The file's pictures that came from another program's file, so are never cut. Left out: all of them. */
+  outside?: readonly string[]
   deferRelease?: (graph: Editor['graph'], release: () => void) => void
 }
 
@@ -79,7 +81,7 @@ export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuff
   }
   try {
     if (!graph.getPages().length) throw new UnreadableFileError('This file has no pages.')
-    keepArrivedPictures(graph)
+    keepArrivedPictures(graph, options.outside)
     if (options.wanted?.() === false) return false
     endEdits(editor)
     editor.replaceGraph(graph)

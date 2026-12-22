@@ -37,10 +37,11 @@ const dropZone = { dataset: {} as DOMStringMap, querySelector: (tag: string) => 
 const status = { textContent: '' }
 const main = createElement('main')
 const assign = vi.fn<(url: string) => void>()
+const stop = vi.fn()
 const stub = createStubIndexedDB()
 const files = createPendingFileStore(stub.idb)
 vi.stubGlobal('indexedDB', stub.idb)
-vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign } }))
+vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign }, stop }))
 
 vi.stubGlobal('document', {
   querySelector(selector: string) {
@@ -53,6 +54,11 @@ vi.stubGlobal('document', {
   getElementById: (id: keyof typeof errors | 'open-status') => id === 'open-status' ? status : errors[id],
   createElement,
 })
+// Before the start page opens: a file still on its way, and one whose editor never loaded, over a day ago.
+await files.put('today', new File(['1'], 'Today.fig'))
+vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+await files.put('stale', new File(['1'], 'Stale.fig'))
+vi.useRealTimers()
 await import('./pages/start-shell.ts')
 
 const pick = (...chosen: File[]) => { picker.files = chosen; picker.dispatchEvent(new Event('change')) }
@@ -80,9 +86,15 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   assign.mockClear()
+  stop.mockClear()
   for (const { key } of await waiting()) await files.take(key)
 })
 afterAll(() => { vi.unstubAllGlobals() })
+
+// First, while what was stored before the page opened is still there.
+test('a file left for a day goes when the start page is opened, before any other file', async () => {
+  await vi.waitFor(async () => expect(await stored()).toEqual(['Today.fig']), { timeout: 10_000 })
+})
 
 test('the main job navigation has one focusable link per job in catalogue order', () => {
   expect(html.match(/<h1>.*?<\/h1>/g)).toEqual(['<h1>What are you making?</h1>'])
@@ -198,6 +210,43 @@ test('of two files the newer one opens, and the earlier one isn’t kept', async
   pick(new File(['4'], 'fourth.png'))
   pick(new File(['5'], 'fifth.png'))
   await vi.waitFor(async () => expect(await stored()).toEqual(['fifth.png']), { timeout: 10_000 })
+})
+
+test.each(['while it is stored', 'while its editor loads'])('a file it can’t open, chosen %s, lets the one before it go', async when => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  pick(new File(['1'], 'first.png'))
+  if (when === 'while its editor loads') await leaves()
+  expect(stop).not.toHaveBeenCalled()
+  fire('drop', { dataTransfer: holding(new File(['Hello'], 'notes.txt', { type: 'text/plain' })) })
+  expect(stop).toHaveBeenCalledOnce()
+  expect(status.textContent).toBe('')
+  await vi.waitFor(async () => expect(await stored()).toEqual([]), { timeout: 10_000 })
+  expect(assign).toHaveBeenCalledTimes(when === 'while its editor loads' ? 1 : 0)
+  expect(errors['open-error'].innerHTML).toContain(CANNOT_OPEN_FILE)
+})
+
+test('a newer file stops the editor that is loading for the one before', async () => {
+  pick(new File(['1'], 'first.png'))
+  await leaves()
+  expect(stop).not.toHaveBeenCalled()
+  pick(new File(['2'], 'second.png'))
+  // At once: storing the second one may take a while.
+  expect(stop).toHaveBeenCalledOnce()
+  await leaves(2)
+})
+
+test('a file that storage doesn’t take in 30 seconds says so, and “Opening…” goes', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  // Storage that never answers.
+  vi.spyOn(stub.idb, 'open').mockReturnValueOnce({} as IDBOpenDBRequest)
+  pick(new File(['1'], 'first.png'))
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(status.textContent).toBe('Opening…')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(status.textContent).toBe('')
+  expect(errors['open-error'].innerHTML).toContain('browser storage')
+  expect(assign).not.toHaveBeenCalled()
 })
 
 test('“Opening…” goes after ten seconds, and never for a file that came later', async () => {

@@ -1,8 +1,12 @@
 // Rule: a picture no layer shows stays out of a .fig, while the open document keeps it for Undo.
 import type { Editor } from '@open-pencil/core'
 import { exportFigFile, isFigPagePending, parseFigFile, populateFigPage } from '@open-pencil/core/io/formats/fig'
+import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { createAutosaveController } from '../storage/autosave.ts'
+import { createBrowserStore, type BrowserStore } from '../storage/browser-store.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { openFigBytes, serializeDocument } from './document-io.ts'
 import { exportDesign } from './export.ts'
 import { createDesignEditor } from './index.ts'
@@ -89,8 +93,129 @@ test('every picture a file arrived with stays in it, and one added and removed s
   set('One', [added])
   expect(isFigPagePending(editor.graph, last.id)).toBe(true)
   expect(await picturesIn(await serializeDocument(editor))).toEqual([...arrived, added].sort())
+  // With nothing to cut, the other page is left unloaded.
+  expect(isFigPagePending(editor.graph, last.id)).toBe(true)
   set('One', [])
   populateFigPage(editor.graph, last.id)
   set('Two', [])
   expect(await picturesIn(await serializeDocument(editor))).toEqual(arrived)
+})
+
+/** A design as the editor page holds it, saved in this browser. */
+function designIn(store: BrowserStore, id = 'unused') {
+  const { editor } = createDesignEditor()
+  const controller = createAutosaveController(editor, { store, createId: () => id })
+  onTestFinished(() => { controller.dispose(); editor.dispose() })
+  return { editor, controller }
+}
+const newStore = () => createBrowserStore(createStubIndexedDB().idb)
+const savedPictures = async (store: BrowserStore, id: string) => picturesIn((await store.load(id))!.bytes)
+const layerNamed = ({ graph }: Editor, name: string) => [...graph.nodes.values()].find(node => node.name === name)!
+function paint(editor: Editor, name: string, hash: string) {
+  editor.updateNodeWithUndo(layerNamed(editor, name).id, { fills: [stillFramePaint(hash)] }, 'Set picture')
+}
+function addPainted({ graph }: Editor, pageId: string, name: string, hash: string) {
+  graph.createNode('RECTANGLE', pageId, { name, fills: [stillFramePaint(hash)] })
+}
+
+// 3 × 2 px
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR42mP4z8DwH4YZkDkAm34L9Q9fJiIAAAAASUVORK5CYII='), c => c.charCodeAt(0))
+
+test('a picture opened as a design and then replaced is gone from the saved design', async () => {
+  const store = newStore()
+  const { editor, controller } = designIn(store, 'photo')
+  vi.spyOn(editor, 'renderer', 'get').mockReturnValue(await headlessRenderer())
+  controller.markReady()
+  expect(await controller.openFile(new File([PNG], 'Photo.png'))).toBe(true)
+  const [layer] = editor.graph.getChildren(editor.state.currentPageId)
+  const next = editor.storeImage(picture(2))
+  paint(editor, layer!.name, next)
+  await controller.saveNow()
+  expect(await savedPictures(store, 'photo')).toEqual([next])
+})
+
+test('a saved design opened again drops the picture that is then replaced', async () => {
+  const store = newStore()
+  const first = designIn(store, 'mine')
+  first.controller.markReady()
+  addPainted(first.editor, first.editor.state.currentPageId, 'One', first.editor.storeImage(picture(1)))
+  await first.controller.saveNow()
+
+  const { editor, controller } = designIn(store)
+  expect(await controller.restore('mine')).toBe(true)
+  const next = editor.storeImage(picture(2))
+  paint(editor, 'One', next)
+  await controller.saveNow()
+  expect(await savedPictures(store, 'mine')).toEqual([next])
+})
+
+test('another program’s pictures stay through saving, opening again and a copy, and only those', async () => {
+  const source = createDesignEditor()
+  onTestFinished(() => source.editor.dispose())
+  const [shown, unread] = [1, 2].map(id => source.editor.storeImage(picture(id)))
+  addPainted(source.editor, source.page.id, 'One', shown!)
+  const file = await exportFigFile(source.graph)
+
+  const store = newStore()
+  const first = designIn(store, 'theirs')
+  first.controller.markReady()
+  expect(await first.controller.openFile(new File([file.slice()], 'Theirs.fig'))).toBe(true)
+  const added = first.editor.storeImage(picture(3))
+  paint(first.editor, 'One', added)
+  await first.controller.saveNow()
+  expect(await savedPictures(store, 'theirs')).toEqual([shown!, unread!, added].sort())
+
+  const { editor, controller } = designIn(store, 'copy')
+  expect(await controller.restore('theirs')).toBe(true)
+  const next = editor.storeImage(picture(4))
+  paint(editor, 'One', next)
+  // Another tab saves first, so this one keeps its work as a copy.
+  const { meta, bytes } = (await store.load('theirs'))!
+  await store.save({ ...meta, bytes, expectedRevision: meta.revision })
+  await controller.saveNow()
+  expect(await savedPictures(store, 'copy')).toEqual([shown!, unread!, next].sort())
+  expect((await store.load('copy'))!.meta.outsidePictures?.sort()).toEqual([shown!, unread!].sort())
+})
+
+/** A design of the person's own, opened again from the store, whose second page isn't loaded. */
+async function twoPagesAgain() {
+  const store = newStore()
+  const first = designIn(store, 'two')
+  first.controller.markReady()
+  const { graph, state } = first.editor
+  const [one, other] = [1, 2].map(id => first.editor.storeImage(picture(id)))
+  addPainted(first.editor, state.currentPageId, 'One', one!)
+  addPainted(first.editor, graph.createNode('CANVAS', graph.rootId, { name: 'Second' }).id, 'Two', other!)
+  await first.controller.saveNow()
+
+  const { editor, controller } = designIn(store)
+  expect(await controller.restore('two')).toBe(true)
+  const last = editor.graph.getPages()[1]!
+  expect(isFigPagePending(editor.graph, last.id)).toBe(true)
+  const next = editor.storeImage(picture(3))
+  paint(editor, 'One', next)
+  return { store, editor, controller, one: one!, other: other!, next }
+}
+
+test('a picture on a page not loaded yet stays, a replaced one goes, and saving then rests', async () => {
+  const { store, controller, other, next } = await twoPagesAgain()
+  const saves = vi.spyOn(store, 'save')
+  await controller.saveNow()
+  await controller.flush()
+  expect(await savedPictures(store, 'two')).toEqual([other, next].sort())
+  const reopened = await parseFigFile((await store.load('two'))!.bytes.slice().buffer, { populate: 'all' })
+  expect([...reopened.nodes.values()].find(node => node.name === 'Two')?.fills[0]?.imageHash).toBe(other)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(controller.state.status).toBe('saved')
+  expect(saves.mock.calls.length).toBeLessThanOrEqual(2)
+})
+
+test('pictures stay while the other pages can’t be loaded', async () => {
+  const { editor, one, other, next } = await twoPagesAgain()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const load = vi.spyOn(editor.graph, 'applyImportedStateDuring').mockImplementation(() => { throw new Error('No room') })
+  expect(await picturesIn(await serializeDocument(editor))).toEqual([one, other, next].sort())
+  expect(log).toHaveBeenCalledWith('design.pictures.pages_failed', expect.any(Error))
+  load.mockRestore()
+  expect(await picturesIn(await serializeDocument(editor))).toEqual([other, next].sort())
 })

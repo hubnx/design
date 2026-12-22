@@ -4,7 +4,12 @@ import { finish } from './storage/browser-store.ts'
 const DAY_MS = 86_400_000
 interface PendingFile { key: string; file: File; staged: number }
 const expired = ({ staged }: PendingFile) => Date.now() - staged > DAY_MS
-export interface PendingFileStore { put(key: string, file: File): Promise<void>; take(key: string): Promise<File | null> }
+export interface PendingFileStore {
+  put(key: string, file: File): Promise<void>
+  take(key: string): Promise<File | null>
+  /** Removes the files that are too old to open, as every put and take does. */
+  clean(): Promise<void>
+}
 
 export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.indexedDB): PendingFileStore {
   async function run<T>(task: (files: IDBObjectStore) => () => T): Promise<T> {
@@ -37,5 +42,6 @@ export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.
       files.delete(key)
       return () => found.result && !expired(found.result) ? found.result.file : null
     }),
+    clean: () => run(() => () => undefined),
   }
 }
