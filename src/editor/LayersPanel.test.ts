@@ -1,0 +1,176 @@
+// @vitest-environment vue-client
+import { createRenderer, h, nextTick } from 'vue'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { createDesignEditor, provideEditor } from '../engine/index.ts'
+import LayersButton from './LayersButton.vue'
+
+type KeyHandler = (event: Partial<KeyboardEvent>) => void
+type Node = {
+  tag?: string
+  text?: string
+  childNodes: Node[]
+  parent?: Node
+  focus?: () => void
+  onClick?: (event: { shiftKey: boolean }) => void
+  onKeydown?: KeyHandler | KeyHandler[]
+  [key: string]: unknown
+}
+
+function findAll(node: Node, tag: string): Node[] {
+  return node.tag === tag ? [node] : node.childNodes.flatMap(child => findAll(child, tag))
+}
+
+function text(node: Node): string {
+  return (node.text ?? '') + node.childNodes.map(text).join('')
+}
+
+async function click(button: Node, options = { shiftKey: false }) {
+  button.onClick!(options)
+  await nextTick()
+}
+
+function press(node: Node, key: string, options = { shiftKey: false }) {
+  const event = { key, ...options, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+  const handlers = node.onKeydown!
+  for (const handle of Array.isArray(handlers) ? handlers : [handlers]) handle(event)
+}
+
+function mount() {
+  const { editor, graph, page } = createDesignEditor()
+  const bar: Node = { childNodes: [] }
+  const dock: Node = { childNodes: [] }
+  const renderer = createRenderer<Node, Node>({
+    querySelector: selector => selector === '#left-panel' ? dock : null,
+    createElement(tag) {
+      const node: Node = {
+        tag, childNodes: [], focus: vi.fn(),
+        get children() { return this.childNodes.filter(child => child.tag) },
+      }
+      node.querySelector = (tag: string) => findAll(node, tag)[0]
+      return node
+    },
+    patchProp(node, key, _, value) {
+      node[key] = value
+    },
+    createText: text => ({ text, childNodes: [] }),
+    createComment: () => ({ childNodes: [] }),
+    setText(node, text) { node.text = text },
+    setElementText(node, text) { node.text = text },
+    insert(child, parent, anchor) {
+      const siblings = parent.childNodes
+      if (siblings.includes(child)) siblings.splice(siblings.indexOf(child), 1)
+      siblings.splice(anchor ? siblings.indexOf(anchor) : siblings.length, 0, child)
+      child.parent = parent
+    },
+    remove(child) {
+      const siblings = child.parent!.childNodes
+      siblings.splice(siblings.indexOf(child), 1)
+    },
+    parentNode: node => node.parent ?? null,
+    nextSibling(node) {
+      const siblings = node.parent?.childNodes
+      return siblings?.[siblings.indexOf(node) + 1] ?? null
+    },
+  })
+  const app = renderer.createApp({
+    setup() {
+      provideEditor(editor)
+      return () => h(LayersButton)
+    },
+  })
+  app.mount(bar)
+  onTestFinished(() => { app.unmount(); editor.dispose(); vi.restoreAllMocks() })
+  const opener = findAll(bar, 'button')[0]!
+  const button = (label: string) => findAll(dock, 'button').find(node =>
+    node['aria-label'] === label || node.title === label || text(node) === label)!
+  return { editor, graph, page, dock, opener, button }
+}
+
+test('rows follow stacking order, arrow keys move focus and Shift adds or removes obscured layers', async () => {
+  const { editor, graph, page, dock, opener, button } = mount()
+  const headline = graph.createNode('TEXT', page.id, { name: 'Headline' })
+  const cover = graph.createNode('RECTANGLE', page.id, { name: 'Cover' })
+  await click(opener)
+  expect(findAll(dock, 'li').map(text)).toEqual(['CoverShape', 'HeadlineText'])
+  press(button('Cover'), 'ArrowDown')
+  expect(button('Headline').focus).toHaveBeenCalled()
+  press(button('Headline'), 'ArrowUp')
+  expect(button('Cover').focus).toHaveBeenCalled()
+  await click(button('Headline'))
+  expect([...editor.state.selectedIds]).toEqual([headline.id])
+  expect(button('Headline')['aria-pressed']).toBe(true)
+  await click(button('Cover'), { shiftKey: true })
+  expect([...editor.state.selectedIds]).toEqual([headline.id, cover.id])
+  await click(button('Headline'), { shiftKey: true })
+  expect([...editor.state.selectedIds]).toEqual([cover.id])
+  expect(button('Headline')['aria-pressed']).toBe(false)
+  press(button('Headline'), 'Enter', { shiftKey: true })
+  expect([...editor.state.selectedIds]).toEqual([cover.id, headline.id])
+  press(button('Cover'), ' ', { shiftKey: true })
+  expect([...editor.state.selectedIds]).toEqual([headline.id])
+})
+
+test('the eye and lock change the named layer with one undo step each', async () => {
+  const { editor, graph, page, opener, button } = mount()
+  const headline = graph.createNode('TEXT', page.id, { name: 'Headline' })
+  const hide = vi.spyOn(editor, 'toggleNodeVisibility')
+  const lock = vi.spyOn(editor, 'toggleNodeLock')
+  await click(opener)
+  await click(button('Hide Headline'))
+  expect(hide).toHaveBeenCalledWith(headline.id)
+  expect(button('Show Headline')['aria-pressed']).toBe(false)
+  await click(button('Lock Headline'))
+  expect(lock).toHaveBeenCalledWith(headline.id)
+  expect(button('Unlock Headline')['aria-pressed']).toBe(true)
+  editor.undoAction()
+  await nextTick()
+  expect(button('Lock Headline')['aria-pressed']).toBe(false)
+  expect(button('Show Headline')).toBeDefined()
+  editor.undoAction()
+  await nextTick()
+  expect(button('Hide Headline')).toBeDefined()
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test('only a lock inherited without a local lock is disabled', async () => {
+  const { graph, page, opener, button } = mount()
+  const group = graph.createNode('GROUP', page.id, { name: 'Banner', locked: true })
+  graph.createNode('TEXT', group.id, { name: 'Headline' })
+  graph.createNode('TEXT', group.id, { name: 'Caption', locked: true })
+  await click(opener)
+  expect(button('Unlock Headline')).toMatchObject({
+    'aria-pressed': true, disabled: true, 'aria-description': 'Locked by its group',
+  })
+  expect(button('Unlock Caption').disabled).toBe(false)
+  await click(button('Unlock Banner'))
+  expect(button('Lock Headline').disabled).toBe(false)
+})
+
+test('an empty panel shows the hint and Escape returns focus to Layers', async () => {
+  const { dock, opener, button } = mount()
+  expect(opener['aria-expanded']).toBe(false)
+  await click(opener)
+  expect(opener['aria-expanded']).toBe(true)
+  expect(button('Close Layers panel').focus).toHaveBeenCalled()
+  expect(text(dock)).toContain('No layers yetAdd text or a picture.')
+  press(findAll(dock, 'section')[0]!, 'Escape')
+  await nextTick()
+  expect(findAll(dock, 'section')).toHaveLength(0)
+  expect(opener['aria-expanded']).toBe(false)
+  expect(opener.focus).toHaveBeenCalled()
+})
+
+test('a failed toggle logs its cause and Retry repeats that action on the same layer', async () => {
+  const { editor, graph, page, dock, opener, button } = mount()
+  const layer = graph.createNode('TEXT', page.id, { name: 'Headline' })
+  const error = new Error('Cannot hide')
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const hide = vi.spyOn(editor, 'toggleNodeVisibility').mockImplementationOnce(() => { throw error })
+  await click(opener)
+  await click(button('Hide Headline'))
+  expect(log).toHaveBeenCalledWith('design.layers.toggle_failed', error)
+  expect(text(dock)).toContain('Couldn’t change that layer.')
+  await click(button('Retry'))
+  expect(hide.mock.calls).toEqual([[layer.id], [layer.id]])
+  expect(text(dock)).not.toContain('Couldn’t change that layer.')
+})

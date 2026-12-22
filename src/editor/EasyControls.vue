@@ -5,6 +5,7 @@ import { easySelection, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
+import LayersButton from './LayersButton.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 import FontFileButton from './FontFileButton.vue'
@@ -120,6 +121,7 @@ function runBarAction(request: BarAction) {
     </section>
   </div>
   <div class="easy-selection-bar" role="region" aria-label="Selection" @keydown.esc.stop="focusCanvas(editor)">
+    <LayersButton />
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
       <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>

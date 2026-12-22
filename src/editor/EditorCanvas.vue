@@ -42,6 +42,7 @@ useEditorKeyboard({
     if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
     // The engine listens on window in capture, before a panel or the bar can take Escape.
     if (event.key === 'Escape' && target?.closest('.easy-panel, .easy-selection-bar, #designer-properties')) return true
+    if (event.key === 'Enter' && target?.closest('#easy-layers-panel')) return true
     if (target?.tagName === 'SELECT' || target?.tagName === 'INPUT') return true
     // The engine binds the arrows apart from its shortcuts, so only this holds them back from locked layers.
     return Boolean(event.key?.startsWith('Arrow')) && skipLocked(editor)
