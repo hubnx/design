@@ -5,6 +5,7 @@ export interface StubIdbControls {
   transactions: Array<{ stores: string[]; mode: IDBTransactionMode }>
   failNextOpen?: Error
   failNextWrite?: Error
+  failNextRead?: Error
 }
 
 interface StoreRecord {
@@ -101,6 +102,12 @@ export function createStubIndexedDB(): StubIdbControls {
                   result: undefined, onsuccess: null, onerror: null,
                 }
                 pendingOps.push(() => {
+                  if (controls.failNextRead) {
+                    tx.error = controls.failNextRead
+                    controls.failNextRead = undefined
+                    tx.onerror?.()
+                    return false
+                  }
                   req.result = [...store.data.values()].map((val) => structuredClone(val))
                   req.onsuccess?.()
                 })

@@ -92,8 +92,10 @@ async function openInEditor(file: File | undefined) {
       // Still here by then: the person stopped it, or it takes long enough that the browser says so itself.
       setTimeout(() => { if (coming === key) openStatus.textContent = '' }, 10_000)
     }
-    const unwanted = coming === key ? earlier : key
-    if (unwanted) void pendingFiles.take(unwanted).catch((error: unknown) => console.error('design.start.drop_failed', error))
+    // One overtaken while it was being stored also clears the one it had replaced.
+    for (const unwanted of coming === key ? [earlier] : [earlier, key]) {
+      if (unwanted) void pendingFiles.take(unwanted).catch((error: unknown) => console.error('design.start.drop_failed', error))
+    }
   } catch (error) {
     console.error('design.start.stage_failed', error)
     if (coming !== key) return
