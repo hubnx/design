@@ -21,6 +21,14 @@ export const finish = <T>(tx: IDBTransaction, value: () => T) => new Promise<T>(
   tx.onabort = () => reject(tx.error ?? new Error('Browser storage request was aborted.'))
 })
 
+/** Fails once storage has taken 30 seconds, so that no page waits for good; by `late` its work knows that nobody does. */
+export async function inTime<T>(work: (late: AbortSignal) => Promise<T>): Promise<T> {
+  const late = new AbortController()
+  const timer = setTimeout(() => late.abort(new Error('Storage didn’t answer.')), 30_000)
+  const limit = new Promise<never>((_, reject) => { late.signal.onabort = () => reject(late.signal.reason) })
+  try { return await Promise.race([work(late.signal), limit]) } finally { clearTimeout(timer) }
+}
+
 export function createBrowserStore(idb: IDBFactory | undefined = globalThis.indexedDB): BrowserStore {
   let dbPromise: Promise<IDBDatabase> | null = null
 

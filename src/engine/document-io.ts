@@ -6,9 +6,10 @@ import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
 
-export async function serializeDocument({ graph, state }: DocumentSource): Promise<Uint8Array> {
+/** The design as a .fig. One `toShare` fails where it could still hold a picture the design no longer uses. */
+export async function serializeDocument({ graph, state }: DocumentSource, toShare = false): Promise<Uint8Array> {
   const write = async () => ({ data: await exportFigFile(graph, { documentName: state.documentName }) })
-  return (await withoutUnusedPictures(graph, write)).data
+  return (await withoutUnusedPictures(graph, write, toShare)).data
 }
 
 /** The file itself can't be read. Anything else openFigBytes throws comes from the design that is open. */
@@ -128,7 +129,7 @@ export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuff
   }
   try {
     if (!graph.getPages().length) throw new UnreadableFileError('This file has no pages.')
-    keepArrivedPictures(graph)
+    keepArrivedPictures(graph, view)
     if (options.wanted?.() === false) return false
     endEdits(editor)
     editor.replaceGraph(graph)

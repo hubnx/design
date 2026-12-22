@@ -2,7 +2,7 @@ import { getJob, JOBS, type Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, classifyOpenFile, OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { isPixelSize } from '../size.ts'
-import { createBrowserStore, type DesignMeta } from '../storage/browser-store.ts'
+import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
 import './shell.css'
 
 declare const __JOB_ICONS__: Record<Job['slug'], string>
@@ -74,15 +74,26 @@ function setComing(key: string) {
   openStatus.textContent = key && 'Opening…'
 }
 
+/** Removes stored files that no editor is to take. */
+function letGo(...keys: string[]) {
+  for (const key of keys) {
+    if (key) void pendingFiles.take(key).catch((error: unknown) => console.error('design.start.drop_failed', error))
+  }
+}
+
 async function openInEditor(file: File | undefined) {
   if (!file) return
   setAlert(openError, '')
+  const earlier = coming
+  // The editor of the one before may be loading, and mustn't open now.
+  if (earlier) window.stop()
   if (!classifyOpenFile(file)) {
     console.error('design.start.unsupported_file', file.name, file.type)
+    setComing('')
+    letGo(earlier)
     setAlert(openError, CANNOT_OPEN_FILE)
     return
   }
-  const earlier = coming
   const key = crypto.randomUUID()
   setComing(key)
   try {
@@ -93,11 +104,11 @@ async function openInEditor(file: File | undefined) {
       setTimeout(() => { if (coming === key) openStatus.textContent = '' }, 10_000)
     }
     // One overtaken while it was being stored also clears the one it had replaced.
-    for (const unwanted of coming === key ? [earlier] : [earlier, key]) {
-      if (unwanted) void pendingFiles.take(unwanted).catch((error: unknown) => console.error('design.start.drop_failed', error))
-    }
+    letGo(earlier, coming === key ? '' : key)
   } catch (error) {
     console.error('design.start.stage_failed', error)
+    // This one too, should storage take it after all.
+    letGo(earlier, key)
     if (coming !== key) return
     setComing('')
     setAlert(openError, 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
@@ -137,7 +148,7 @@ const designs = createBrowserStore()
 let recent: HTMLElement | undefined
 async function showRecent() {
   let saved: DesignMeta[] = []
-  try { saved = await designs.list() } catch (error) { console.error('design.start.recent_failed', error) }
+  try { saved = await inTime(() => designs.list()) } catch (error) { console.error('design.start.recent_failed', error) }
   recent?.remove()
   recent = undefined
   if (!saved.length) return
@@ -155,11 +166,17 @@ async function showRecent() {
   recent.append(heading, list)
   document.querySelector('main.start')!.append(recent)
 }
-void showRecent()
 
-// Back can bring this page as it was left.
+function refresh() {
+  void showRecent()
+  // A file whose editor never loaded goes after a day, also if no other file is ever opened.
+  void pendingFiles.clean().catch((error: unknown) => console.error('design.start.clean_failed', error))
+}
+refresh()
+
+// Back can bring this page as it was left, days ago too.
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return
   setComing('')
-  void showRecent()
+  refresh()
 })

@@ -230,6 +230,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!await openFigBytes(editor, stored.bytes, { wanted })) return false
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
+        state.notice = blankPageNotice(editor, stored.meta.name, true)
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
         state.status = 'saved'; holdsDesign = true
         // The canvas can fail as a design is put on it. The design has its own id all the same, and takes no edits.
@@ -359,7 +360,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       try {
         if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
-        const bytes = disposed ? null : await serializeDocument(item)
+        const bytes = disposed ? null : await serializeDocument(item, true)
         if (!bytes || disposed) return false
         if (handle) {
           const writable = await handle.createWritable()

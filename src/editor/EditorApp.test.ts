@@ -313,6 +313,45 @@ test.each([
   expect(editor.setReadOnly.mock.lastCall).toEqual([!opens])
 })
 
+test('a file handed over while storage can’t be read says so, and Retry opens it', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
+  await createPendingFileStore(stub.idb).put('key', new File(['fig'], 'Poster.fig'))
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); openFigBytes.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  stub.failNextOpen = new Error('Storage is off')
+  ready()
+  await vi.waitFor(() => expect(error()).toContain('storage couldn’t be read'), { timeout: 10_000 })
+  // A reload asks for it again.
+  expect(url()).toBe('/editor/?import=key')
+  const button = (label: string) => findAll(root, node => node.tag === 'button' && textContent(node) === label)[0]!
+  expect(button('Open').disabled).toBe(false)
+  openFigBytes.mockResolvedValueOnce(true)
+  click(button('Retry'))
+  await vi.waitFor(() => expect(url()).toMatch(/^\/editor\/\?doc=./), { timeout: 10_000 })
+  await nextTick()
+  expect(error()).toBe('')
+  expect(findAll(root, node => node['aria-label'] === 'Design title')[0]).toMatchObject({ value: 'Poster', disabled: false })
+})
+
+test('a file that storage never hands over stops loading after half a minute, with Open ready', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('indexedDB', { open: () => ({}) })
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  ready()
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(error()).toBe('')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(error()).toContain('storage couldn’t be read')
+  expect(url()).toBe('/editor/?import=key')
+  expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]!.disabled).toBe(false)
+})
+
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
   resetFixture()
   const { app, root } = mount('')

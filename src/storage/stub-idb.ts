@@ -6,6 +6,8 @@ export interface StubIdbControls {
   failNextOpen?: Error
   failNextWrite?: Error
   failNextRead?: Error
+  /** A store whose lists never come. */
+  silentStore?: string
 }
 
 interface StoreRecord {
@@ -102,6 +104,7 @@ export function createStubIndexedDB(): StubIdbControls {
                   result: undefined, onsuccess: null, onerror: null,
                 }
                 pendingOps.push(() => {
+                  if (controls.silentStore === name) return false
                   if (controls.failNextRead) {
                     tx.error = controls.failNextRead
                     controls.failNextRead = undefined
