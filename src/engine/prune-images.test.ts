@@ -10,6 +10,7 @@ import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { openFigBytes, serializeDocument } from './document-io.ts'
 import { exportDesign } from './export.ts'
 import { createDesignEditor } from './index.ts'
+import { withoutUnusedPictures } from './prune-images.ts'
 
 const picture = (id: number) => new Uint8Array([137, 80, 78, 71, id])
 
@@ -176,6 +177,13 @@ test('a design kept as a file and opened from there also drops the picture that 
   commented[file.length - 2] = 2
   const unread = await openAndReplace(commented, 2)
   expect(unread.pictures).toEqual([old, unread.next].sort())
+
+  // One whose directory isn't where its end record says is given back as it was written, never emptied.
+  const large = file.slice()
+  new DataView(large.buffer).setUint32(large.length - 6, 0xffffffff, true)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  expect(await withoutUnusedPictures(editor.graph, async () => ({ data: large }))).toEqual({ data: large })
+  await expect(withoutUnusedPictures(editor.graph, async () => ({ data: large }), true)).rejects.toThrow('Unexpected .fig archive')
 })
 
 test('another program’s pictures stay through saving, opening again, a copy and a file, and only those', async () => {

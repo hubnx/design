@@ -82,6 +82,8 @@ function readArchive(zip: Uint8Array) {
     })
     at += length + comment
   }
+  // A larger archive keeps its real numbers elsewhere (ZIP64): written anew from none of its files, it would be empty.
+  if (entries.length !== tail.getUint16(10, true)) throw new Error('Unexpected .fig archive')
   return { end, tail, directory, entries: entries.sort((a, b) => a.start - b.start) }
 }
 
