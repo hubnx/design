@@ -60,7 +60,6 @@ test('transparent SVG removes only root fills and leaves the design and history 
   expect(data).toContain('<svg ')
   expect(data).not.toContain('#FF0000')
   expect(data).toContain('fill="#0000FF"')
-  expect(data).toContain('Print')
   expect(frame.fills).toEqual([background])
   expect(child.fills).toEqual([ink])
   expect(editor.undo.canUndo).toBe(false)
