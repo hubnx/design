@@ -2,8 +2,8 @@ import { fontManager } from '@open-pencil/core/text'
 import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor } from './index.ts'
-import { addPicture, easySelection, localFonts } from './easy.ts'
+import { createDesignEditor, openFigBytes, serializeDocument } from './index.ts'
+import { addPicture, easySelection, layerKeys, localFonts, placeAt, skipLocked } from './easy.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -13,6 +13,8 @@ const gradient = { ...ink, type: 'GRADIENT_LINEAR' as const, gradientStops: [
 const photo = { ...stillFramePaint('old'), imageScaleMode: 'FIT' as const, opacity: 0.5 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const file = new File([png], 'Cover.png', { type: 'image/png' })
+const pictureSized = (width: number, height: number) =>
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width, height, close() {} })))
 
 function fixture() {
   const { editor, graph, page } = createDesignEditor()
@@ -21,7 +23,7 @@ function fixture() {
   const group = graph.createNode('FRAME', outer.id, { width: 600, height: 300 })
   const text = graph.createNode('TEXT', group.id, {
     text: 'Bake sale', fontFamily: 'Inter', fontWeight: 700, italic: true, fontSize: 18,
-    styleRuns: [{ start: 0, length: 4, style: { fontFamily: 'Lora', fontSize: 12, fills: [colorToFill('#123456')] } }],
+    styleRuns: [{ start: 5, length: 4, style: { fontFamily: 'Lora', fontWeight: 400, fontSize: 12, fills: [colorToFill('#123456')] } }],
     fills: [photo, colorToFill('#abcabc'), ink],
   })
   const slot = graph.createNode('ELLIPSE', group.id, { x: 100, y: 45, width: 160, height: 160, fills: [ink, gradient] })
@@ -37,7 +39,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('family, size and colour are separate named steps and preserve mixed styles, alpha and other paints', async () => {
+test('family, size and colour are separate named steps that reach every character and keep alpha and other paints', async () => {
   const { editor, text, select } = fixture()
   const before = structuredClone(text)
   const load = vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
@@ -46,21 +48,23 @@ test('family, size and colour are separate named steps and preserve mixed styles
   expect(controls.colour).toBe('#112233')
   const pending = controls.setFont('Poppins')
   expect(text.fontFamily).toBe('Inter')
-  expect(load).toHaveBeenCalledWith('Poppins', 'Bold Italic')
   await pending
-  controls.setSize(32)
-  controls.setColour('#FE8062')
+  expect(load.mock.calls.sort()).toEqual([['Poppins', 'Bold Italic'], ['Poppins', 'Regular Italic']])
+  expect(text.styleRuns).toEqual([{ ...before.styleRuns[0], style: { fontWeight: 400, italic: true, fontSize: 12, fills: before.styleRuns[0]!.style.fills } }])
+  select(text.id).setSize(32)
+  select(text.id).setColour('#FE8062')
   const labels = ['Font Poppins', 'Font size 32 px', 'Colour #FE8062']
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(labels)
   const after = structuredClone(text)
-  expect(after).toMatchObject({ fontFamily: 'Poppins', fontWeight: 700, italic: true, fontSize: 32, styleRuns: before.styleRuns })
+  expect(after).toMatchObject({ fontFamily: 'Poppins', fontWeight: 700, italic: true, fontSize: 32 })
+  expect(after.styleRuns).toEqual([{ ...before.styleRuns[0], style: { fontWeight: 400 } }])
   expect(text.fills).toEqual([photo, before.fills[1], { ...ink, color: { ...colorToFill('#FE8062').color, a: ink.color.a } }])
   editor.undoAction()
   expect(text.fills).toEqual(before.fills)
   editor.undoAction()
   expect(text.fontSize).toBe(18)
   editor.undoAction()
-  expect(text.fontFamily).toBe('Inter')
+  expect(text).toMatchObject({ fontFamily: 'Inter', styleRuns: before.styleRuns })
   for (const label of labels) {
     expect(editor.undo.peekRedo()?.label).toBe(label)
     editor.redoAction()
@@ -68,13 +72,61 @@ test('family, size and colour are separate named steps and preserve mixed styles
   expect(text).toEqual(after)
 })
 
+test('a text styled in parts shows its first character, whose size and colour then go to all of it', () => {
+  const { graph, group, select } = fixture()
+  const text = graph.createNode('TEXT', group.id, { text: 'Bake sale', fontSize: 18, fills: [colorToFill('#111111')],
+    styleRuns: [{ start: 0, length: 4, style: { fontSize: 12, fills: [colorToFill('#123456')] } }] })
+  expect(select(text.id)).toMatchObject({ fontSize: 12, colour: '#123456' })
+  select(text.id).setSize(24)
+  select(text.id).setColour('#abcdef')
+  expect(text).toMatchObject({ fontSize: 24, styleRuns: [] })
+  expect(select(text.id)).toMatchObject({ fontSize: 24, colour: '#ABCDEF' })
+})
+
+test('a family without the weight or slant takes the nearest it has', async () => {
+  const { text, select } = fixture()
+  const load = vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
+  await select(text.id).setFont('Bebas Neue')
+  expect(text).toMatchObject({ fontFamily: 'Bebas Neue', fontWeight: 400, italic: false })
+  expect(new Set(load.mock.calls.map(([, style]) => style))).toEqual(new Set(['Regular']))
+})
+
+test('a size, colour or font set by hand leaves the variable it followed, and stays when the file is opened again', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
+  const brand = graph.createCollection('Brand')
+  const text = graph.createNode('TEXT', page.id, { text: 'Open late', fontFamily: 'Inter', fontSize: 40, fills: [colorToFill('#ff0000')] })
+  editor.bindVariable(text.id, 'fontSize', graph.createVariable('Size', 'FLOAT', brand.id, 40).id)
+  editor.bindVariable(text.id, 'fontFamily', graph.createVariable('Family', 'STRING', brand.id, 'Inter').id)
+  editor.bindVariable(text.id, 'fills/0/color', graph.createVariable('Tint', 'COLOR', brand.id, colorToFill('#ff0000').color).id)
+  const bound = structuredClone(text.boundVariables)
+  expect(Object.keys(bound)).toHaveLength(3)
+  const steps = editor.undo.stacks.undo.length
+  editor.select([text.id])
+  easySelection(editor, text.id)!.setSize(64)
+  easySelection(editor, text.id)!.setColour('#00ff00')
+  await easySelection(editor, text.id)!.setFont('Lora')
+  expect(text.boundVariables).toEqual({})
+  const reopened = createDesignEditor()
+  onTestFinished(() => reopened.editor.dispose())
+  await openFigBytes(reopened.editor, await serializeDocument(editor))
+  const copy = [...reopened.editor.graph.nodes.values()].find(node => node.text === 'Open late')!
+  expect(copy).toMatchObject({ fontSize: 64, fontFamily: 'Lora', boundVariables: {} })
+  expect(copy.fills[0]?.color).toMatchObject({ r: 0, g: 1, b: 0 })
+  while (editor.undo.stacks.undo.length > steps) editor.undoAction()
+  expect(text).toMatchObject({ fontSize: 40, fontFamily: 'Inter', boundVariables: bound })
+})
+
 test('a missing or rejected font and a changed selection leave the layer and history untouched', async () => {
   const { editor, text, slot, select } = fixture()
   const before = structuredClone(text)
-  vi.spyOn(fontManager, 'loadFont').mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(new ArrayBuffer(1))
+  const load = vi.spyOn(fontManager, 'loadFont').mockResolvedValue(null)
   const controls = select(text.id)
   await expect(controls.setFont('Poppins')).rejects.toThrow('Poppins')
+  load.mockRejectedValue(new Error('offline'))
   await expect(controls.setFont('Poppins')).rejects.toThrow('offline')
+  load.mockResolvedValue(new ArrayBuffer(1))
   const pending = controls.setFont('Poppins')
   select(slot.id)
   await pending
@@ -134,15 +186,67 @@ test('bad bytes, a decode error or a stale target store nothing and keep Redo', 
   expect(editor.undo.canUndo).toBe(false)
 })
 
-test('Uploads places a picture at the centre of the view through the engine', async () => {
-  const { editor } = fixture()
+test('Uploads adds a picture whole in the middle of the view, as one step', async () => {
+  const { editor, graph } = fixture()
   editor.setViewportSize(800, 600)
-  editor.state.panX = 40
+  editor.state.panX = -1600
   editor.state.zoom = 2
-  const place = vi.spyOn(editor, 'placeFiles').mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  pictureSized(1000, 500)
   await addPicture(editor, file)
-  expect(place).toHaveBeenCalledWith([expect.objectContaining({ name: 'Cover.png' })], 180, 150)
-  await expect(addPicture(editor, file)).rejects.toThrow('place')
+  // The view is 400 × 300 px of the page around 1000, 150: beside the design, so on the page itself.
+  const added = editor.getSelectedNode()!
+  expect(added).toMatchObject({ type: 'RECTANGLE', name: 'Cover', parentId: editor.state.currentPageId, x: 800, y: 50, width: 400, height: 200 })
+  expect(graph.images.get(added.fills[0]!.imageHash!)).toEqual(new Uint8Array(png))
+  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Add picture Cover.png'])
+  editor.undoAction()
+  expect(graph.getNode(added.id)).toBeUndefined()
+})
+
+test('a picture added over a design goes on top of it, outside its layout', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  editor.setViewportSize(800, 600)
+  const design = graph.createNode('FRAME', page.id, { x: 100, y: 100, width: 600, height: 400, layoutMode: 'VERTICAL', primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
+  const card = graph.createNode('FRAME', design.id, { width: 600, height: 400 })
+  pictureSized(4000, 3000)
+  await addPicture(editor, file)
+  expect(editor.getSelectedNode()).toMatchObject({ parentId: design.id, layoutPositioning: 'ABSOLUTE', x: 34, y: 0, width: 533, height: 400 })
+  expect(card).toMatchObject({ x: 0, y: 0, width: 600, height: 400 })
+  graph.updateNode(design.id, { locked: true })
+  expect(placeAt(editor, { x: 400, y: 300 })).toEqual({ x: 400, y: 300, parentId: page.id, layoutPositioning: 'AUTO' })
+})
+
+test.each(['picture', 'replacement', 'font'])('a %s chosen while the design is being saved goes in once that is done', async (what) => {
+  const { editor, graph, text, slot, select } = fixture()
+  vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
+  pictureSized(10, 10)
+  const start = { picture: () => addPicture(editor, file), replacement: () => select(slot.id).replacePicture(file),
+    font: () => select(text.id).setFont('Poppins') }[what]!
+  const layers = graph.nodes.size
+  const pending = start()
+  editor.setReadOnly(true)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(editor.undo.canUndo).toBe(false)
+  editor.setReadOnly(false)
+  await pending
+  expect(editor.undo.canUndo).toBe(true)
+  expect(graph.nodes.size - layers).toBe(what === 'picture' ? 1 : 0)
+})
+
+test('keys that change layers leave locked ones out, and do nothing when only locked ones are selected', () => {
+  const { editor, graph, group, text, slot } = fixture()
+  expect(layerKeys).toEqual(expect.arrayContaining(['Backspace', 'Delete', '5', ']', 'Mod+D', 'Shift+H', 'Mod+Shift+H']))
+  expect(layerKeys).not.toEqual(expect.arrayContaining(['Enter']))
+  for (const key of ['Tab', 'Mod+A', 'Mod+Shift+L']) expect(layerKeys).not.toContain(key)
+  graph.updateNode(slot.id, { locked: true })
+  editor.select([text.id, slot.id])
+  expect(skipLocked(editor)).toBe(false)
+  expect([...editor.state.selectedIds]).toEqual([text.id])
+  graph.updateNode(group.id, { locked: true })
+  expect(skipLocked(editor)).toBe(true)
+  expect([...editor.state.selectedIds]).toEqual([text.id])
+  editor.select([])
+  expect(skipLocked(editor)).toBe(false)
 })
 
 test('cancelling a pending face or picture discards the result before storage or history', async () => {
@@ -165,7 +269,7 @@ test('cancelling a pending face or picture discards the result before storage or
 })
 
 test('colour and picture controls edit what shows, not a fill hidden under an opaque one', () => {
-  const { graph, group, select } = fixture()
+  const { editor, graph, group, select } = fixture()
   const top = colorToFill('#00ff00')
   const covered = graph.createNode('FRAME', group.id, { fills: [photo, colorToFill('#ff0000'), top] })
   const controls = select(covered.id)
@@ -174,10 +278,19 @@ test('colour and picture controls edit what shows, not a fill hidden under an op
   controls.setColour('#0000ff')
   expect(covered.fills[2]?.color).toEqual(colorToFill('#0000ff').color)
   expect(covered.fills[1]?.color).toEqual(colorToFill('#ff0000').color)
-  const behind = graph.createNode('RECTANGLE', group.id, { fills: [ink, { ...photo, opacity: 1, imageScaleMode: 'FILL' }] })
-  expect(select(behind.id).colour).toBeUndefined()
+  // The test's own picture has no transparency; a see-through or fitted one leaves the colour under it in sight.
+  const opaque = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'))
+  const over = (bytes: Uint8Array, imageScaleMode: 'FILL' | 'FIT') => graph.createNode('RECTANGLE', group.id, { width: 90, height: 30,
+    fills: [ink, { ...photo, imageHash: editor.storeImage(bytes), opacity: 1, imageScaleMode }] })
+  expect(select(over(opaque, 'FILL').id).colour).toBeUndefined()
+  expect(select(over(opaque, 'FIT').id).colour).toBe('#112233')
+  expect(select(over(new Uint8Array(png), 'FILL').id).colour).toBe('#112233')
   const clear = graph.createNode('RECTANGLE', group.id, { fills: [ink, { ...top, opacity: 0 }] })
   expect(select(clear.id).colour).toBe('#112233')
+  // A drawing whose parts have colours of their own shows none of its layer's.
+  const region = { windingRule: 'NONZERO' as const, loops: [], fills: [top] }
+  const drawing = graph.createNode('VECTOR', group.id, { fills: [ink, photo], vectorNetwork: { vertices: [], segments: [], regions: [region] } })
+  expect(select(drawing.id)).toMatchObject({ colour: undefined, canReplace: false })
 })
 
 test('a Display P3 document shows and stores the same colour', () => {
@@ -193,10 +306,7 @@ test('a Display P3 document shows and stores the same colour', () => {
 test.each(['cancelled', 'replaced'])('an upload %s during a slow read adds nothing', async (how) => {
   const { editor, graph } = fixture()
   const page = graph.getPages()[0]!
-  const size = () => ({ width: () => 1, height: () => 1, delete() {} })
-  const [kit, renderer] = [{ MakeImageFromEncoded: size }, {}] as unknown as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
-  editor.removeCanvasRenderer(renderer)
+  pictureSized(1, 1)
   const slow = new File([png], 'Cover.png', { type: 'image/png' })
   const read = Promise.withResolvers<ArrayBuffer>()
   slow.arrayBuffer = () => read.promise

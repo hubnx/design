@@ -22,7 +22,7 @@ export function pickFace(faces: readonly FontFace[], style: string): FontFace | 
   const wanted = readStyle(style)
   const sameSlant = faces.filter((face) => face.italic === wanted.italic)
   const pool = sameSlant.length > 0 ? sameSlant : faces
-  const variable = pool.find((face) => face.weight === 'variable')
+  const variable = pool.find((face) => typeof face.weight !== 'number')
   if (variable) return variable
   return [...pool].sort((a, b) => Math.abs((a.weight as number) - wanted.weight) - Math.abs((b.weight as number) - wanted.weight))[0]
 }
@@ -31,7 +31,8 @@ const allWeights = [100, 200, 300, 400, 500, 600, 700, 800, 900]
 
 /** The faces each of our families offers, as the engine's font menus and matching read them. */
 export function familyFaces(faces: readonly FontFace[]) {
-  return faces.flatMap((face) => (face.weight === 'variable' ? allWeights : [face.weight]).map((weight) => standardFace(weight, face.italic)))
+  return faces.flatMap(({ weight, italic }) => (typeof weight === 'number' ? [weight] :
+    allWeights.filter((each) => each >= weight[0] && each <= weight[1])).map((each) => standardFace(each, italic)))
 }
 
 // One download per file: a variable font answers every weight of its family.

@@ -66,31 +66,38 @@ const openStatus = document.getElementById('open-status')!
 const openError = document.getElementById('open-error')!
 const pendingFiles = createPendingFileStore()
 
-// The first file on its way to the editor is the one that opens: another would race it, or stay in storage.
-let opening = false
-function setOpening(next: boolean) {
-  opening = next
-  openStatus.textContent = next ? 'Opening…' : ''
+// The newest file is the one that opens, whether the one before it is still being stored, its editor is slow to load,
+// or the person stopped it.
+let coming = ''
+function setComing(key: string) {
+  coming = key
+  openStatus.textContent = key && 'Opening…'
 }
 
 async function openInEditor(file: File | undefined) {
-  if (!file || opening) return
+  if (!file) return
   setAlert(openError, '')
   if (!classifyOpenFile(file)) {
     console.error('design.start.unsupported_file', file.name, file.type)
     setAlert(openError, CANNOT_OPEN_FILE)
     return
   }
-  setOpening(true)
+  const earlier = coming
+  const key = crypto.randomUUID()
+  setComing(key)
   try {
-    const key = crypto.randomUUID()
     await pendingFiles.put(key, file)
-    window.location.assign(`/editor/?import=${key}`)
-    // Still here: the editor didn't load, or the person stopped it.
-    setTimeout(setOpening, 10_000, false)
+    if (coming === key) {
+      window.location.assign(`/editor/?import=${key}`)
+      // Still here by then: the person stopped it, or it takes long enough that the browser says so itself.
+      setTimeout(() => { if (coming === key) openStatus.textContent = '' }, 10_000)
+    }
+    const unwanted = coming === key ? earlier : key
+    if (unwanted) void pendingFiles.take(unwanted).catch((error: unknown) => console.error('design.start.drop_failed', error))
   } catch (error) {
     console.error('design.start.stage_failed', error)
-    setOpening(false)
+    if (coming !== key) return
+    setComing('')
     setAlert(openError, 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
   }
 }
@@ -127,8 +134,8 @@ window.addEventListener('paste', event => {
 const designs = createBrowserStore()
 let recent: HTMLElement | undefined
 async function showRecent() {
-  let saved: DesignMeta[]
-  try { saved = await designs.list() } catch (error) { console.error('design.start.recent_failed', error); return }
+  let saved: DesignMeta[] = []
+  try { saved = await designs.list() } catch (error) { console.error('design.start.recent_failed', error) }
   recent?.remove()
   recent = undefined
   if (!saved.length) return
@@ -151,6 +158,6 @@ void showRecent()
 // Back can bring this page as it was left.
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return
-  setOpening(false)
+  setComing('')
   void showRecent()
 })

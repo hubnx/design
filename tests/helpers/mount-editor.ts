@@ -20,7 +20,7 @@ vi.mock('../../src/engine/index.ts', async () => {
   return { createDesignEditor, provideEditor: vi.fn(), loadTemplateIntoGraph: load, useEditor,
     useSelectionState: () => ({ selectedNode: ref(null), selectedCount: ref(0) }),
     downloadDimensions: () => ({ width: 1, height: 1 }),
-    isRaster: () => false, openFigBytes: vi.fn(), serializeDocument: vi.fn(),
+    isRaster: () => false, openFigBytes: vi.fn(), serializeDocument: vi.fn(), hasOpenPath: () => false,
     useEditorKeyboard: vi.fn(), CanvasRoot, CanvasSurface: 'canvas-surface' }
 })
 

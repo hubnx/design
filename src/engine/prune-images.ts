@@ -1,33 +1,21 @@
-import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { layerDependencies } from '@open-pencil/scene-graph/transfer'
 
-// Pictures an opened file arrived with that no loaded layer shows. The engine writes back records it can't read, and
-// one of those may use the picture in Figma, so none is cut until a layer has shown it.
-const unshown = new WeakMap<SceneGraph, Set<string>>()
+// The pictures an opened file arrived with. The engine writes back records it can't read, and any of them can use one
+// of these in Figma, even one that a layer here shows too, so none is ever cut.
+const arrived = new WeakMap<SceneGraph, Set<string>>()
 
-function shownPictures(graph: SceneGraph) {
-  return layerDependencies(graph, [...graph.nodes.values()]).images
-}
-
-export function keepUnshownPictures(graph: SceneGraph) {
-  const shown = shownPictures(graph)
-  unshown.set(graph, new Set([...graph.images.keys()].filter(hash => !shown.has(hash))))
+export function keepArrivedPictures(graph: SceneGraph) {
+  arrived.set(graph, new Set(graph.images.keys()))
 }
 
 // The engine writes every stored picture, so replaced and undone ones are cut from the written file.
-export async function dropUnusedPictures(graph: SceneGraph, fig: Uint8Array): Promise<Uint8Array> {
-  const shown = shownPictures(graph)
-  const arrived = unshown.get(graph)
-  for (const hash of shown) arrived?.delete(hash)
-  const spare = [...graph.images.keys()].filter(hash => !shown.has(hash) && !arrived?.has(hash))
-  if (!spare.length) return fig
+export function dropUnusedPictures(graph: SceneGraph, fig: Uint8Array): Uint8Array {
   try {
-    // Pages not opened yet exist only in the file, so the written copy, without its pictures, says what it really uses.
-    const layers = withoutEntries(fig, name => name.startsWith('images/'))
-    const kept = shownPictures(await parseFigFile(layers.buffer, { populate: 'all' }))
-    const cut = new Set(spare.filter(hash => !kept.has(hash)).map(hash => `images/${hash}`))
-    return withoutEntries(fig, name => cut.has(name))
+    const shown = layerDependencies(graph, [...graph.nodes.values()]).images
+    const kept = arrived.get(graph)
+    const cut = new Set([...graph.images.keys()].filter(hash => !shown.has(hash) && !kept?.has(hash)).map(hash => `images/${hash}`))
+    return cut.size ? withoutEntries(fig, name => cut.has(name)) : fig
   } catch (error) {
     // A picture too many is better than a design that can't be saved.
     console.error('design.pictures.drop_failed', error)

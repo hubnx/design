@@ -1,4 +1,5 @@
 import type { Editor } from '@open-pencil/core'
+import { keepOpenPath } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
 import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { prepareGraphFonts } from '@open-pencil/core/text'
@@ -104,17 +105,29 @@ function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequ
 
 /** Text whose font is still on its way would be left out of a picture, or drawn in another font. */
 async function waitForFonts(editor: Editor) {
+  const { graph } = editor
   const page = [editor.state.currentPageId]
-  const { changed } = await prepareGraphFonts(editor.graph, page)
+  const { changed } = await prepareGraphFonts(graph, page)
   if (changed) await editor.loadFontsForNodes(page) // lays the text out in them, as the canvas does
+  if (editor.graph !== graph) throw new Error('Another design was opened meanwhile')
+}
+
+function cutTo(svg: string, viewBox: number[]) {
+  const [, , width, height] = viewBox
+  return svg.replace(/ width="[^"]+" height="[^"]+" viewBox="[^"]+"/, ` width="${width}" height="${height}" viewBox="${viewBox.join(' ')}"`)
 }
 
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality } = options
+  // A path in progress shows on the canvas, so a file without it isn't the design.
+  try { keepOpenPath(editor) } catch (error) {
+    console.error('design.export.path_failed', format, error)
+    throw new Error('The path in progress couldn’t be finished, so nothing was downloaded. Try again.')
+  }
   try {
     if (format !== 'fig') await waitForFonts(editor)
     const request = exportRequest(editor, options)
-    const stillText = format === 'svg' ? await drawAlikeEverywhere(request.graph) : []
+    const shapes = format === 'svg' && request.target.scope === 'selection' ? await drawAlikeEverywhere(request.graph, request.target.nodeIds) : null
     if (format === 'pdf') await sizePDFsForPaper()
     let settings: unknown
     if (isRaster(format)) settings = { format: format.toUpperCase(), scale, quality }
@@ -126,11 +139,9 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     const { data, mimeType, extension, warnings } = await (isRaster(format) || format === 'fig'
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
       : io.exportContent(format, request, settings))
-    const content = format === 'fig' ? await dropUnusedPictures(request.graph, data as Uint8Array) : data
-    return { data: content, mimeType, extension, warnings: [
-      ...warnings?.map(warning => warning.message) ?? [],
-      ...stillText.map(({ name }) => `“${name}” stays as text in an SVG, so other programs may draw it differently. A PNG or PDF keeps it exact.`),
-    ] }
+    const content = format === 'fig' ? dropUnusedPictures(request.graph, data as Uint8Array)
+      : shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
+    return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
   } catch (error) {
     console.error('design.export.failed', format, error)
     if (error instanceof MissingPicture) throw error
