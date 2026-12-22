@@ -4,6 +4,7 @@ import { downloadDimensions, useEditor, useSelectionState } from '../engine/inde
 import { easySelection, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
+import SelectionActions from './SelectionActions.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 
@@ -134,6 +135,7 @@ function runBarAction(request: BarAction) {
     </template>
     <span v-if="selectedLocked" class="selection-hint">Locked</span>
     <EasySettings v-if="settings" :key="`${design} ${selectedNode?.id}`" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
+    <SelectionActions />
     <div v-if="barError" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ barError.message }}</span>
