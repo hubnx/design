@@ -205,7 +205,6 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           <select class="prop-select blend-select" aria-label="Blend mode" :disabled="selectionLocked" :aria-description="selectionLocked ? 'Layer is locked.' : undefined"
             :value="constraintVal(appearance.blendModeValue.value)" @change="setBlendMode(($event.target as HTMLSelectElement).value)">
             <option v-if="!constraintVal(appearance.blendModeValue.value)" value="" disabled>Mixed</option>
-            <option v-if="appearance.blendModeValue.value === 'PASS_THROUGH'" value="PASS_THROUGH">Pass through</option>
             <option v-for="mode in BLEND_MODES" :key="mode" :value="mode">{{ sentence(mode) }}</option>
           </select>
           <span class="field-box"><input class="number-input opacity-input" type="number" min="0" max="100" aria-label="Opacity" :disabled="selectionLocked"

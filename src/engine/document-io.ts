@@ -77,12 +77,14 @@ function strokeParent(editor: Editor, points: readonly { x: number; y: number }[
 export function endEdits(editor: Editor) {
   const changed = hasOpenPath(editor)
   keepOpenPath(editor)
-  const { penState, nodeEditState, pencilState, editingTextId } = editor.state
+  const { penState, nodeEditState, pencilState, editingTextId, activeTool } = editor.state
   if (penState) editor.penCommit(false)
   if (pencilState) editor.pencilCommit(strokeParent(editor, pencilState.points))
   // A path just kept is put back as its layer has it: keeping it once more would add an Undo step for its last digits.
   if (nodeEditState) editor.exitNodeEditMode(!changed, { release: true })
   if (editingTextId) editor.commitTextEdit()
+  // A connector waiting for its second click has no end to keep: it goes with its tool, which is then taken up again.
+  if (activeTool === 'CONNECTOR') { editor.setTool('SELECT'); editor.setTool(activeTool) }
   editor.flushNudge()
 }
 

@@ -755,8 +755,38 @@ test('layer rows draw the layer, mark masks, and blend and opacity change the se
   expect(graph.getNode(mask.id)?.opacity).toBe(0.4)
   enter(findAll(root, (n) => n['aria-label'] === 'Blend mode')[0], 'MULTIPLY')
   expect(graph.getNode(mask.id)?.blendMode).toBe('MULTIPLY')
-  editor.undoAction(); editor.undoAction()
+  await nextTick()
+  const offered = findAll(findAll(root, (n) => n['aria-label'] === 'Blend mode')[0]!, (n) => n.tag === 'option').map(textContent)
+  expect(offered.slice(0, 2)).toEqual(['Pass through', 'Normal'])
+  enter(findAll(root, (n) => n['aria-label'] === 'Blend mode')[0], 'PASS_THROUGH')
+  editor.undoAction(); editor.undoAction(); editor.undoAction()
   expect(graph.getNode(mask.id)).toMatchObject({ opacity: 1, blendMode: 'PASS_THROUGH' })
+})
+
+test('components whose names end alike become variants that can be told apart', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const made = ['Button/Default', 'Badge/Default'].map((name, index) => graph.createNode('COMPONENT', page.id, box(name, index * 60)).id)
+  editor.select(made)
+  await nextTick()
+  click(button('Combine as variants'))
+  expect(editor.getSelectedNode()!.componentPropertyDefinitions[0]?.variantOptions).toEqual(['Button Default', 'Badge Default'])
+})
+
+test('a connector waiting for its second click ends with the page it was begun on', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  await nextTick()
+  const press = (x: number, y: number) => { editor.connectorBegin(x, y); editor.connectorRelease(x, y, false) }
+  click(button('Connector'))
+  press(0, 0)
+  editor.connectorHover(80, 40)
+  key('page-after'); await shows(editor, page2.id)
+  press(20, 20)
+  expect(graph.getChildren(page.id)).toEqual([])
+  expect(editor.undo.canUndo).toBe(false)
+  press(90, 90)
+  expect(graph.getChildren(page2.id).map((node) => node.type)).toEqual(['CONNECTOR'])
+  expect(graph.getChildren(page.id)).toEqual([])
 })
 
 test('each size field keeps its own error', async () => {
