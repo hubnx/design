@@ -13,8 +13,8 @@ export { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
 export { LayerTreeRoot, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
 export { usePageList } from '@open-pencil/vue/primitives/PageList'
 export type { BlendMode, ConstraintType, Tool }
-/** Every blend mode a layer can take; a group's Pass through is offered only while it has it. */
-export const BLEND_MODES: readonly BlendMode[] = ['NORMAL', 'DARKEN', 'MULTIPLY', 'LINEAR_BURN', 'COLOR_BURN', 'LIGHTEN', 'SCREEN', 'LINEAR_DODGE',
+/** Every blend mode a layer can take. A new layer has Pass through. */
+export const BLEND_MODES: readonly BlendMode[] = ['PASS_THROUGH', 'NORMAL', 'DARKEN', 'MULTIPLY', 'LINEAR_BURN', 'COLOR_BURN', 'LIGHTEN', 'SCREEN', 'LINEAR_DODGE',
   'COLOR_DODGE', 'OVERLAY', 'SOFT_LIGHT', 'HARD_LIGHT', 'DIFFERENCE', 'EXCLUSION', 'HUE', 'SATURATION', 'COLOR', 'LUMINOSITY']
 
 export interface DesignerTool { key: Tool; label: string; shortcut: string }
@@ -62,7 +62,9 @@ export function combineAsVariants(editor: Editor) {
 
 /** The engine reads variant properties from names alone, and makes none without `/` or `Property=Value`. */
 function nameVariants(editor: Editor, nodes: readonly SceneNode[]) {
-  if (deriveVariantProperties(nodes, () => '')) return
+  const named = deriveVariantProperties(nodes, () => '')
+  // Two variants of one name, as from Button/Default and Badge/Default, would be a single choice.
+  if (named && new Set([...named.variants.values()].map(({ name }) => name)).size === nodes.length) return
   const plain = (name: string) => name.replace(/[/=,]/g, ' ').trim()
   const set = plain(nodes[0]?.name ?? '')
   const taken = new Set<string>()
