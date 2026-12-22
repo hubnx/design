@@ -76,6 +76,8 @@ vi.mock('../engine/index.ts', () => ({
   useSelectionState: () => ({ selectedNode, selectedCount }),
   downloadDimensions: () => ({ width: 1080, height: 1080 }),
   isRaster: () => false,
+  hasOpenPath: () => false,
+  keepOpenPath: vi.fn(),
   openFigBytes,
   readAsFig: async (_: unknown, file: File) => new Uint8Array(await file.arrayBuffer()),
   isEmptyDesign: () => false,
