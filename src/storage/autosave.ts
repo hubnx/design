@@ -335,6 +335,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   async function exportFile(item: FileExport): Promise<boolean> {
     const name = item.state.documentName
     const suggestedName = buildDownloadFileName(name, 'fig')
+    // A failure after this is of something this file may lack, so finishing it leaves that alert.
+    const known = failures
     let handle: { createWritable(): Promise<FileSystemWritableFileStreamLike> } | null = null
     if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
       try {
@@ -360,7 +362,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         } else {
           triggerBrowserDownload(bytes, 'application/octet-stream', suggestedName)
         }
-        forgetExports(({ graph }) => graph === item.graph)
+        forgetExports(({ graph }, id) => graph === item.graph && id <= known)
         return true
       } catch (error) {
         return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)

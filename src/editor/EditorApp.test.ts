@@ -3,7 +3,7 @@ import { createRenderer, nextTick, reactive, ref } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { createDesignEditor, keepOpenPath, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { createDesignEditor, exportDesign, keepOpenPath, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
@@ -73,9 +73,11 @@ vi.mock('../engine/index.ts', () => ({
   useEditor: vi.fn(() => editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
   downloadDimensions: () => ({ width: 1080, height: 1080 }),
+  exportDesign: vi.fn(),
   isRaster: () => false,
   hasOpenPath: () => false,
   keepOpenPath: vi.fn(),
+  endEdits: vi.fn(),
   openFigBytes,
   serializeDocument,
   loadTemplateIntoGraph: load,
@@ -117,7 +119,7 @@ function mount(search: string) {
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: noop, showModal: noop, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        tag, children: [], focus: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
         addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
       }
       if (tag === 'canvas-root') canvas = node
@@ -325,6 +327,58 @@ test('opening Download ends a path in progress first, so its size and selection 
   await nextTick()
   expect(findAll(root, node => node.tag === 'dialog')).toHaveLength(1)
   expect(keepOpenPath).toHaveBeenCalledExactlyOnceWith(editor)
+})
+
+test('while a path can’t be finished the Download dialog says so and offers nothing, since its size and selection would be wrong', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { app, root, ready, error } = mount('')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  vi.mocked(keepOpenPath).mockImplementationOnce(() => { throw new Error('Path') })
+  click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
+  await nextTick()
+  expect(error()).toContain('path in progress')
+  expect(findAll(root, node => node.tag === 'fieldset' || node.class === 'download').map(node => node.disabled)).toEqual([true, true])
+})
+
+test('Download waits for a design, and its dialog goes, with a file still being made, once another design starts to open', async () => {
+  resetFixture()
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { app, root, ready } = mount('')
+  const createElement = vi.fn()
+  vi.stubGlobal('document', { createElement })
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const button = findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!
+  const dialogs = () => findAll(root, node => node.tag === 'dialog')
+  const pressShortcut = async () => {
+    vi.mocked(useEditorKeyboard).mock.lastCall![0]!.shortcuts!.find(({ id }) => id === 'download')!.run({} as KeyboardEvent)
+    await nextTick()
+  }
+  await pressShortcut()
+  expect(dialogs()).toHaveLength(0)
+  expect(button.disabled).toBe(true)
+  ready()
+  await pressShortcut()
+  expect(dialogs()).toHaveLength(1)
+  expect(button.disabled).toBe(false)
+
+  const [file, opened] = [Promise.withResolvers<Awaited<ReturnType<typeof exportDesign>>>(), Promise.withResolvers<boolean>()]
+  vi.mocked(exportDesign).mockReturnValueOnce(file.promise)
+  openFigBytes.mockReturnValueOnce(opened.promise)
+  ;(findAll(root, node => node.tag === 'form')[0]!.onSubmit as (event: Partial<Event>) => void)({ preventDefault() {} })
+  ;(findAll(root, node => node.type === 'file')[0]!.onChange as (event: unknown) => void)({
+    target: { files: [{ name: 'Next.fig', arrayBuffer: async () => new ArrayBuffer(1) }] },
+  })
+  await pressShortcut()
+  expect(dialogs()).toHaveLength(0)
+  expect(button.disabled).toBe(true)
+  file.resolve({ data: '<svg/>', mimeType: 'image/svg+xml', extension: 'svg', warnings: [] })
+  opened.resolve(true)
+  await vi.waitFor(() => expect(button.disabled).toBe(false), { timeout: 10_000 })
+  expect(exportDesign).toHaveBeenCalledOnce()
+  expect(dialogs()).toHaveLength(0)
+  expect(createElement).not.toHaveBeenCalled()
 })
 
 test('Easy Text panel opens on press, activates the engine Text tool and keeps Download as the sole main fill', async () => {
