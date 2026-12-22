@@ -1,9 +1,10 @@
 // @vitest-environment vue-client
 // Rule: FileControls renders the editable title, live save status/errors with Retry, Open and Save as file,
-// and binds Ctrl/Cmd+S to saveNow().
-import { createRenderer, nextTick, reactive } from 'vue'
+// and binds Ctrl/Cmd+S to saveNow(). ClearingNotice says once that a browser can clear what it saved.
+import { createRenderer, nextTick, reactive, type Component } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { AutosaveController, AutosaveState } from './autosave.ts'
+import ClearingNotice from './ClearingNotice.vue'
 import FileControls from './FileControls.vue'
 
 type Node = { tag?: string; text?: string; children: Node[]; [key: string]: unknown }
@@ -20,7 +21,7 @@ function findAll(root: Node, predicate: (node: Node) => boolean): Node[] {
   return out
 }
 
-function mountControls(storage: AutosaveController, canvasReady = true) {
+function mountPart(part: Component, props: Record<string, unknown>) {
   const listeners = new Map<string, Set<EventListener>>()
   const win = {
     addEventListener(type: string, fn: EventListener) { (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn) },
@@ -56,7 +57,7 @@ function mountControls(storage: AutosaveController, canvasReady = true) {
       return parent.children[parent.children.indexOf(node) + 1] ?? null
     },
   })
-  const app = renderer.createApp(FileControls, { storage, canvasReady })
+  const app = renderer.createApp(part, props)
   app.mount(root)
   return {
     app,
@@ -70,6 +71,8 @@ function mountControls(storage: AutosaveController, canvasReady = true) {
   }
 }
 
+const mountControls = (storage: AutosaveController, canvasReady = true) => mountPart(FileControls, { storage, canvasReady })
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -77,7 +80,7 @@ afterEach(() => {
 
 test('FileControls edits the title, shows status and errors with Retry, opens/saves files and handles Ctrl/Cmd+S', async () => {
   const state = reactive<AutosaveState>({
-    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, openError: null, exportErrors: [],
+    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, openError: null, exportErrors: [], persistent: null,
   })
   const storage = {
     state,
@@ -99,7 +102,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   ;(input.onInput as (e: { target: { value: string } }) => void)({ target: { value: 'Spring Flyer' } })
   expect(storage.setTitle).toHaveBeenCalledWith('Spring Flyer')
 
-  expect(textContent(root)).toContain('Saved')
+  expect(textContent(root)).toContain('Saved in this browser')
 
   // Saving… and Unsaved changes states.
   state.status = 'saving'
@@ -169,11 +172,66 @@ test.each([
   { phase: 'ready', canvasReady: true, enabled: ['Design title', 'file', 'Open', 'Save as file'] },
 ] as const)('$phase with the canvas ready $canvasReady offers $enabled', ({ phase, canvasReady, enabled }) => {
   const state = reactive<AutosaveState>({
-    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, openError: null, exportErrors: [],
+    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, openError: null, exportErrors: [], persistent: null,
   })
   const { app, root } = mountControls({ state } as AutosaveController, canvasReady)
   const controls = findAll(root, (n) => n.tag === 'button' || n.tag === 'input').filter((n) => !n.disabled)
   expect(controls.map((n) => n.type === 'file' ? 'file' : n['aria-label'] ?? textContent(n))).toEqual(enabled)
   expect(textContent(root).includes('Opening…')).toBe(phase === 'loading')
+  app.unmount()
+})
+
+function mountNotice(persistent: boolean | null, saveAsFile = async () => true) {
+  const state = reactive({ persistent })
+  const { app, root } = mountPart(ClearingNotice, { storage: { state, saveAsFile } })
+  const press = async (label: string) => {
+    ;(findAll(root, (n) => n.tag === 'button' && textContent(n) === label)[0]!.onClick as () => void)()
+    await vi.waitFor(async () => { await nextTick() })
+  }
+  return { app, state, press, text: () => textContent(root) }
+}
+
+function stubLocalStorage() {
+  const data = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value) } })
+}
+
+test('the first save says a browser can clear designs, unless this one promised to keep them', async () => {
+  stubLocalStorage()
+  const { app, state, text } = mountNotice(null)
+  expect(text()).toBe('')
+  state.persistent = false
+  await nextTick()
+  expect(text()).toContain('Safari after 7 days without a visit, a private window when it closes')
+  state.persistent = true
+  await nextTick()
+  expect(text()).toBe('')
+  app.unmount()
+})
+
+test('the notice stays until it is dismissed or a file is saved, then never comes back', async () => {
+  stubLocalStorage()
+  const saveAsFile = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const first = mountNotice(false, saveAsFile)
+  await first.press('Save as file')
+  expect(saveAsFile).toHaveBeenCalledTimes(1)
+  expect(first.text()).not.toBe('')
+  await first.press('Save as file')
+  expect(first.text()).toBe('')
+  first.app.unmount()
+  const later = mountNotice(false)
+  expect(later.text()).toBe('')
+  later.app.unmount()
+})
+
+test('blocked browser settings still show the notice and let it go', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const refuse = () => { throw new Error('Blocked') }
+  vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse })
+  const { app, press, text } = mountNotice(false)
+  expect(text()).not.toBe('')
+  await press('Dismiss')
+  expect(text()).toBe('')
+  expect(error).toHaveBeenCalledTimes(2)
   app.unmount()
 })
