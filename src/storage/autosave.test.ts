@@ -777,6 +777,44 @@ test.each([
   controller.dispose()
 })
 
+test('Open leaves the design alone while the path in progress can’t be kept, and opens the file once it can', async () => {
+  const { editor, controller, store } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const file = fileFromBytes('Next.fig', await serializeDocument(makeEditor()))
+  const { graph } = editor
+  editor.setTool('PEN')
+  editor.penAddVertex(0, 0)
+  editor.penAddVertex(40, 40)
+  vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => {})
+  expect(await controller.openFile(file)).toBe(false)
+  expect(editor.graph).toBe(graph)
+  expect(editor.state.penState?.vertices).toHaveLength(2)
+  expect(controller.state).toMatchObject({ phase: 'ready', openError: expect.stringContaining('edit in progress') })
+  expect(await controller.openFile(file)).toBe(true)
+  expect([...(await reopened((await store.load('first'))!.bytes)).graph.nodes.values()].some(node => node.type === 'VECTOR')).toBe(true)
+  controller.dispose()
+})
+
+test('a file that finishes late leaves the alert of a later one, whose path it lacks', async () => {
+  const { editor, controller } = readyDesign()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const [writing, written] = [deferred(), deferred()]
+  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: () => { writing.resolve(); return written.promise }, close: async () => {} }) })
+  const first = controller.saveAsFile()
+  await writing.promise
+  editor.setTool('PEN')
+  editor.penAddVertex(0, 0)
+  editor.penAddVertex(40, 40)
+  vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => {})
+  expect(await controller.saveAsFile()).toBe(false)
+  written.resolve()
+  expect(await first).toBe(true)
+  expect(controller.state.exportErrors).toHaveLength(1)
+  expect(await controller.retryExport(controller.state.exportErrors[0]!.id)).toBe(true)
+  expect(controller.state.exportErrors).toEqual([])
+  controller.dispose()
+})
+
 test('a path kept at fractions of a pixel on a turned layer counts as saved, and saving again adds no Undo step', async () => {
   const { editor, controller } = readyDesign()
   editor.setTool('PEN')

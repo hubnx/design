@@ -1,10 +1,12 @@
 import { flattenNodesToVectorProps } from '@open-pencil/core/canvas'
 import type { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { exportBounds, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { geometryBlobToSVGPath } from '@open-pencil/core/io/formats/svg'
 import { shownSourceIndices, shownText, withTextInkMeasurer } from '@open-pencil/core/text'
 import { regenerateFillGeometry } from '@open-pencil/core/vector'
 import type { Fill, SceneGraph, SceneNode, VectorNetwork, VectorRegion } from '@open-pencil/scene-graph'
 import { gradientTransformInBox } from '@open-pencil/scene-graph/gradient'
+import { asMaskShape } from '@open-pencil/scene-graph/masks'
 import { looseSegments, regionSVGPaths } from '@open-pencil/scene-graph/vector-network'
 
 type Renderer = Parameters<typeof flattenNodesToVectorProps>[0]
@@ -37,62 +39,130 @@ function fillsForPath(kit: CanvasKit, layer: SceneNode, fills: Fill[], d: string
   return fills.flatMap(fill => isLaidOverPaths(fill) ? refit([fill], boxOf(layer), drawn) : fill)
 }
 
-/** The text as the canvas shows it: "ß" in capitals is two letters, and a word's colour is as see-through as it and its paint are. */
+const shown = (paints: Fill[]) => paints.filter(({ visible }) => visible)
+const isOneColour = (paints: Fill[]) => paints.length === 1 && paints[0]!.type === 'SOLID' && (paints[0]!.blendMode ?? 'NORMAL') === 'NORMAL'
+const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other)
+
+/** Whether the canvas draws the words and lines that have paints of their own after the rest, by themselves: not where one colour draws each. */
+function drawsOwnPaintsApart({ fills, styleRuns, textDecorationFills }: SceneNode) {
+  const lines = [textDecorationFills, ...styleRuns.map(({ style }) => style.textDecorationFills ?? [])].filter(paints => paints.length)
+  const own = [...lines, ...styleRuns.flatMap(({ style }) => style.fills ? [style.fills] : [])].map(shown)
+  const rest = shown(fills)
+  return own.length > 0 && !(own.every(isOneColour) && rest.length === 1 && rest[0]!.type === 'SOLID')
+}
+
+/** The text as the canvas shows it: "ß" in capitals is two letters, and a word's own colour is as see-through as it and its paint are, or, drawn apart, as its paint alone. */
 function asShown(text: SceneNode): SceneNode {
   const sources = shownSourceIndices(text)
   const at = (index: number) => sources.filter(source => source < index).length
   const typed = (textCase?: SceneNode['textCase']) => textCase?.startsWith('SMALL_CAPS') ? textCase : 'ORIGINAL' as const
+  const apart = drawsOwnPaintsApart(text)
+  const own = (paints: Fill[]) => apart ? paints : paints.map(fill => ({ ...fill, opacity: fill.opacity * fill.color.a }))
   return {
-    ...text, ...inItsOwnAxes, text: shownText(text), textCase: typed(text.textCase),
+    ...text, ...inItsOwnAxes, text: shownText(text), textCase: typed(text.textCase), textDecorationFills: own(text.textDecorationFills),
     styleRuns: text.styleRuns.map(({ start, length, style }) => ({
       start: at(start), length: at(start + length) - at(start),
-      style: { ...style, textCase: typed(style.textCase ?? text.textCase),
-        fills: style.fills?.map(fill => fill.type === 'SOLID' ? { ...fill, opacity: fill.opacity * fill.color.a } : fill) },
+      style: { ...style, textCase: typed(style.textCase ?? text.textCase), ...style.fills && { fills: own(style.fills) },
+        ...style.textDecorationFills && { textDecorationFills: own(style.textDecorationFills) } },
     })),
   }
 }
 
-/** A region's loops, running clockwise: an .otf font draws its letters the other way round from a line through them, and the two would cut holes in each other. */
-function clockwise({ vertices, segments }: VectorNetwork, loops: number[][]) {
-  let area = 0
-  for (const { start, end, tangentStart, tangentEnd } of loops.flat().map(index => segments[index]!)) {
+/** Each way the text's characters are lined, the text's own first. */
+const linedAs = (text: SceneNode) => [text, ...text.styleRuns.map(({ style }) => ({
+  textDecoration: style.textDecoration ?? text.textDecoration, textDecorationStyle: style.textDecorationStyle ?? text.textDecorationStyle,
+}))]
+const withoutLines = (text: SceneNode): SceneNode => ({
+  ...text, textDecoration: 'NONE', styleRuns: text.styleRuns.map(run => ({ ...run, style: { ...run.style, textDecoration: 'NONE' } })),
+})
+
+/** The corners of a region's sides and the points that bend them, which it stays within. */
+function pointsOf({ vertices, segments }: VectorNetwork, loops: number[][]) {
+  return loops.flat().map(index => segments[index]!).map(({ start, end, tangentStart, tangentEnd }) => {
     const [a, b] = [vertices[start]!, vertices[end]!]
-    const points = [a, { x: a.x + tangentStart.x, y: a.y + tangentStart.y }, { x: b.x + tangentEnd.x, y: b.y + tangentEnd.y }, b]
-    for (let at = 1; at < 4; at++) area += points[at - 1]!.x * points[at]!.y - points[at]!.x * points[at - 1]!.y
+    return [a, { x: a.x + tangentStart.x, y: a.y + tangentStart.y }, { x: b.x + tangentEnd.x, y: b.y + tangentEnd.y }, b]
+  })
+}
+
+/** A letter or line, running clockwise: an .otf font draws its letters the other way round from a line through them, and the two would cut holes in each other. */
+function pieceOf(network: VectorNetwork, loops: number[][]) {
+  const sides = pointsOf(network, loops)
+  let area = 0
+  for (const points of sides) for (let at = 1; at < 4; at++) area += points[at - 1]!.x * points[at]!.y - points[at]!.x * points[at - 1]!.y
+  const [across, down] = (['x', 'y'] as const).map(axis => sides.flat().map(point => point[axis]))
+  const [left, right, top, bottom] = [Math.min(...across!), Math.max(...across!), Math.min(...down!), Math.max(...down!)]
+  return { loops: area < 0 ? loops.map(loop => loop.toReversed()) : loops, left, right, top, bottom }
+}
+type Piece = ReturnType<typeof pieceOf>
+const meet = (one: Piece, other: Piece) => one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom
+
+/** Each piece with one paint, in the canvas's order: all of them in every paint of the text, or first the plain ones and then the words and the lines that have their own. */
+function inPaintOrder(text: SceneNode, layer: Fill[], pieces: { piece: Piece, own?: Fill[] }[], letters: number) {
+  if (!drawsOwnPaintsApart(text)) return layer.flatMap(fill => pieces.map(({ piece, own }) => ({ piece, fill: own?.[0] ?? fill })))
+  const plain = pieces.filter(({ own }) => !own)
+  const [words, lines] = [pieces.slice(0, letters), pieces.slice(letters)]
+  const most = Math.max(0, ...words.map(({ own }) => own?.length ?? 0))
+  return [
+    ...layer.flatMap(fill => plain.map(({ piece }) => ({ piece, fill }))),
+    ...Array.from({ length: most }, (_, turn) => words.flatMap(({ piece, own }) => own?.[turn] ? { piece, fill: own[turn] } : [])).flat(),
+    ...lines.flatMap(({ piece, own = [] }) => own.map(fill => ({ piece, fill }))),
+  ]
+}
+
+/** Whether a paint laid on itself shows no more than once. A picture may be see-through. */
+const isOpaque = ({ type, opacity, blendMode = 'NORMAL', gradientStops }: Fill) => opacity === 1 && blendMode === 'NORMAL'
+  && (type === 'SOLID' || Boolean(gradientStops?.every(({ color }) => color.a === 1)))
+
+/** Pieces of one paint in a row as one shape, but for see-through ones that may meet: the canvas paints there twice. */
+function inFewShapes(painted: { piece: Piece, fill: Fill }[]) {
+  const shapes: { fill: Fill, pieces: Piece[] }[] = []
+  for (const { piece, fill } of painted) {
+    const row = shapes.slice(shapes.findLastIndex(shape => !same(shape.fill, fill)) + 1)
+    const shape = row.find(({ pieces }) => isOpaque(fill) || !pieces.some(other => meet(piece, other)))
+    if (shape) shape.pieces.push(piece)
+    else shapes.push({ fill, pieces: [piece] })
   }
-  return area < 0 ? loops.map(loop => loop.toReversed()) : loops
+  return shapes
 }
 
 /** A text's letters as shapes in its own box, so its turn, shadow and outline stay as they are. */
 function lettersAsShapes(renderer: Renderer, graph: SceneGraph, text: SceneNode): Partial<SceneNode> | null {
   if (text.textPathData) return null
-  const flat = flattenNodesToVectorProps(renderer, graph, [asShown(text)])
+  const layer = asShown(text)
+  const flat = flattenNodesToVectorProps(renderer, graph, [layer])
   if (!flat?.vectorNetwork) return null
   const { x, y, vectorNetwork } = flat
   const network = { ...vectorNetwork, vertices: vectorNetwork.vertices.map(point => ({ ...point, x: point.x + x, y: point.y + y })) }
-  const words: VectorRegion[] = []
-  for (const region of network.regions) {
-    const fills = refit(region.fills ?? flat.fills, flat, boxOf(text))
-    const loops = clockwise(network, region.loops)
-    const last = words.at(-1)
-    if (last && JSON.stringify(last.fills) === JSON.stringify(fills)) last.loops.push(...loops)
-    else words.push({ windingRule: 'NONZERO', loops, fills })
-  }
-  return { type: 'VECTOR', vectorNetwork: { ...network, regions: words }, fillGeometry: [] }
+  const pieces = network.regions.map(({ loops, fills }) => ({ piece: pieceOf(network, loops), own: fills && !same(fills, flat.fills) ? shown(fills) : undefined }))
+  // The lines under and through the letters come after them.
+  const letters = linedAs(text).some(({ textDecoration }) => textDecoration !== 'NONE')
+    ? flattenNodesToVectorProps(renderer, graph, [withoutLines(layer)])?.vectorNetwork?.regions.length ?? 0 : pieces.length
+  const shapes = inFewShapes(inPaintOrder(layer, shown(flat.fills), pieces, letters))
+  // Letters without a paint keep their sides together, or each side would be a line of its own.
+  const regions = shapes.length ? shapes : [{ pieces: pieces.map(({ piece }) => piece), fill: null }]
+  return { type: 'VECTOR', fillGeometry: [], vectorNetwork: { ...network, regions: regions.map(({ pieces, fill }): VectorRegion => ({
+    windingRule: 'NONZERO', loops: pieces.flatMap(({ loops }) => loops), fills: fill ? refit([fill], flat, boxOf(text)) : [],
+  })) } }
 }
 
 /** Each region with its own paints and outline: the engine leaves out other shapes' fill rule, which fills their holes. */
 function regionsApart(kit: CanvasKit, vector: SceneNode): Partial<SceneNode> | null {
-  const { fills, fillGeometry, strokes, strokeGeometry, vectorNetwork: network } = vector
-  if (!network?.regions.length) return null
+  const { fills, fillGeometry, strokes, strokeGeometry } = vector
+  const network = vector.vectorNetwork ?? { vertices: [], segments: [], regions: [] }
+  const { regions } = network
+  if (!regions.length && !fillGeometry.length) return null
   // Saved outlines leave out the lines that enclose nothing. Without outlines, the regions are traced and the lines stay.
-  const hasLines = strokes.length > 0 && !strokeGeometry.length && looseSegments(network).length > 0
+  const hasLines = regions.length > 0 && strokes.length > 0 && !strokeGeometry.length && looseSegments(network).length > 0
   const saved = fillGeometry.length ? fillGeometry : regenerateFillGeometry(network, [{ windingRule: 'NONZERO', commandsBlob: new Uint8Array() }])
-  if (!hasLines && saved.length !== network.regions.length) return null
-  const paths = regionSVGPaths(network)
+  const matches = saved.length === regions.length
+  // A file can hold another number of outlines than regions. The canvas draws them, unless the regions have paints of their own.
+  const traced = hasLines || !matches && regions.some(region => region.fills)
+  if (!traced && !matches && !fills.some(isLaidOverPaths)) return null
+  const outlines = traced || matches ? regions : saved.map(({ windingRule }) => ({ windingRule, loops: [], fills }))
+  const paths = traced ? regionSVGPaths(network) : saved.map(({ commandsBlob }) => geometryBlobToSVGPath(commandsBlob))
   return {
-    fillGeometry: hasLines ? [] : saved,
-    vectorNetwork: { ...network, regions: network.regions.map((region, at) => ({ ...region, fills: fillsForPath(kit, vector, region.fills ?? fills, paths[at]!) })) },
+    fillGeometry: traced ? [] : saved,
+    vectorNetwork: { ...network, regions: outlines.map((region, at) => ({ ...region, fills: fillsForPath(kit, vector, region.fills ?? fills, paths[at]!) })) },
   }
 }
 
@@ -117,22 +187,27 @@ function viewBoxOf(letters: ReturnType<typeof exportBounds>, shapes: ReturnType<
 
 /**
  * Makes an export's own copy of a design draw the same in every program: its text becomes shapes, since an SVG holds no
- * fonts, holes stay holes, and gradients stay where they are. Answers with the picture's view box, and with the text the
- * engine can't outline: emoji, Arabic, Hindi and text on a path.
+ * fonts, holes stay holes, and gradients stay where they are. Answers with the picture's view box, and says what still
+ * differs: text the engine can't outline (emoji, Arabic, Hindi, text on a path) and dotted or wavy lines.
  */
 export async function drawAlikeEverywhere(graph: SceneGraph, nodeIds: string[]) {
   return withHeadlessExport(async (renderer, kit) => withTextInkMeasurer(node => renderer.measureTextInk(node), () => {
     const letters = exportBounds(graph, nodeIds)
-    const stillText: SceneNode[] = []
-    for (const node of graph.getAllNodes()) {
-      if (node.type === 'TEXT' && node.visible && node.text.trim()) {
-        const shapes = lettersAsShapes(renderer, graph, node)
-        if (shapes) graph.updateNode(node.id, shapes)
-        else stillText.push(node)
+    const warnings: string[] = []
+    for (const { id, name, type, isMask, visible, text } of graph.getAllNodes()) {
+      // An outline mask hides nothing by being see-through itself. Its shapes' own paints have to say so.
+      const layer = () => isMask && !nodeIds.includes(id) ? asMaskShape(graph.getNode(id)!) : graph.getNode(id)!
+      if (type === 'TEXT' && visible && text.trim()) {
+        const shapes = lettersAsShapes(renderer, graph, layer())
+        if (!shapes) warnings.push(`“${name}” stays as text in an SVG, so other programs may draw it differently. A PNG or PDF keeps it exact.`)
+        else {
+          if (linedAs(layer()).some(style => style.textDecoration === 'UNDERLINE' && style.textDecorationStyle !== 'SOLID')) warnings.push(`The dotted or wavy line under “${name}” is a plain line in an SVG. A PNG or PDF keeps it exact.`)
+          graph.updateNode(id, shapes)
+        }
       }
-      const changes = asDrawn(renderer, kit, graph, graph.getNode(node.id)!)
-      if (changes) graph.updateNode(node.id, changes)
+      const changes = asDrawn(renderer, kit, graph, layer())
+      if (changes) graph.updateNode(id, changes)
     }
-    return { stillText, viewBox: viewBoxOf(letters, exportBounds(graph, nodeIds)) }
+    return { warnings, viewBox: viewBoxOf(letters, exportBounds(graph, nodeIds)) }
   }))
 }
