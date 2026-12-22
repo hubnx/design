@@ -1249,6 +1249,16 @@ test('a .fig with nothing on its page opens and says so', async () => {
   controller.dispose()
 })
 
+test('a .fig that opens on an empty page names it and says there are more', async () => {
+  const { controller } = readyDesign()
+  const source = makeEditor()
+  source.graph.updateNode(source.state.currentPageId, { name: 'Cover' })
+  source.graph.createNode('RECTANGLE', source.graph.createNode('CANVAS', source.graph.rootId, { name: 'Inside' }).id)
+  expect(await controller.openFile(fileFromBytes('Plan.fig', await serializeDocument(source)))).toBe(true)
+  expect(controller.state.notice).toBe('“Plan” is open on its page “Cover”, which is empty. It has 2 pages.')
+  controller.dispose()
+})
+
 test('an export that fails after its design was renamed and replaced is retried under the new name', async () => {
   const { controller } = readyDesign()
   vi.spyOn(console, 'error').mockImplementation(() => {})

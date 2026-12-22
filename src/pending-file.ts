@@ -3,6 +3,7 @@ import { finish } from './storage/browser-store.ts'
 
 const DAY_MS = 86_400_000
 interface PendingFile { key: string; file: File; staged: number }
+const expired = ({ staged }: PendingFile) => Date.now() - staged > DAY_MS
 export interface PendingFileStore { put(key: string, file: File): Promise<void>; take(key: string): Promise<File | null> }
 
 export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.indexedDB): PendingFileStore {
@@ -21,7 +22,7 @@ export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.
       // A file whose editor never loaded would stay for good.
       const all = files.getAll()
       all.onsuccess = () => {
-        for (const old of all.result as PendingFile[]) if (Date.now() - old.staged > DAY_MS) files.delete(old.key)
+        for (const file of all.result as PendingFile[]) if (expired(file)) files.delete(file.key)
       }
       return await finish(tx, taskResult)
     } finally { db.close() }
@@ -32,9 +33,9 @@ export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.
       return () => undefined
     }),
     take: key => run(files => {
-      const found = files.get(key)
+      const found = files.get(key) as IDBRequest<PendingFile | undefined>
       files.delete(key)
-      return () => (found.result as PendingFile | undefined)?.file ?? null
+      return () => found.result && !expired(found.result) ? found.result.file : null
     }),
   }
 }

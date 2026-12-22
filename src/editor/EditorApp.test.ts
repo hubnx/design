@@ -80,7 +80,7 @@ vi.mock('../engine/index.ts', () => ({
   keepOpenPath: vi.fn(),
   openFigBytes,
   readAsFig: async (_: unknown, file: File) => new Uint8Array(await file.arrayBuffer()),
-  isEmptyDesign: () => false,
+  blankPageNotice: () => null,
   UnreadableFileError: class extends Error {},
   serializeDocument,
   loadTemplateIntoGraph: load,

@@ -1,7 +1,7 @@
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
 import {
-  endEdits, hasOpenPath, isEmptyDesign, keepOpenPath, openFigBytes, readAsFig, serializeDocument, UnreadableFileError, type Editor,
+  blankPageNotice, endEdits, hasOpenPath, keepOpenPath, openFigBytes, readAsFig, serializeDocument, UnreadableFileError, type Editor,
   type OpenableFile,
 } from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
@@ -270,7 +270,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       clearTimers()
       const nextTitle = titleFromOpenFile(file.name)
       state.id = null; state.title = nextTitle; state.job = null; state.loadError = null
-      state.notice = isEmptyDesign(editor) ? `“${nextTitle}” is open, but there’s nothing on its page.` : null
+      state.notice = blankPageNotice(editor, nextTitle)
       editor.state.documentName = nextTitle
       revision = 0
       state.phase = 'ready'; holdsDesign = true

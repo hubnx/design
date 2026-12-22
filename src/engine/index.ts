@@ -13,7 +13,7 @@ export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export { endEdits, hasOpenPath, keepOpenPath, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
-export { isEmptyDesign, readAsFig, type OpenableFile } from './open-file.ts'
+export { blankPageNotice, readAsFig, type OpenableFile } from './open-file.ts'
 export type { Editor }
 export { loadTemplateIntoGraph, DESIGN_PLUGIN_ID, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from './templates.ts'
 export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
