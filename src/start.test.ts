@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { afterAll, afterEach, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { parseEditorLaunch } from './editor/route.ts'
 import { JOBS } from './jobs.ts'
 import { CANNOT_OPEN_FILE, OPEN_FILE_ACCEPT } from './open-formats.ts'
@@ -37,10 +37,11 @@ const dropZone = { dataset: {} as DOMStringMap, querySelector: (tag: string) => 
 const status = { textContent: '' }
 const main = createElement('main')
 const assign = vi.fn<(url: string) => void>()
+const stop = vi.fn()
 const stub = createStubIndexedDB()
 const files = createPendingFileStore(stub.idb)
 vi.stubGlobal('indexedDB', stub.idb)
-vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign } }))
+vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign }, stop }))
 
 vi.stubGlobal('document', {
   querySelector(selector: string) {
@@ -53,6 +54,11 @@ vi.stubGlobal('document', {
   getElementById: (id: keyof typeof errors | 'open-status') => id === 'open-status' ? status : errors[id],
   createElement,
 })
+// Before the start page opens: a file still on its way, and one whose editor never loaded, over a day ago.
+await files.put('today', new File(['1'], 'Today.fig'))
+vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+await files.put('stale', new File(['1'], 'Stale.fig'))
+vi.useRealTimers()
 await import('./pages/start-shell.ts')
 
 const pick = (...chosen: File[]) => { picker.files = chosen; picker.dispatchEvent(new Event('change')) }
@@ -80,9 +86,15 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   assign.mockClear()
+  stop.mockClear()
   for (const { key } of await waiting()) await files.take(key)
 })
 afterAll(() => { vi.unstubAllGlobals() })
+
+// First, while what was stored before the page opened is still there.
+test('a file left for a day goes when the start page is opened, before any other file', async () => {
+  await vi.waitFor(async () => expect(await stored()).toEqual(['Today.fig']), { timeout: 10_000 })
+})
 
 test('the main job navigation has one focusable link per job in catalogue order', () => {
   expect(html.match(/<h1>.*?<\/h1>/g)).toEqual(['<h1>What are you making?</h1>'])
@@ -200,6 +212,43 @@ test('of two files the newer one opens, and the earlier one isn’t kept', async
   await vi.waitFor(async () => expect(await stored()).toEqual(['fifth.png']), { timeout: 10_000 })
 })
 
+test.each(['while it is stored', 'while its editor loads'])('a file it can’t open, chosen %s, lets the one before it go', async when => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  pick(new File(['1'], 'first.png'))
+  if (when === 'while its editor loads') await leaves()
+  expect(stop).not.toHaveBeenCalled()
+  fire('drop', { dataTransfer: holding(new File(['Hello'], 'notes.txt', { type: 'text/plain' })) })
+  expect(stop).toHaveBeenCalledOnce()
+  expect(status.textContent).toBe('')
+  await vi.waitFor(async () => expect(await stored()).toEqual([]), { timeout: 10_000 })
+  expect(assign).toHaveBeenCalledTimes(when === 'while its editor loads' ? 1 : 0)
+  expect(errors['open-error'].innerHTML).toContain(CANNOT_OPEN_FILE)
+})
+
+test('a newer file stops the editor that is loading for the one before', async () => {
+  pick(new File(['1'], 'first.png'))
+  await leaves()
+  expect(stop).not.toHaveBeenCalled()
+  pick(new File(['2'], 'second.png'))
+  // At once: storing the second one may take a while.
+  expect(stop).toHaveBeenCalledOnce()
+  await leaves(2)
+})
+
+test('a file that storage doesn’t take in 30 seconds says so, and “Opening…” goes', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  // Storage that never answers.
+  vi.spyOn(stub.idb, 'open').mockReturnValueOnce({} as IDBOpenDBRequest)
+  pick(new File(['1'], 'first.png'))
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(status.textContent).toBe('Opening…')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(status.textContent).toBe('')
+  expect(errors['open-error'].innerHTML).toContain('browser storage')
+  expect(assign).not.toHaveBeenCalled()
+})
+
 test('“Opening…” goes after ten seconds, and never for a file that came later', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout'] })
   pick(new File(['1'], 'first.png'))
@@ -213,6 +262,14 @@ test('“Opening…” goes after ten seconds, and never for a file that came la
   expect(status.textContent).toBe('Opening…')
   vi.advanceTimersByTime(4_000)
   expect(status.textContent).toBe('')
+})
+
+test('a file left for a day also goes when Back returns to the page', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  await files.put('old', new File(['1'], 'Old.fig'))
+  vi.setSystemTime(86_400_001)
+  comeBack()
+  await vi.waitFor(async () => expect(await stored()).toEqual([]), { timeout: 10_000 })
 })
 
 test('a file whose editor never loaded is gone after a day, also for its own editor', async () => {
@@ -249,4 +306,35 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   stub.failNextRead = new Error('Storage is off')
   comeBack()
   await vi.waitFor(() => expect(lists()).toHaveLength(0), { timeout: 10_000 })
+
+  // Storage that never answers leaves no list of what may be gone by now either.
+  comeBack()
+  await vi.waitFor(() => expect(lists()).toHaveLength(1), { timeout: 10_000 })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  stub.silentStore = 'meta'
+  onTestFinished(() => { stub.silentStore = undefined })
+  comeBack()
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(lists()).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(lists()).toHaveLength(0)
+})
+
+test('a file that storage would hand over too late is still there for Retry', async () => {
+  await files.put('key', new File(['1'], 'Poster.fig'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const open = stub.idb.open.bind(stub.idb)
+  vi.spyOn(stub.idb, 'open').mockImplementationOnce((...args) => {
+    const late = {} as { result: IDBDatabase; onsuccess(): void }
+    setTimeout(() => {
+      const opening = open(...args)
+      opening.onsuccess = () => { late.result = opening.result; late.onsuccess() }
+    }, 31_000)
+    return late as unknown as IDBOpenDBRequest
+  })
+  const taken = expect(files.take('key')).rejects.toThrow('Storage didn’t answer.')
+  await vi.advanceTimersByTimeAsync(32_000)
+  await taken
+  vi.useRealTimers()
+  expect((await files.take('key'))?.name).toBe('Poster.fig')
 })

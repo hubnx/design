@@ -306,6 +306,45 @@ test.each([
   expect(editor.setReadOnly.mock.lastCall).toEqual([!opens])
 })
 
+test('a file handed over while storage can’t be read says so, and Retry opens it', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
+  await createPendingFileStore(stub.idb).put('key', new File(['fig'], 'Poster.fig'))
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); openFigBytes.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  stub.failNextOpen = new Error('Storage is off')
+  ready()
+  await vi.waitFor(() => expect(error()).toContain('storage couldn’t be read'), { timeout: 10_000 })
+  // A reload asks for it again.
+  expect(url()).toBe('/editor/?import=key')
+  const button = (label: string) => findAll(root, node => node.tag === 'button' && textContent(node) === label)[0]!
+  expect(button('Open').disabled).toBe(false)
+  openFigBytes.mockResolvedValueOnce(true)
+  click(button('Retry'))
+  await vi.waitFor(() => expect(url()).toMatch(/^\/editor\/\?doc=./), { timeout: 10_000 })
+  await nextTick()
+  expect(error()).toBe('')
+  expect(findAll(root, node => node['aria-label'] === 'Design title')[0]).toMatchObject({ value: 'Poster', disabled: false })
+})
+
+test('a file that storage never hands over stops loading after half a minute, with Open ready', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('indexedDB', { open: () => ({}) })
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  ready()
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(error()).toBe('')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(error()).toContain('storage couldn’t be read')
+  expect(url()).toBe('/editor/?import=key')
+  expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]!.disabled).toBe(false)
+})
+
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
   resetFixture()
   const { app, root } = mount('')
@@ -574,6 +613,12 @@ test('Enter opens onto layers that can be edited: hidden and locked ones stay cl
   editor.select([])
   key('open-layer')
   expect([...editor.state.selectedIds]).toEqual([second!.id])
+  // Set to draw its first layer on top, a design opens onto that one.
+  const stacked = editor.graph.createNode('FRAME', page.id, { layoutMode: 'VERTICAL', itemReverseZIndex: true })
+  const [top] = [child(stacked.id), child(stacked.id)]
+  editor.select([stacked.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([top])
 })
 
 test('arrows and keys that change a layer pass a locked one by', async () => {
@@ -789,6 +834,24 @@ test('Uploads and Colours share one panel and cancellation keeps the selected pi
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
   expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
   expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
+})
+
+test('a failed upload’s Retry goes with its page, so it never adds the picture to another one', async () => {
+  const { editor, root, button } = await mountWithText()
+  const other = editor.graph.createNode('CANVAS', editor.graph.rootId, { name: 'Second' })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(easy, 'addPicture').mockRejectedValue(new Error('damaged'))
+  click(button('Uploads'))
+  await nextTick()
+  const input = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  markRaw(input).click = () => (input.onchange as () => void)()
+  input.files = [{ name: 'Cover.png' }]
+  click(button('Add picture'))
+  await vi.waitFor(() => expect(button('Retry')).toBeDefined())
+  await editor.switchPage(other.id)
+  await nextTick()
+  expect(button('Retry')).toBeUndefined()
+  expect(button('Add picture').disabled).toBe(false)
 })
 
 test('a failed text edit’s Retry goes with its design, whose layer ids the next one can share', async () => {

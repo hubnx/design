@@ -27,9 +27,11 @@ export async function readAsFig(editor: Editor, file: OpenableFile): Promise<Uin
 }
 
 /** What to say when a file opens on a page with nothing on it, which looks like a file that didn't open. */
-export function blankPageNotice({ graph, state }: Editor, title: string) {
+export function blankPageNotice({ graph, state }: Editor, title: string, reopened = false) {
   if (graph.getChildren(state.currentPageId).length) return null
   const pages = graph.getPages().length
-  return pages === 1 ? `“${title}” is open, but there’s nothing on its page.`
-    : `“${title}” is open on its page “${graph.getNode(state.currentPageId)?.name}”, which is empty. It has ${pages} pages.`
+  const page = graph.getNode(state.currentPageId)?.name
+  // A design of one empty page, opened again from Recent, is simply a new one.
+  if (pages === 1) return reopened ? null : `“${title}” is open, but its only page, “${page}”, is empty.`
+  return `“${title}” is open on its page “${page}”, which is empty. It has ${pages} pages.`
 }

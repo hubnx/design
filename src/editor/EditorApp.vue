@@ -101,9 +101,20 @@ function onReady() {
 }
 
 async function openImported(key: string) {
+  failure.value = null
+  storage.markLoading()
   let file: File | null = null
   try { file = await createPendingFileStore().take(key) }
-  catch (error) { console.error('design.import.read_failed', error) }
+  catch (error) {
+    storage.markFailed()
+    console.error('design.import.read_failed', error)
+    // The file may still be there, so its address stays too.
+    failure.value = {
+      message: 'This browser’s storage couldn’t be read, so the file didn’t open. Try again, or choose it with Open.',
+      retry: () => openImported(key),
+    }
+    return
+  }
   storage.markFailed() // Open takes over from here, whether this file opens or not
   if (!file) failure.value = { message: 'That file is no longer waiting to open. Choose it again with Open.' }
   // Its key works once. A saved design has put its own address there; anything else would fail on reload.
@@ -121,7 +132,7 @@ async function openTemplate(id: string) {
   const template = getTemplate(id)
   if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link, choose another template or open a file.' }; return }
   try {
-    await loadTemplateIntoGraph(graph, page.id, await template.loadSource())
+    await loadTemplateIntoGraph(graph, page.id, await template.loadTree())
     editor.zoomToFit()
     storage.markReady({ title: template.title, job: template.job })
   } catch (error) {
