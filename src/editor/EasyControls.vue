@@ -73,6 +73,7 @@ function runBarAction(request: BarAction) {
   try {
     if (action === 'commit') editor.commitTextEdit()
     else if (!isLocked(editor, request.id)) {
+      editor.setTool('SELECT') // with the Text tool, the next click in the text would add another
       editor.startTextEditing(request.id)
       // The engine can decline without an error, as for lettering on a path whose font is missing.
       if (editor.state.editingTextId !== request.id) throw new Error('The text did not open')

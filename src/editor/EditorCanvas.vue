@@ -2,7 +2,8 @@
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
 import { onMounted, onUnmounted, useTemplateRef, watchEffect } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
-import { combineAsVariants } from '../engine/designer.ts'
+import { combineAsVariants, toolKeys } from '../engine/designer.ts'
+import { endEdits } from '../engine/document-io.ts'
 import { isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
 import { installEasyInput } from './easy-input.ts'
@@ -30,6 +31,9 @@ useEditorKeyboard({
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
+    // While a Pencil stroke's mouse is down, the engine's tool keys would drop it, and its Undo key does nothing without a step.
+    { id: 'keep-stroke', keys: [...toolKeys, 'Space'], run: () => { if (editor.state.pencilState) endEdits(editor); return false } },
+    { id: 'drop-stroke', keys: 'Mod+Z', run: () => editor.state.pencilState ? editor.undoAction() : false },
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
     { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
@@ -56,6 +60,8 @@ function openLayer() {
   if (penState || nodeEditState) return false
   const node = editor.getSelectedNode()
   if (node && isLocked(editor, node.id)) return
+  // With a tool that draws, the next click in the text or path this opens would draw.
+  if (node) editor.setTool('SELECT')
   if (props.view !== 'easy') return false
   const open = (id: string) => layersOf(editor, id).filter(child => child.visible && !isLocked(editor, child.id))
   if (selectedIds.size > 1) {

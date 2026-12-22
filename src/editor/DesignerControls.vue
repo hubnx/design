@@ -30,7 +30,7 @@ const variantAuthoring = useVariantAuthoring()
 const propertiesButton = useTemplateRef<HTMLButtonElement>('propertiesButton')
 const closePropertiesButton = useTemplateRef<HTMLButtonElement>('closePropertiesButton')
 const sizeErrors = ref({ width: '', height: '' })
-type ErrorPlace = 'pages' | 'layers' | 'properties'
+type ErrorPlace = 'pages' | 'layers' | 'properties' | 'tools'
 const actionError = ref<{ at: ErrorPlace; message: string } | null>(null)
 watch(() => selectedNode.value?.id, () => { sizeErrors.value = { width: '', height: '' }; actionError.value = null })
 
@@ -101,28 +101,35 @@ function toggleProperties() {
 const pickTool = (tool: Tool) => runSafe(() => {
   if (!(tool === 'PEN' && editor.state.penState)) endEdits(editor)
   editor.setTool(tool)
-}, 'Couldn’t switch tools.', showProperties.value ? 'properties' : 'layers')
+}, 'Couldn’t switch tools.', 'tools')
 function editText(id: string) {
   runSafe(() => {
+    endEdits(editor)
+    editor.setTool('SELECT') // with a tool that draws, the next click in the text would draw
+    editor.select([id])
     editor.startTextEditing(id)
     // The engine can decline without an error, as for lettering on a path whose font is missing.
     if (editor.state.editingTextId !== id) throw new Error('The text did not open')
   }, 'Couldn’t open text for editing.')
 }
-let variantChoice = 0
+const variantChoices = new Map<string, symbol>()
 /** A variant the file holds unbuilt is loaded here, where a failure can be said: the engine's control loads it and tells no one. */
 function setVariant(propertyId: string, value: string) {
-  const choice = ++variantChoice
-  runSafe(() => {
-    const selection = editor.state.selectedIds
-    const toLoad = [...new Set([...selection].flatMap((id) => editor.variantsToLoad(id, propertyId, value)))]
-    if (!toLoad.length) return componentProps.setValue(propertyId, value)
-    return editor.loadSavedVariants(toLoad).then((loaded) => {
-      // Another choice or selection since then leaves this one.
-      if (choice !== variantChoice || selection !== editor.state.selectedIds) return
+  const choice = Symbol(value)
+  variantChoices.set(propertyId, choice)
+  const selection = editor.state.selectedIds
+  const tried = new Set<string>()
+  runSafe(async () => {
+    for (;;) {
+      // Asked again after each load: another property changed meanwhile, and the variant that fits both may be unbuilt too.
+      const unbuilt = [...new Set([...selection].flatMap((id) => editor.variantsToLoad(id, propertyId, value)))].filter((id) => !tried.has(id))
+      if (!unbuilt.length) return componentProps.setValue(propertyId, value)
+      for (const id of unbuilt) tried.add(id)
+      const loaded = await editor.loadSavedVariants(unbuilt)
+      // Another choice for this property, or another selection, since then leaves this one.
+      if (choice !== variantChoices.get(propertyId) || selection !== editor.state.selectedIds) return
       if (!loaded) throw new Error('The variant did not load')
-      componentProps.setValue(propertyId, value)
-    })
+    }
   }, 'Couldn’t change that variant.')
 }
 function newPage() {
@@ -340,6 +347,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           <span class="rail-caption">{{ tool.label }}</span>
         </button>
       </div>
+      <div v-if="actionError?.at === 'tools'" class="inline-error" role="alert">{{ actionError.message }}</div>
       <button v-if="isOverlay" ref="propertiesButton" data-rove="tool" type="button" class="button-secondary properties-pin" :class="{ selected: showProperties }"
         :aria-expanded="showProperties" aria-controls="designer-properties" @click="toggleProperties">Properties</button>
     </div>

@@ -30,6 +30,9 @@ export const DESIGNER_TOOLS: readonly DesignerTool[] = (
     ['SPEC', 'Spec'], ['STICKY', 'Sticky note'], ['SHAPE_WITH_TEXT', 'Shape with text'], ['CONNECTOR', 'Connector']] as const
 ).map(([key, label]) => ({ key, label: label ?? engineLabels.get(key) ?? key, shortcut: shortcuts.get(key) ?? '' }))
 
+/** The keys that pick a tool in a design. */
+export const toolKeys = Object.keys(TOOL_SHORTCUTS)
+
 export const CONSTRAINT_OPTIONS: Readonly<Record<'horizontal' | 'vertical', ReadonlyArray<{ value: ConstraintType; label: string }>>> = {
   horizontal: [{ value: 'MIN', label: 'Left' }, { value: 'CENTER', label: 'Center' }, { value: 'MAX', label: 'Right' }, { value: 'STRETCH', label: 'Left and right' }, { value: 'SCALE', label: 'Scale' }],
   vertical: [{ value: 'MIN', label: 'Top' }, { value: 'CENTER', label: 'Center' }, { value: 'MAX', label: 'Bottom' }, { value: 'STRETCH', label: 'Top and bottom' }, { value: 'SCALE', label: 'Scale' }],

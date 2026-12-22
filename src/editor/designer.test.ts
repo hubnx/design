@@ -833,9 +833,10 @@ test('a tool picked in the toolbar first ends what is being typed or drawn; the 
   expect(graph.getChildren(page.id).filter((node) => node.type === 'VECTOR')).toHaveLength(2)
 })
 
-test('a tool isn’t taken up while the path being edited can’t be kept, and the panel says so', async () => {
+test('a tool isn’t taken up while the path being edited can’t be kept, and the toolbar says so with both docks folded', async () => {
   const { root, editor, button, click } = mountEditor(1024, 900, DESIGNER)
   await nextTick()
+  click(button('Hide Pages and Layers'))
   editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penAddVertex(80, 0); editor.penCommit(false)
   editor.setTool('SELECT')
   editor.enterNodeEditMode(editor.getSelectedNode()!.id)
@@ -848,6 +849,56 @@ test('a tool isn’t taken up while the path being edited can’t be kept, and t
   expect(editor.state.activeTool).toBe('SELECT')
   expect(editor.state.nodeEditState?.vertices).toHaveLength(2)
   expect(findAll(root, (n) => n.role === 'alert').map(textContent)).toEqual(['Couldn’t switch tools.'])
+})
+
+test.each([['Designer', DESIGNER, 'RECTANGLE'], ['Easy', undefined, 'TEXT']] as const)('opening a text in %s view takes up Move, so that the next click in it places the caret', async (_, view, tool) => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, view)
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  await nextTick()
+  editor.setTool(tool); editor.select([text.id])
+  await nextTick()
+  click(button('Edit text'))
+  expect(editor.state).toMatchObject({ editingTextId: text.id, activeTool: 'SELECT' })
+
+  editor.commitTextEdit(); editor.setTool(tool)
+  // Enter goes on to the engine, which starts the typing.
+  expect(key('open-layer')).toBe(false)
+  expect(editor.state.activeTool).toBe('SELECT')
+})
+
+test('Edit text keeps the path the pen has drawn meanwhile, and types in the text', async () => {
+  const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  editor.select([text.id])
+  await nextTick()
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
+  click(button('Edit text'))
+  expect(editor.state).toMatchObject({ editingTextId: text.id, penState: null })
+  expect([...editor.state.selectedIds]).toEqual([text.id])
+  expect(graph.getChildren(page.id).map((node) => node.type)).toEqual(['TEXT', 'VECTOR'])
+})
+
+test('a tool’s key, or Space for the hand, pressed during a Pencil stroke keeps the stroke, and Undo’s key drops the first one', async () => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  const strokes = () => graph.getChildren(page.id).length
+  const draw = () => { editor.setTool('PENCIL'); editor.pencilBegin(0, 0); editor.pencilAddPoint(20, 30); editor.pencilAddPoint(60, 10) }
+  expect(key('drop-stroke')).toBe(false)
+  draw()
+  expect(editor.undo.canUndo).toBe(false)
+  expect(key('drop-stroke')).not.toBe(false)
+  expect(editor.state.pencilState).toBeNull()
+  expect(strokes()).toBe(0)
+
+  draw()
+  const [{ keys }] = harness.keys!.shortcuts.filter(({ id }) => id === 'keep-stroke') as unknown as { keys: string[] }[]
+  expect(keys).toEqual(expect.arrayContaining(['R', 'V', 'Space']))
+  // Then the engine picks its tool.
+  expect(key('keep-stroke')).toBe(false)
+  expect(strokes()).toBe(1)
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40)
+  expect(key('keep-stroke')).toBe(false)
+  expect(editor.state.penState?.vertices).toHaveLength(2)
 })
 
 test('Undo of another page’s step closes the text open here before that page shows', async () => {
@@ -882,6 +933,46 @@ test('Undo back into a path edited on another page keeps Redo', async () => {
   editor.redoAction(); editor.redoAction()
   expect(editor.state.currentPageId).toBe(page2.id)
   expect(graph.getNode(made)?.parentId).toBe(page2.id)
+})
+
+test.each(['edited', 'drawn'])('a path being %s that Undo opened again on another page is left without losing Redo', async (how) => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  await nextTick()
+  editor.setTool('PEN'); editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penCommit(false)
+  if (how === 'edited') editor.enterNodeEditMode(editor.getSelectedNode()!.id)
+  key('page-after'); await shows(editor, page2.id)
+  const made = editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  editor.undoAction(); editor.undoAction()
+  const { nodeEditState, penState, currentPageId } = editor.state
+  expect(currentPageId).toBe(page.id)
+  expect(how === 'edited' ? nodeEditState : penState).toBeTruthy()
+
+  key('page-after'); await shows(editor, page2.id)
+  expect(editor.state).toMatchObject({ nodeEditState: null, penState: null })
+  expect(graph.getChildren(page.id).map((node) => node.type)).toEqual(['VECTOR'])
+  expect(graph.getNode(made)).toBeUndefined()
+  editor.redoAction()
+  expect(graph.getNode(made)?.parentId).toBe(page2.id)
+
+  // One more point is a change of its own.
+  editor.undoAction(); editor.undoAction()
+  if (how === 'edited') { editor.nodeEditSelectVertex(0, false); editor.nodeEditDeleteSelected() } else editor.penAddVertex(80, 0)
+  key('page-after'); await shows(editor, page2.id)
+  expect(editor.undo.canRedo).toBe(false)
+})
+
+test('Undo that shows another page drops what is still being dragged on this one', async () => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  editor.updateNodeWithUndo(graph.createNode('RECTANGLE', page.id, box('Panel')).id, { x: 50 }, 'Move')
+  await nextTick()
+  key('page-after'); await shows(editor, page2.id)
+  const shown: string[] = []
+  editor.onEditorEvent('gesture:cancelled', () => shown.push(editor.state.currentPageId))
+  editor.undoAction()
+  expect(shown).toEqual([page2.id])
+  expect(editor.state.currentPageId).toBe(page.id)
 })
 
 test('Undo takes back what is still being made on this page before any other page’s step', async () => {
@@ -1004,4 +1095,35 @@ test('a variant that is loaded late and can’t be says so, and one that loads i
   await late.promise
   await nextTick()
   expect(shown()).toBe(a!.id)
+})
+
+test('two variant properties changed one right after the other are both taken, however late their variants load', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
+  const names = ['Size=S, State=Off', 'Size=L, State=Off', 'Size=S, State=On', 'Size=L, State=On']
+  const [first, , , last] = names.map((name, index) => graph.createNode('COMPONENT', page.id, box(name, index * 60)).id)
+  editor.select(names.map((name) => graph.getChildren(page.id).find((node) => node.name === name)!.id))
+  await nextTick()
+  click(button('Combine as variants'))
+  editor.select([first!])
+  await nextTick()
+  click(button('Create instance'))
+  await nextTick()
+  const { id } = editor.getSelectedNode()!
+  const [size, state] = findAll(root, (n) => n.tag === 'select' && n.class === 'prop-select').slice(-2)
+  const [sizeLoads, stateLoads, both] = [1, 2, 3].map(() => Promise.withResolvers<boolean>())
+  const unbuilt = vi.spyOn(editor, 'variantsToLoad')
+  const load = vi.spyOn(editor, 'loadSavedVariants')
+
+  unbuilt.mockReturnValueOnce(['large']); load.mockReturnValueOnce(sizeLoads!.promise)
+  enter(size, 'L')
+  unbuilt.mockReturnValueOnce(['on']); load.mockReturnValueOnce(stateLoads!.promise)
+  enter(state, 'On')
+  sizeLoads!.resolve(true)
+  await vi.waitFor(() => expect(graph.getNode(graph.getNode(id)!.componentId!)?.name).toContain('Size=L'), { timeout: 10_000 })
+  // The one that fits both isn't built either.
+  unbuilt.mockReturnValueOnce(['large and on']); load.mockReturnValueOnce(both!.promise)
+  stateLoads!.resolve(true)
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3), { timeout: 10_000 })
+  both!.resolve(true)
+  await vi.waitFor(() => expect(graph.getNode(id)!.componentId).toBe(last), { timeout: 10_000 })
 })

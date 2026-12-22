@@ -49,6 +49,7 @@ export function showHistoryPages(editor: Editor) {
     }
     if (elsewhere()) {
       endEdits(editor)
+      editor.cancelGesture() // a layer still being dragged here would be dropped on the other page
       const pageId = elsewhere() // what just ended may be a step of this page, which then comes first
       // It has been on screen before, so nothing of it is left to load.
       if (pageId && editor.commitPageSwitch({ pageId, generation: editor.pageSwitchCount() })) editor.layOutStaleCurrentPage()

@@ -75,6 +75,9 @@ function strokeParent(editor: Editor, points: readonly { x: number; y: number }[
 
 /** Ends typing, nudges, strokes and paths on the design and page they were made in, or throws while a path can't be kept. With none in progress it changes nothing. */
 export function endEdits(editor: Editor) {
+  // A path that Undo opened again, and nobody has changed since, is left by Redo: a step of its own would cost all that Redo still holds.
+  const leaving = editor.state.penState ? 'Draw path' : editor.state.nodeEditState && !hasOpenPath(editor) ? 'Leave path' : null
+  if (leaving && editor.undo.redoLabel === leaving) editor.undo.redo()
   const changed = hasOpenPath(editor)
   keepOpenPath(editor)
   const { penState, nodeEditState, pencilState, editingTextId, activeTool } = editor.state

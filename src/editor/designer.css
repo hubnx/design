@@ -56,6 +56,7 @@
 
 .designer-toolbar { display: flex; align-items: center; min-height: var(--height-topbar); background: var(--surface); border-top: var(--stroke-width) solid var(--line); }
 .designer-tools-scroll { display: flex; flex: 1; min-width: var(--space-0); overflow-x: auto; }
+.designer-toolbar > .inline-error { flex: 0 0 auto; padding: var(--space-0) var(--space-3); }
 .designer-tool { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); flex: 0 0 auto; min-width: var(--width-rail); min-height: var(--height-topbar); padding: var(--space-1); border: var(--space-0); border-radius: var(--radius-dock); background: transparent; color: var(--ink); font: var(--weight-medium) var(--text-control)/var(--line-height-ui) var(--font-ui); cursor: pointer; }
 .designer-tool:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
 .designer-tool:active { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--focus-ring-width) var(--ink); }
