@@ -62,18 +62,26 @@ function fire(type: string, detail: object = {}) {
   return event
 }
 const holding = (...held: File[]) => ({ types: [held.length ? 'Files' : 'text/plain'], files: held, dropEffect: 'none' })
-/** The files waiting for an editor, by name. */
-const stored = () => new Promise<string[]>(resolve => {
+/** The files waiting for an editor. */
+const waiting = () => new Promise<{ key: string; file: File }[]>(resolve => {
   const opening = stub.idb.open('hubnx-design-pending', 1)
+  opening.onupgradeneeded = () => { opening.result.createObjectStore('files', { keyPath: 'key' }) }
   opening.onsuccess = () => {
     const all = opening.result.transaction(['files'], 'readonly').objectStore('files').getAll()
-    all.onsuccess = () => resolve((all.result as { file: File }[]).map(({ file }) => file.name))
+    all.onsuccess = () => resolve(all.result)
   }
 })
+const stored = async () => (await waiting()).map(({ file }) => file.name)
 const comeBack = () => fire('pageshow', { persisted: true })
 const leaves = (times = 1) => vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(times), { timeout: 10_000 })
 
-afterEach(() => { comeBack(); vi.useRealTimers(); vi.restoreAllMocks(); assign.mockClear() })
+afterEach(async () => {
+  comeBack()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  assign.mockClear()
+  for (const { key } of await waiting()) await files.take(key)
+})
 afterAll(() => { vi.unstubAllGlobals() })
 
 test('the main job navigation has one focusable link per job in catalogue order', () => {
@@ -186,7 +194,10 @@ test('of two files the newer one opens, and the earlier one isn’t kept', async
   await leaves(2)
   expect(opened()[1]).toBe(`/editor/?import=${keys[2]}`)
   await vi.waitFor(async () => expect(await stored()).toEqual(['third.png']), { timeout: 10_000 })
-  await files.take(keys[2]!)
+  // Two more at once: the one overtaken while it was being stored takes the third with it.
+  pick(new File(['4'], 'fourth.png'))
+  pick(new File(['5'], 'fifth.png'))
+  await vi.waitFor(async () => expect(await stored()).toEqual(['fifth.png']), { timeout: 10_000 })
 })
 
 test('“Opening…” goes after ten seconds, and never for a file that came later', async () => {
@@ -235,7 +246,7 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
     ['/editor/?doc=old%201', 'Older', expect.stringMatching(/^Flyer · /)],
   ])
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  stub.failNextOpen = new Error('Storage is off')
+  stub.failNextRead = new Error('Storage is off')
   comeBack()
   await vi.waitFor(() => expect(lists()).toHaveLength(0), { timeout: 10_000 })
 })
