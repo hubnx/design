@@ -22,6 +22,9 @@ const storage = createAutosaveController(editor, { initialTitle, initialJob })
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
 const downloadOpen = ref(false)
+function openDownload() { downloadOpen.value = editable.value }
+// The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
+watch(editable, ready => { if (!ready) downloadOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
 // A file opened after a failed start leaves that failure behind.
 const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
@@ -143,7 +146,7 @@ async function openTemplate(id: string) {
       <div class="toolbar-group">
         <FileControls :storage="storage" :canvas-ready="canvasReady" />
         <button type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
-          aria-keyshortcuts="Control+Shift+E Meta+Shift+E" @click="downloadOpen = true">Download</button>
+          aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
     </div>
   </header>
@@ -155,7 +158,7 @@ async function openTemplate(id: string) {
   <main class="editor-main">
     <EasyControls v-slot="{ editText }" :canvas-ready="editable">
       <div id="canvas">
-        <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :edit-text="editText" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />
+        <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :edit-text="editText" @ready="onReady" @download="openDownload" @failed="showFailure" />
       </div>
     </EasyControls>
     <div id="right-panel"></div>

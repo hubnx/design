@@ -8,11 +8,17 @@ const editor = useEditor()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 onMounted(() => dialog.value!.showModal())
 
-// Before the size and the selection are read: ending a path selects it. Download tries again if this fails.
-try { keepOpenPath(editor) } catch (cause) { console.error('design.path.keep_failed', cause) }
+// Before the size and the selection are read: ending a path selects it. Without the path, neither is the design's.
+function finishPath() {
+  try { keepOpenPath(editor) } catch (cause) {
+    console.error('design.path.keep_failed', cause)
+    return 'The path in progress couldn’t be finished, so nothing can be downloaded yet. Close this, finish the path and try again.'
+  }
+}
+const unfinished = finishPath()
 const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(editor.state.selectedIds.size)))
 const busy = ref(false)
-const error = ref('')
+const error = ref(unfinished)
 const warnings = ref<string[]>([])
 const size = computed(() => downloadDimensions(editor, scope.value, scale.value, {
   format: prefs.value.format, transparent: transparent.value,
@@ -48,7 +54,7 @@ async function download() {
       <button @click="dialog?.close()">{{ busy ? 'Cancel' : 'Close' }}</button>
     </div>
     <form @submit.prevent="download" @input="error = ''; warnings = []">
-      <fieldset :disabled="busy">
+      <fieldset :disabled="busy || !!unfinished">
         <label>File type
           <select v-model="prefs.format" autofocus>
             <option v-for="(label, id) in formats" :key="id" :value="id">{{ label }}</option>
@@ -85,7 +91,7 @@ async function download() {
         <template v-if="warnings.length">Downloaded with changes
           <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
         </template>
-        <button class="download" :disabled="busy">{{ busy ? 'Downloading…' : 'Download' }}</button>
+        <button class="download" :disabled="busy || !!unfinished">{{ busy ? 'Downloading…' : 'Download' }}</button>
       </div>
     </form>
   </dialog>

@@ -78,6 +78,27 @@ test.each([
   expect(fit).not.toHaveBeenCalled()
 })
 
+test('an edited path ends in one Undo step, and stays open while it can’t be kept', () => {
+  const editor = createEditor()
+  editor.setTool('PEN')
+  for (let at = 0; at < 5; at++) editor.penAddVertex(at * 33.37 + 0.1, at % 2 * 41.3 + 0.7)
+  editor.penCommit(false)
+  const path = editor.getSelectedNode()!
+  editor.updateNode(path.id, { rotation: 33.3, x: 10.1, y: 1234.7 })
+  editor.enterNodeEditMode(path.id)
+  editor.nodeEditSelectVertex(0, false)
+  editor.nodeEditDeleteSelected()
+  vi.spyOn(editor, 'commitNodeEditChanges').mockImplementationOnce(() => {})
+  expect(() => endEdits(editor)).toThrow()
+  expect(editor.state.nodeEditState?.vertices).toHaveLength(4)
+
+  endEdits(editor)
+  expect(editor.state.nodeEditState).toBeNull()
+  expect(editor.graph.getNode(path.id)?.vectorNetwork?.vertices).toHaveLength(4)
+  const steps = Array.from({ length: 3 }, () => { const step = editor.undo.peekUndo()?.label; editor.undoAction(); return step })
+  expect(steps).toEqual(['Leave path', 'Edit vector', 'Enter path'])
+})
+
 test.each([
   { edit: 'a run of nudges', make: (editor: Editor, id: string) => { editor.select([id]); editor.nudgeSelected(5, 0) }, kept: { x: 15, layers: 1 } },
   { edit: 'a path being drawn', make: (editor: Editor) => {

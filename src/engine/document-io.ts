@@ -40,11 +40,14 @@ export function keepOpenPath(editor: Editor) {
   if (hasOpenPath(editor)) throw new Error('The path was not kept')
 }
 
-/** Ends typing, nudges and paths on the design they were made in. With none in progress it changes nothing. */
+/** Ends typing, nudges and paths on the design they were made in, or throws while a path can't be kept. With none in progress it changes nothing. */
 export function endEdits(editor: Editor) {
+  const changed = hasOpenPath(editor)
+  keepOpenPath(editor)
   const { penState, nodeEditState, editingTextId } = editor.state
   if (penState) editor.penCommit(false)
-  if (nodeEditState) editor.exitNodeEditMode(true, { release: true })
+  // A path just kept is put back as its layer has it: keeping it once more would add an Undo step for its last digits.
+  if (nodeEditState) editor.exitNodeEditMode(!changed, { release: true })
   if (editingTextId) editor.commitTextEdit()
   editor.flushNudge()
 }
