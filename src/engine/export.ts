@@ -6,6 +6,7 @@ import { WHITE } from '@open-pencil/scene-graph/constants'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paintShows } from '@open-pencil/scene-graph/paints'
 import { sizePDFsForPaper } from './pdf-paper.ts'
+import { dropUnusedPictures } from './prune-images.ts'
 import { drawAlikeEverywhere } from './svg-shapes.ts'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
@@ -125,7 +126,8 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     const { data, mimeType, extension, warnings } = await (isRaster(format) || format === 'fig'
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
       : io.exportContent(format, request, settings))
-    return { data, mimeType, extension, warnings: [
+    const content = format === 'fig' ? await dropUnusedPictures(request.graph, data as Uint8Array) : data
+    return { data: content, mimeType, extension, warnings: [
       ...warnings?.map(warning => warning.message) ?? [],
       ...stillText.map(({ name }) => `“${name}” stays as text in an SVG, so other programs may draw it differently. A PNG or PDF keeps it exact.`),
     ] }

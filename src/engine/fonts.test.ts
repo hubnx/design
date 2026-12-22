@@ -1,7 +1,7 @@
 // Rule: a Figma style name picks the face that draws it (docs/gate0.md › Check 7, our own fonts).
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 vi.mock('@open-pencil/core/text', () => ({ DEFAULT_WEB_FONT_PROVIDER_SETTINGS: {}, fontManager: {}, standardFace: (weight: number, italic: boolean) => ({ weight, italic, style: `${weight}${italic ? 'i' : ''}` }) }))
-const { familyFaces, pickFace, readStyle } = await import('./fonts.ts')
+const { familyFaces, loadOurFont, pickFace, readStyle } = await import('./fonts.ts')
 const { fontCatalogue } = await import('./font-catalogue.ts')
 
 describe('readStyle', () => {
@@ -24,4 +24,13 @@ describe('pickFace', () => {
 test('a variable face offers every weight, a static face its own', () => {
   expect(familyFaces(fontCatalogue.Montserrat!)).toHaveLength(18)
   expect(familyFaces(fontCatalogue['Bebas Neue']!)).toEqual([{ weight: 400, italic: false, style: '400' }])
+})
+
+test('a font download cut off by the network is fetched again on the next try', async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(new Response(new Uint8Array([1])))
+  vi.stubGlobal('fetch', fetch)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await expect(loadOurFont('Poppins', 'Regular')).rejects.toThrow('offline')
+  expect((await loadOurFont('Poppins', 'Regular'))?.byteLength).toBe(1)
+  expect(fetch).toHaveBeenCalledTimes(2)
 })

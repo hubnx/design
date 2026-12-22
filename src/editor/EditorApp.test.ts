@@ -1,5 +1,5 @@
 // @vitest-environment vue-client
-import { createRenderer, nextTick, reactive, ref } from 'vue'
+import { createRenderer, nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
@@ -451,10 +451,59 @@ test('Enter respects text and ancestor locks', async () => {
 })
 
 test('Tab enters the controls from the page and keeps sibling navigation on the canvas', async () => {
-  const { ignore } = await mountWithText()
+  const { editor, page, ignore } = await mountWithText()
+  editor.select([editor.graph.createNode('RECTANGLE', page.id).id])
   const tab = (tagName: string) => ignore({ key: 'Tab', target: { tagName } } as unknown as KeyboardEvent)
   expect(tab('BODY')).toBe(true)
   expect(tab('CANVAS')).toBe(false)
+})
+
+test('the canvas takes focus, Tab leaves it when nothing is selected and Enter opens one layer at a time', async () => {
+  const { editor, page, root, ignore } = await mountWithText()
+  expect(findAll(root, node => node.tag === 'canvas-surface')[0]?.tabindex).toBe('0')
+  const tab = () => ignore({ key: 'Tab', target: { tagName: 'CANVAS' } } as unknown as KeyboardEvent)
+  expect(tab()).toBe(true)
+  const group = editor.graph.createNode('FRAME', page.id)
+  const under = editor.graph.createNode('RECTANGLE', group.id)
+  const over = editor.graph.createNode('RECTANGLE', group.id)
+  const options = vi.mocked(useEditorKeyboard).mock.lastCall![0]!
+  const enter = options.shortcuts!.find(shortcut => shortcut.id === 'open-layer')!
+  const press = () => enter.run({} as KeyboardEvent)
+  press()
+  expect([...editor.state.selectedIds]).toEqual([group.id])
+  expect(tab()).toBe(false)
+  press()
+  expect([...editor.state.selectedIds]).toEqual([over.id])
+  editor.selectNextSibling()
+  expect([...editor.state.selectedIds]).toEqual([under.id])
+  expect(press()).toBe(false)
+})
+
+test('a slow upload shows Cancel, then progress at five seconds, and Cancel stops it', async () => {
+  const { root, button } = await mountWithText()
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  let signal: AbortSignal | undefined
+  vi.spyOn(easy, 'addPicture').mockImplementation((_editor, _file, request) => {
+    signal = request
+    return new Promise(() => {})
+  })
+  click(button('Uploads'))
+  await nextTick()
+  const input = findAll(root, node => node.accept === 'image/png,image/jpeg,image/webp')[0]!
+  markRaw(input).click = () => (input.onchange as () => void)()
+  input.files = [{ name: 'Cover.png' }]
+  click(button('Add picture'))
+  const bar = () => findAll(root, node => node.tag === 'progress')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(button('Cancel')).toBeDefined()
+  expect(bar()).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(4700)
+  expect(bar()).toHaveLength(1)
+  click(button('Cancel'))
+  await nextTick()
+  expect(signal?.aborted).toBe(true)
+  expect(bar()).toHaveLength(0)
 })
 
 test('Escape inside a tool panel bypasses canvas deselection', async () => {

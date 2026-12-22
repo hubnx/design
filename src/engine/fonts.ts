@@ -45,6 +45,10 @@ function download(file: string): Promise<ArrayBuffer | null> {
       console.error('design.font.load_failed', file, response.status)
       downloads.delete(file)
       return null
+    }).catch((error: unknown) => {
+      // Offline or a cut-off download: forget it, so Retry fetches again.
+      downloads.delete(file)
+      throw error
     })
     downloads.set(file, pending)
   }

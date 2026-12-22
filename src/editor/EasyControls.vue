@@ -106,7 +106,7 @@ function runBarAction(request: BarAction) {
         </div>
       </div>
       <div v-else class="panel-body">
-        <EasySettings :key="openPanel + selectedNode?.id" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
+        <EasySettings :key="openPanel === 'Uploads' ? openPanel : openPanel + selectedNode?.id" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
       </div>
     </section>
   </div>

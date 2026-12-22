@@ -48,6 +48,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 #right-panel { grid-area: right; }
 #canvas { grid-area: canvas; min-width: var(--space-0); min-height: var(--space-0); overflow: hidden; }
 .canvas-stage { width: 100%; height: 100%; }
+.canvas-stage canvas:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 
 /* Easy rail, left dock and selection bar (§4–§6) */
 .easy-rail { display: flex; flex-direction: column; width: var(--width-rail); background: var(--surface); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; }
@@ -74,6 +75,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .easy-size span { position: absolute; right: var(--space-2); pointer-events: none; }
 .easy-size input:invalid { border-color: var(--wrong); }
 .easy-selection-bar > * { flex-shrink: 0; }
+.easy-progress { display: block; width: var(--width-card-min); height: var(--space-1); accent-color: var(--accent); }
 
 /* Narrow viewports (<900): scrolling settings row and tool bar below the uncovered canvas (§6). */
 @media (max-width: 899px) {

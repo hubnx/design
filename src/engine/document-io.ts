@@ -1,10 +1,11 @@
 import type { Editor } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { dropUnusedPictures } from './prune-images.ts'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
 
-export async function serializeDocument(source: DocumentSource): Promise<Uint8Array> {
-  return exportFigFile(source.graph, { documentName: source.state.documentName })
+export async function serializeDocument({ graph, state }: DocumentSource): Promise<Uint8Array> {
+  return dropUnusedPictures(graph, await exportFigFile(graph, { documentName: state.documentName }))
 }
 
 /** The file itself can't be read. Anything else openFigBytes throws comes from the design that is open. */

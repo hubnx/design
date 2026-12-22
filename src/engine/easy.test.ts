@@ -22,7 +22,7 @@ function fixture() {
   const text = graph.createNode('TEXT', group.id, {
     text: 'Bake sale', fontFamily: 'Inter', fontWeight: 700, italic: true, fontSize: 18,
     styleRuns: [{ start: 0, length: 4, style: { fontFamily: 'Lora', fontSize: 12, fills: [colorToFill('#123456')] } }],
-    fills: [photo, ink, colorToFill('#abcabc')],
+    fills: [photo, colorToFill('#abcabc'), ink],
   })
   const slot = graph.createNode('ELLIPSE', group.id, { x: 100, y: 45, width: 160, height: 160, fills: [ink, gradient] })
   function select(id: string) {
@@ -54,7 +54,7 @@ test('family, size and colour are separate named steps and preserve mixed styles
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(labels)
   const after = structuredClone(text)
   expect(after).toMatchObject({ fontFamily: 'Poppins', fontWeight: 700, italic: true, fontSize: 32, styleRuns: before.styleRuns })
-  expect(text.fills).toEqual([photo, { ...ink, color: { ...colorToFill('#FE8062').color, a: ink.color.a } }, before.fills[2]])
+  expect(text.fills).toEqual([photo, before.fills[1], { ...ink, color: { ...colorToFill('#FE8062').color, a: ink.color.a } }])
   editor.undoAction()
   expect(text.fills).toEqual(before.fills)
   editor.undoAction()
@@ -89,7 +89,7 @@ test.each([
   const close = vi.fn()
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close })))
   const slot = graph.createNode(type, group.id, { name: 'Any name', width: 85, height: 62, x: 75, y: 83,
-    fills: [ink, paint, colorToFill('#fefefe')] })
+    fills: [ink, paint, { ...colorToFill('#fefefe'), opacity: 0.2 }] })
   const { source, ...before } = structuredClone(slot)
   const sibling = structuredClone(text)
   const parent = structuredClone(group)
@@ -141,7 +141,7 @@ test('Uploads places a picture at the centre of the view through the engine', as
   editor.state.zoom = 2
   const place = vi.spyOn(editor, 'placeFiles').mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   await addPicture(editor, file)
-  expect(place).toHaveBeenCalledWith([file], 180, 150)
+  expect(place).toHaveBeenCalledWith([expect.objectContaining({ name: 'Cover.png' })], 180, 150)
   await expect(addPicture(editor, file)).rejects.toThrow('place')
 })
 
@@ -162,4 +162,53 @@ test('cancelling a pending face or picture discards the result before storage or
   expect(slot).toEqual(before)
   expect(graph.images.size).toBe(0)
   expect(editor.undo.canUndo).toBe(false)
+})
+
+test('colour and picture controls edit what shows, not a fill hidden under an opaque one', () => {
+  const { graph, group, select } = fixture()
+  const top = colorToFill('#00ff00')
+  const covered = graph.createNode('FRAME', group.id, { fills: [photo, colorToFill('#ff0000'), top] })
+  const controls = select(covered.id)
+  expect(controls.colour).toBe('#00FF00')
+  expect(controls.canReplace).toBe(false)
+  controls.setColour('#0000ff')
+  expect(covered.fills[2]?.color).toEqual(colorToFill('#0000ff').color)
+  expect(covered.fills[1]?.color).toEqual(colorToFill('#ff0000').color)
+  const behind = graph.createNode('RECTANGLE', group.id, { fills: [ink, { ...photo, opacity: 1, imageScaleMode: 'FILL' }] })
+  expect(select(behind.id).colour).toBeUndefined()
+  const clear = graph.createNode('RECTANGLE', group.id, { fills: [ink, { ...top, opacity: 0 }] })
+  expect(select(clear.id).colour).toBe('#112233')
+})
+
+test('a Display P3 document shows and stores the same colour', () => {
+  const { graph, group, select } = fixture()
+  graph.documentColorSpace = 'display-p3'
+  const shape = graph.createNode('RECTANGLE', group.id, { fills: [colorToFill('#000000')] })
+  select(shape.id).setColour('#ff0000')
+  expect(shape.fills[0]?.color.r).toBeCloseTo(0.9175, 3)
+  expect(shape.fills[0]?.color.g).toBeCloseTo(0.2003, 3)
+  expect(select(shape.id).colour).toBe('#FF0000')
+})
+
+test.each(['cancelled', 'replaced'])('an upload %s during a slow read adds nothing', async (how) => {
+  const { editor, graph } = fixture()
+  const page = graph.getPages()[0]!
+  const size = () => ({ width: () => 1, height: () => 1, delete() {} })
+  const [kit, renderer] = [{ MakeImageFromEncoded: size }, {}] as unknown as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  const slow = new File([png], 'Cover.png', { type: 'image/png' })
+  const read = Promise.withResolvers<ArrayBuffer>()
+  slow.arrayBuffer = () => read.promise
+  const request = new AbortController()
+  const pending = addPicture(editor, slow, request.signal)
+  const other = createDesignEditor()
+  if (how === 'cancelled') request.abort()
+  else editor.replaceGraph(other.graph)
+  const layers = editor.graph.nodes.size
+  read.resolve(new Uint8Array(png).buffer)
+  await pending
+  expect(editor.graph.nodes.size).toBe(layers)
+  expect(graph.getChildren(page.id)).toHaveLength(1)
+  expect(editor.graph.images.size).toBe(0)
 })

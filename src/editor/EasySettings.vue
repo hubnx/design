@@ -12,6 +12,7 @@ const editor = useEditor()
 const picker = useTemplateRef<HTMLInputElement>('picker')
 const notice = useTemplateRef<HTMLElement>('notice')
 const working = shallowRef('')
+const slow = shallowRef(false)
 const pending = shallowRef<AbortController>()
 onUnmounted(cancel)
 
@@ -19,6 +20,7 @@ function cancel() {
   pending.value?.abort()
   pending.value = undefined
   working.value = ''
+  slow.value = false
 }
 
 const failure = shallowRef<{ message: string; retry: () => void; action: string } | null>(null)
@@ -28,22 +30,24 @@ watch(notice, element => element?.scrollIntoView({ block: 'nearest', inline: 'ne
 async function apply(action: string, message: string, change: (signal: AbortSignal) => void | Promise<void>) {
   failure.value = null
   const request = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const timers: ReturnType<typeof setTimeout>[] = []
   try {
     const task = change(request.signal)
     if (!task) return
     cancel()
     pending.value = request
-    timer = setTimeout(() => {
+    timers.push(setTimeout(() => {
       if (!request.signal.aborted) working.value = action === 'font' ? 'Loading font…' : 'Reading picture…'
-    }, 300)
+    }, 300), setTimeout(() => {
+      if (!request.signal.aborted) slow.value = true
+    }, 5000))
     await task
   } catch (error) {
     if (request.signal.aborted) return
     console.error(`design.easy.${action}_failed`, error)
     failure.value = { message, action, retry: () => apply(action, message, change) }
   } finally {
-    clearTimeout(timer)
+    timers.forEach(clearTimeout)
     if (pending.value === request) cancel()
   }
 }
@@ -79,7 +83,7 @@ function choosePicture() {
     const file = input.files?.[0]
     if (!file) return
     void apply('picture', `Can’t read “${file.name}”. Choose a PNG, JPEG or WebP.`,
-      signal => upload ? addPicture(editor, file) : settings!.replacePicture(file, signal))
+      signal => upload ? addPicture(editor, file, signal) : settings!.replacePicture(file, signal))
   }
   input.click()
 }
@@ -116,7 +120,8 @@ function choosePicture() {
   </template>
   <div v-if="working" ref="notice" role="status">
     {{ working }}
-    <button v-if="mode !== 'Uploads'" type="button" class="button-quiet" @click="cancel">Cancel</button>
+    <button type="button" class="button-quiet" @click="cancel">Cancel</button>
+    <progress v-if="slow" class="easy-progress" :aria-label="working" />
   </div>
   <div v-else-if="failure" ref="notice" :id="failure.action === 'size' ? 'size-error' : undefined"
     :class="failure.action === 'font' ? 'save-notice' : 'inline-error'" role="alert">

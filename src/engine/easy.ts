@@ -2,9 +2,9 @@ import type { Editor } from '@open-pencil/core'
 import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { collectNodeFontFaces, fontManager } from '@open-pencil/core/text'
 import type { Fill, SceneNode } from '@open-pencil/scene-graph'
-import { colorToHex, parseColor } from '@open-pencil/scene-graph/color'
+import { colorToHex, colorToSRGBHex, convertColor, parseColor } from '@open-pencil/scene-graph/color'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
-import { stillFramePaint } from '@open-pencil/scene-graph/paints'
+import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { imageHeader } from '@open-pencil/scene-graph/images'
 import { fontCatalogue } from './font-catalogue.ts'
 
@@ -15,11 +15,25 @@ export function isLocked(editor: Editor, id: string) {
   return Boolean(editor.graph.closest(id, node => node.locked))
 }
 
+// Whether a fill hides every fill under it. A photo is taken to have no holes.
+function covers(fill: Fill) {
+  if (fill.opacity < 1 || (fill.blendMode && fill.blendMode !== 'NORMAL')) return false
+  if (fill.type === 'SOLID') return fill.color.a >= 1
+  if (fill.type === 'IMAGE') return fill.imageScaleMode === 'FILL'
+  return Boolean(fill.gradientStops?.every(stop => stop.color.a >= 1))
+}
+
+// Fills paint first to last: only those from the topmost covering one up can be seen.
+function seenFills({ fills }: SceneNode) {
+  const shown = fills.filter(paintShows)
+  return shown.slice(Math.max(0, shown.findLastIndex(covers)))
+}
+
 export function picturePaint(node: SceneNode) {
-  const image = node.fills.find(fill => fill.visible && fill.type === 'IMAGE')
+  const seen = seenFills(node)
+  const image = seen.findLast(fill => fill.type === 'IMAGE')
   if (image || (node.type !== 'RECTANGLE' && node.type !== 'ELLIPSE')) return image
-  return node.fills.find(fill => fill.visible && isGradientFill(fill.type))
-    ?? node.fills.find(fill => fill.visible && fill.type === 'SOLID')
+  return seen.findLast(fill => isGradientFill(fill.type)) ?? seen.findLast(fill => fill.type === 'SOLID')
 }
 
 export function viewportCentre(editor: Editor) {
@@ -34,11 +48,25 @@ async function readPicture(file: File) {
   return bytes
 }
 
-export async function addPicture(editor: Editor, file: File) {
+export async function addPicture(editor: Editor, file: File, signal?: AbortSignal) {
   if (!pictureTypes.includes(file.type)) throw new Error('Unsupported picture type')
   if (editor.state.editingTextId) editor.commitTextEdit()
   const { x, y } = viewportCentre(editor)
-  if (!await editor.placeFiles([file], x, y)) throw new Error('Could not place picture')
+  const { graph } = editor
+  const page = editor.state.currentPageId
+  const stale = () => signal?.aborted || editor.graph !== graph || editor.state.currentPageId !== page
+  // The engine places into whatever is open once the bytes arrive, so a late read has to stop there.
+  const guarded = new File([file], file.name, { type: file.type })
+  guarded.arrayBuffer = async () => {
+    const bytes = await file.arrayBuffer()
+    if (stale()) throw new DOMException('Picture no longer wanted', 'AbortError')
+    return bytes
+  }
+  try {
+    if (!await editor.placeFiles([guarded], x, y)) throw new Error('Could not place picture')
+  } catch (error) {
+    if (!stale()) throw error
+  }
 }
 
 // Easy edits the layer defaults. The engine's selection copy can show a single character's overrides.
@@ -46,7 +74,8 @@ export function easySelection(editor: Editor, id: string) {
   const node = editor.graph.getNode(id)
   if (!node || isLocked(editor, id)) return null
   const { fills, fontFamily, fontSize } = node
-  const solid = fills.find(fill => fill.visible && fill.type === 'SOLID')
+  const solid = seenFills(node).findLast(fill => fill.type === 'SOLID')
+  const space = editor.graph.documentColorSpace
   const picture = picturePaint(node)
 
   // Keep the original target across file pickers, decoding, font loads and document changes.
@@ -67,15 +96,15 @@ export function easySelection(editor: Editor, id: string) {
 
   return {
     isText: node.type === 'TEXT', fontFamily, fontSize,
-    colour: solid && colorToHex(solid.color),
+    colour: solid && colorToSRGBHex(solid.color, space),
     canReplace: Boolean(picture),
     setSize(size: number) {
       if (size > 0 && size !== fontSize) commit({ fontSize: size }, `Font size ${size} px`)
     },
     setColour(hex: string) {
       if (!solid) return
-      const color = { ...parseColor(hex), a: solid.color.a }
-      replacePaint(solid, { ...solid, color }, `Colour ${colorToHex(color)}`)
+      const color = { ...convertColor(parseColor(hex), 'srgb', space), a: solid.color.a }
+      replacePaint(solid, { ...solid, color }, `Colour ${colorToHex(parseColor(hex))}`)
     },
     async setFont(family: string, signal?: AbortSignal) {
       const changes = { fontFamily: family, fontStyle: null }

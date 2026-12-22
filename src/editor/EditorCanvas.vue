@@ -14,14 +14,27 @@ useEditorKeyboard({
   active: () => !props.dialogOpen && !!editor.textEditor,
   ignore(event) {
     const target = event.target as Element | null
-    if (event.key === 'Tab' && target?.tagName === 'BODY') return true
+    // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
+    if (event.key === 'Tab' && (target?.tagName === 'BODY' || (target?.tagName === 'CANVAS' && !editor.state.selectedIds.size))) return true
     // The engine listens on window in capture, before the panel can stop Escape.
     if (event.key === 'Escape' && target?.closest('.easy-panel')) return true
     const selected = event.key === 'Enter' && editor.getSelectedNode()
     return target?.tagName === 'SELECT' || Boolean(selected && isLocked(editor, selected.id))
   },
-  shortcuts: [{ id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') }],
+  shortcuts: [
+    { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
+    { id: 'open-layer', keys: 'Enter', run: openLayer },
+  ],
 })
+
+// The engine's Enter selects every child, which Tab can't narrow to one; open onto the topmost alone.
+function openLayer() {
+  if (editor.state.selectedIds.size > 1) return false
+  const parent = editor.getSelectedNode()?.id ?? editor.state.currentPageId
+  const top = editor.graph.getChildren(parent).findLast(child => child.visible)
+  if (!top) return false
+  editor.select([top.id])
+}
 
 let stopEasyInput: (() => void) | undefined
 onMounted(() => {
@@ -33,7 +46,7 @@ onUnmounted(() => stopEasyInput?.())
 <template>
   <div ref="stage" class="canvas-stage">
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
-      <CanvasSurface style="width: 100%; height: 100%; display: block" />
+      <CanvasSurface tabindex="0" aria-label="Design canvas" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
   </div>
 </template>
