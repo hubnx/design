@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { easySelection, isLocked, startText } from '../engine/easy.ts'
+import { easySelection, fieldTextChanges, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
@@ -23,7 +23,7 @@ const settings = computed(() => selectedNode.value && easySelection(editor, sele
 const doneButton = useTemplateRef<HTMLButtonElement>('doneButton')
 const editButton = useTemplateRef<HTMLButtonElement>('editButton')
 type ToolAction = 'place' | 'toggle'
-type BarAction = { action: 'edit'; id: string } | { action: 'commit' } | { action: 'replace'; id: string; text: string }
+type BarAction = { action: 'edit'; id: string } | { action: 'commit' } | { action: 'replace'; id: string; text: string; caret: number }
 type Point = { x: number; y: number }
 const panelError = ref<{ action: ToolAction; point?: Point; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
@@ -98,6 +98,10 @@ function enterField() {
   if (editingText.value) runBarAction({ action: 'commit' })
 }
 
+function replaceText(id: string, field: HTMLTextAreaElement) {
+  runBarAction({ action: 'replace', id, text: field.value, caret: field.selectionStart })
+}
+
 function runBarAction(request: BarAction) {
   const { action } = request
   barError.value = null
@@ -105,14 +109,24 @@ function runBarAction(request: BarAction) {
     if (action === 'commit') {
       editor.commitTextEdit()
       nextTick(() => {
-        if (document.activeElement === document.body) (editButton.value ?? buttons.value?.[0])?.focus()
+        if (typeof document !== 'undefined' && document.activeElement === document.body) (editButton.value ?? buttons.value?.[0])?.focus()
       })
     } else if (!isLocked(editor, request.id)) {
-      if (action === 'edit') editor.startTextEditing(request.id)
-      else {
+      const node = editor.graph.getNode(request.id)
+      if (node?.type !== 'TEXT') return
+      if (action === 'edit') {
+        editor.setTool('SELECT') // Otherwise the next click with the Text tool would add another layer.
+        editor.startTextEditing(request.id)
+        if (editor.state.editingTextId !== node.id) {
+          if (!node.textPathData) throw new Error('The text did not open')
+          barError.value = { request, message: 'Text on a path needs its original font to be edited.' }
+        }
+      } else {
+        // Only the canvas editor checks for the outlines it needs to redraw a path.
+        if (node.textPathData || node.text === request.text) return
         const coalesceKey = `text-field-${fieldSession}`
         editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
-          editor.updateNode(request.id, { text: request.text })
+          editor.updateNode(node.id, fieldTextChanges(node, request.text, request.caret))
         })
         editor.requestRender()
       }
@@ -153,10 +167,15 @@ function runBarAction(request: BarAction) {
         </button>
         <p class="panel-hint">{{ textToolActive ? 'Click or tap the canvas to place text.' : 'Click or tap text on the canvas to edit it.' }}</p>
         <FontFileButton />
-        <label v-for="{ node } in textLayers" :key="node.id" v-memo="[node.name, node.text, canvasReady]" class="text-layer">
+        <label v-for="{ node } in textLayers" :key="node.id" v-memo="[node.name, node.text, node.textPathData, canvasReady]" class="text-layer">
           {{ node.name || 'Text' }}
-          <textarea :disabled="!canvasReady" :value="node.text" @focus="enterField"
-            @input="runBarAction({ action: 'replace', id: node.id, text: ($event.target as HTMLTextAreaElement).value })"></textarea>
+          <template v-if="node.textPathData">
+            <span class="panel-hint">{{ node.text }}</span>
+            <button type="button" class="button-secondary" :disabled="!canvasReady"
+              :aria-label="`Edit on canvas, ${node.name || node.text}`" @click="editText(node.id)">Edit on canvas</button>
+          </template>
+          <textarea v-else :disabled="!canvasReady" :value="node.text" @focus="enterField"
+            @input="replaceText(node.id, $event.target as HTMLTextAreaElement)"></textarea>
         </label>
         <div v-if="panelError" class="inline-error">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>

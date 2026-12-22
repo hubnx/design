@@ -81,8 +81,7 @@ test('start Tab order runs from home through the jobs and blank size to the foot
     }] },
   })
   expect(order).toEqual(['/', 'Design jobs', ...JOBS.map(job => job.path), 'w', 'h', 'Create design', 'Open',
-    ...[...pages.start!.matchAll(/<a [^>]*href="(https:[^"]+)"/g)].map(link => link[1]),
-    ...information.map(slug => `/${slug}/`)])
+    ...otherApps('design' as AppSlug).map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
   expect(pages.start.match(/aria-live="polite"/g)).toHaveLength(1)
   expect(pages.start!.split('</form>')[0]).not.toContain('role="alert"')
 })

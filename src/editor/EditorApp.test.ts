@@ -271,7 +271,7 @@ test('a file handed over while storage can’t be read says so, and Retry opens 
   click(button('Retry'))
   await vi.waitFor(() => expect(url()).toMatch(/^\/editor\/\?doc=./), { timeout: 10_000 })
   await nextTick()
-  expect(error()).toBe('')
+  expect(error()).toBe('Saved')
   expect(findAll(root, node => node['aria-label'] === 'Design title')[0]).toMatchObject({ value: 'Poster', disabled: false })
 })
 
@@ -1168,4 +1168,63 @@ test('Retry announces a repeated text tool error', async () => {
   click(button('Retry'))
   await nextTick()
   expect(liveMessage(root, 'Couldn’t switch to the Text tool.') === first).toBe(false)
+})
+
+test('panel input cannot erase imported path lettering when its font is unavailable', async () => {
+  const { editor, page, root, button, error } = await mountWithText()
+  const layer = editor.graph.createNode('TEXT', page.id, { name: 'Badge', text: 'A', fontFamily: 'Unavailable' })
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  const origin = { x: 0, y: 0 }
+  const textPathData = {
+    network: {
+      vertices: [origin, { x: 100, y: 0 }], regions: [],
+      segments: [{ start: 0, end: 1, tangentStart: origin, tangentEnd: origin }],
+    },
+    normalizedSize: { x: 100, y: 1 }, forward: true, tValue: 0,
+  }
+  const derivedTextGlyphs = [{ x: 0, y: 0, fontSize: 12, commandsBlob: new Uint8Array([1, 2]) }]
+  // The layer can change before Vue replaces the previous field.
+  editor.graph.updateNode(layer.id, { textPathData, derivedTextGlyphs })
+  ;(field.onInput as (event: object) => void)({ target: { value: 'B', selectionStart: 1 } })
+  await nextTick()
+  expect(layer).toMatchObject({ text: 'A', textPathData, derivedTextGlyphs })
+  expect(findAll(root, node => node.tag === 'textarea')).toHaveLength(0)
+  click(button('Edit on canvas'))
+  await nextTick()
+  expect(error()).toContain('original font')
+  expect(editor.state.editingTextId).toBeNull()
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test.each([
+  { action: 'insert', before: 'A\nBold', after: 'A!\nNew\nBold', caret: 6 },
+  { action: 'delete', before: 'A!\nNew\nBold', after: 'A\nBold', caret: 1 },
+  { action: 'replace', before: 'A\nBold', after: 'A\nStrong', caret: 8 },
+  { action: 'repeat a letter before a styled one', before: 'ABold', after: 'ABBold', caret: 2 },
+])('panel edits keep formatting through save and undo when you $action', async ({ before, after, caret }) => {
+  const { editor, page, root, button } = await mountWithText()
+  const formatting = (text: string) => {
+    const word = text.endsWith('Bold') ? 'Bold' : 'Strong'
+    return {
+      text,
+      styleRuns: [{ start: text.indexOf(word), length: word.length, style: { fontWeight: 700 } }],
+      textParagraphs: text.split('\n').map(line => line.endsWith(word)
+        ? { listType: 'ORDERED' as const, indentation: 1 }
+        : { listType: 'NONE' as const, indentation: 0 }),
+    }
+  }
+  const layer = editor.graph.createNode('TEXT', page.id, formatting(before))
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  ;(field.onInput as (event: object) => void)({ target: { value: after, selectionStart: caret } })
+  expect(layer).toMatchObject(formatting(after))
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+  expect(reopened.graph.getNode(layer.id)).toMatchObject(formatting(after))
+  editor.undoAction()
+  expect(layer).toMatchObject(formatting(before))
 })

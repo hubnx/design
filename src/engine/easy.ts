@@ -1,7 +1,7 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
-import { HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import { DEFAULT_FONT_FAMILY, HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
 import { createSceneGeometry, pressesTinyLayer, rotationHandleLayout, selectionBounds, selectionHandleRect, transformZoneAt } from '@open-pencil/core/geometry'
-import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
+import { collectNodeFontFaces, fontManager, nearestFamilyFace, runsAfterTyping, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToFill, colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
@@ -9,6 +9,7 @@ import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
+import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
@@ -20,6 +21,30 @@ export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
 export function isLocked(editor: Editor, id: string) {
   return Boolean(editor.graph.closest(id, node => node.locked))
+}
+
+/** The field reports the whole value. Give the canvas typing helpers the range that changed. */
+export function fieldTextChanges(node: SceneNode, text: string, caret = text.length) {
+  const { text: before, styleRuns, textParagraphs } = node
+  if (!styleRuns.length && !textParagraphs.length) return { text }
+
+  // The text after the caret stayed put. Reserve it first so typing another copy of
+  // the next letter doesn't move the original letter's formatting onto the copy.
+  let start = 0
+  const tail = text.length - caret
+  const limit = Math.min(before.length, text.length) - tail
+  while (start < limit && before[start] === text[start]) start++
+  let end = before.length
+  let insertedEnd = text.length
+  while (end > start && insertedEnd > start && before[end - 1] === text[insertedEnd - 1]) {
+    end--
+    insertedEnd--
+  }
+  return {
+    text,
+    styleRuns: runsAfterTyping(styleRuns, before.length, start, end, insertedEnd - start),
+    textParagraphs: paragraphStylesAfterEdit(textParagraphs, before, start, end, text.slice(start, insertedEnd)),
+  }
 }
 
 // The keys that change, move or remove what is selected: the engine reads no lock for them.

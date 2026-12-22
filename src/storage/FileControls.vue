@@ -8,8 +8,13 @@ const emit = defineEmits<{ announce: [message: string] }>()
 const saveLabels = { saving: 'Saving…', saved: 'Saved', unsaved: 'Unsaved changes', idle: '', error: '' }
 watch(() => {
   const { status, saveError, openError, exportErrors, notice } = props.storage.state
-  return [saveLabels[status], saveError, openError, exportErrors.map(e => e.message).join(' '), notice]
-}, message => emit('announce', message.filter(Boolean).join(' ')))
+  return [status === 'error' ? saveError : saveLabels[status], openError, notice, ...exportErrors]
+}, (current, previous) => {
+  // A retried export has a fresh error even when its message is the same.
+  const seen = new Set(previous)
+  const added = current.filter(item => item && !seen.has(item))
+  if (added.length) emit('announce', added.map(item => typeof item === 'string' ? item : item?.message).join(' '))
+})
 
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 

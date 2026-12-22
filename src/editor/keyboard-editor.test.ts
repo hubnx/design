@@ -90,8 +90,8 @@ test('Tab follows the header, skipping disabled history buttons until an editabl
     return header.filter(node => ['a', 'button', 'input'].includes(String(node.tag)) &&
       !node.disabled && node.hidden == null).map(name)
   }
-  const file = ['Design title', 'Open', 'Save as file', 'Download']
-  expect(tabOrder()).toEqual(['hubnx Design', ...file])
+  const beforeHistory = ['hubnx Design', 'Design title', 'Open', 'Save as file', 'Easy', 'Designer']
+  expect(tabOrder()).toEqual([...beforeHistory, 'Download'])
   await press('Text')
   const headline = byTag('textarea').find(field => field.value === 'Bake Sale')!
   expect(text(headline.parent as Element)).toContain('Headline')
@@ -99,12 +99,12 @@ test('Tab follows the header, skipping disabled history buttons until an editabl
   typeIn(headline, 'Sunday market')
   await nextTick()
   expect(layer.text).toBe('Sunday market')
-  expect(tabOrder()).toEqual(['hubnx Design', 'Undo Edit text', ...file])
+  expect(tabOrder()).toEqual([...beforeHistory, 'Undo Edit text', 'Download'])
   expect(text(live()[0])).toContain('Unsaved changes')
   vi.stubGlobal('document', { activeElement: button('Undo Edit text') })
   await press('Undo Edit text')
   expect(button('Redo Edit text').focus).toHaveBeenCalledOnce()
-  expect(tabOrder()).toEqual(['hubnx Design', 'Redo Edit text', ...file])
+  expect(tabOrder()).toEqual([...beforeHistory, 'Redo Edit text', 'Download'])
   expect(headline.value).toBe('Bake Sale')
 })
 
