@@ -232,6 +232,7 @@ test('a file saved before the notice shows doesn’t answer it, and it saves not
   stubLocalStorage()
   const { app, state, button, text } = mountNotice(null)
   state.filesSaved++
+  await nextTick()
   state.persistent = false
   await nextTick()
   expect(text()).toContain('Keep a copy as a file')
