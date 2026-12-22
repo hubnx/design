@@ -3,7 +3,7 @@ import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { createDesignEditor, openFigBytes, serializeDocument } from './index.ts'
-import { addPicture, easySelection, layerKeys, localFonts, placeAt, skipLocked } from './easy.ts'
+import { addPicture, easySelection, hiddenToolKeys, layerKeys, localFonts, placeAt, skipLocked, startingStyle } from './easy.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -214,6 +214,33 @@ test('a picture added over a design goes on top of it, outside its layout', asyn
   expect(card).toMatchObject({ x: 0, y: 0, width: 600, height: 400 })
   graph.updateNode(design.id, { locked: true })
   expect(placeAt(editor, { x: 400, y: 300 })).toEqual({ x: 400, y: 300, parentId: page.id, layoutPositioning: 'AUTO' })
+})
+
+test('words start large enough to read, black or white by what is painted behind them', () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const at = { x: 50, y: 50 }
+  expect(startingStyle(editor, page.id, at)).toEqual({})
+  const design = graph.createNode('FRAME', page.id, { width: 1080, height: 1920, fills: [colorToFill('#101820')] })
+  const colour = () => startingStyle(editor, design.id, at).fills?.[0]?.color
+  const [black, white] = [{ r: 0, g: 0, b: 0, a: 1 }, { r: 1, g: 1, b: 1, a: 1 }]
+  expect(startingStyle(editor, design.id, at).fontSize).toBe(60)
+  expect(colour()).toEqual(white)
+  const card = graph.createNode('RECTANGLE', design.id, { width: 100, height: 100, fills: [{ ...gradient, opacity: 1, gradientStops: [
+    { position: 0, color: colorToFill('#ffffff').color }, { position: 1, color: colorToFill('#ffd9a0').color }] }] })
+  graph.createNode('TEXT', design.id, { text: 'Bake sale', width: 100, height: 100, fills: [colorToFill('#101820')] })
+  expect(colour()).toEqual(black)
+  graph.updateNode(card.id, { fills: [{ ...colorToFill('#ffffff'), opacity: 0.2 }] })
+  expect(colour()).toEqual(white)
+  graph.updateNode(card.id, { fills: [stillFramePaint('photo')] })
+  expect(colour()).toBeUndefined()
+  graph.updateNode(design.id, { width: 90, height: 90 })
+  expect(startingStyle(editor, design.id, at).fontSize).toBe(12)
+})
+
+test('the keys Easy view holds back are those of tools it does not show', () => {
+  expect(hiddenToolKeys).toEqual(expect.arrayContaining(['R', 'O', 'F', 'P', 'Shift+P', 'C', 'I']))
+  for (const key of ['V', 'H', 'T']) expect(hiddenToolKeys).not.toContain(key)
 })
 
 test.each(['picture', 'replacement', 'font'])('a %s chosen while the design is being saved goes in once that is done', async (what) => {

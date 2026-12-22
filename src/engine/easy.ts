@@ -1,10 +1,11 @@
-import type { Editor } from '@open-pencil/core'
+import { TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
 import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
-import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { colorToHex, colorToSRGBHex, convertColor, parseColor } from '@open-pencil/scene-graph/color'
+import type { Color, Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
+import { isPointInNode } from '@open-pencil/scene-graph/hit-test'
 import { imageHeader } from '@open-pencil/scene-graph/images'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
@@ -25,6 +26,10 @@ export const layerKeys = [
     .filter(id => /^selection\.(?!select|toggleLock|goTo)/.test(id)).flatMap(id => editorCommandShortcuts(id)),
   ...['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'Delete', 'Alt+Delete'] as const,
 ]
+
+/** Keys of the tools Easy view doesn't show: a stray one would make the next click draw into the design. */
+export const hiddenToolKeys = (Object.keys(TOOL_SHORTCUTS) as (keyof typeof TOOL_SHORTCUTS)[])
+  .filter(key => !['SELECT', 'HAND', 'TEXT'].includes(TOOL_SHORTCUTS[key]))
 
 /** Leaves the locked layers out of a selection before a key changes it. True when it held nothing else. */
 export function skipLocked(editor: Editor) {
@@ -74,6 +79,33 @@ export function placeAt(editor: Editor, point: { x: number; y: number }, added: 
   if (!design || !toDesign) return { ...point, parentId: page, layoutPositioning: 'AUTO' as const }
   const layoutPositioning = design.layoutMode === 'NONE' ? 'AUTO' as const : 'ABSOLUTE' as const
   return { ...Matrix.mapPoint(toDesign, point), parentId: design.id, layoutPositioning }
+}
+
+/** The colour a person sees at a point of the page in a layer and what it holds, looking through words. Null for a picture, whose colour can't be told. */
+function colourAt(graph: SceneGraph, layer: SceneNode, point: { x: number; y: number }): Pick<Color, 'r' | 'g' | 'b'> | null | undefined {
+  if (!layer.visible || layer.opacity <= 0.5 || layer.type === 'TEXT' || !isPointInNode(graph, layer.id, point.x, point.y)) return
+  for (const child of graph.getChildren(layer.id).toReversed()) {
+    const colour = colourAt(graph, child, point)
+    if (colour !== undefined) return colour
+  }
+  const paint = seenFills(graph, layer).at(-1)
+  if (!paint) return
+  if (paint.type !== 'SOLID' && !isGradientFill(paint.type)) return null
+  const colours = (paint.type === 'SOLID' ? [paint.color] : (paint.gradientStops ?? []).map(stop => stop.color))
+    .filter(({ a }) => a * paint.opacity > 0.5)
+  const mean = (part: 'r' | 'g' | 'b') => colours.reduce((sum, colour) => sum + colour[part], 0) / colours.length
+  if (colours.length) return { r: mean('r'), g: mean('g'), b: mean('b') }
+}
+
+/** How words added to a design start: large enough to be read with all of it in view, and black or white by what is behind them. */
+export function startingStyle({ graph }: Editor, parentId: string, point: { x: number; y: number }): Partial<SceneNode> {
+  const design = graph.getNode(parentId)
+  if (design?.type !== 'FRAME') return {}
+  const behind = colourAt(graph, design, point)
+  return {
+    fontSize: Math.max(12, Math.round(Math.min(design.width, design.height) / 18)),
+    ...behind && { fills: [{ type: 'SOLID', color: readableForeground(behind), opacity: 1, visible: true }] },
+  }
 }
 
 /** Resolves once the design may change: a save, or a file being opened, holds it still for a moment. */

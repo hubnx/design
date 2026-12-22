@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { easySelection, isLocked, placeAt, viewportCentre } from '../engine/easy.ts'
+import { easySelection, isLocked, placeAt, startingStyle, viewportCentre } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
@@ -40,7 +40,7 @@ function closePanel() {
   panelError.value = null
 }
 
-function addText(action: ToolAction) {
+function addText(action: ToolAction, clicked?: { x: number; y: number }) {
   panelError.value = null
   try {
     if (action === 'toggle') {
@@ -49,10 +49,14 @@ function addText(action: ToolAction) {
     }
     editor.commitTextEdit()
     editor.setTool('SELECT')
-    const { x, y, parentId, layoutPositioning } = placeAt(editor, viewportCentre(editor))
+    const point = clicked ?? viewportCentre(editor)
+    const { x, y, parentId, layoutPositioning } = placeAt(editor, point)
+    const style = startingStyle(editor, parentId, point)
+    // The line's middle, about 0.6 of its size down, comes where the person pointed.
+    const top = y - 0.6 * (style.fontSize ?? 0)
     const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
-      const id = editor.createShape('TEXT', x, y, 0, 0, parentId)
-      editor.updateNodeWithUndo(id, { x, y, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning })
+      const id = editor.createShape('TEXT', x, top, 0, 0, parentId)
+      editor.updateNodeWithUndo(id, { x, y: top, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning, ...style })
       editor.select([id])
       return id
     })
@@ -64,7 +68,7 @@ function addText(action: ToolAction) {
 }
 
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
-defineExpose({ editText })
+defineExpose({ editText, addText })
 
 function runBarAction(request: BarAction) {
   const { action } = request

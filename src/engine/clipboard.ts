@@ -3,7 +3,7 @@ import type { Editor } from '@open-pencil/core'
 import { prefetchFigmaSchema } from '@open-pencil/core/clipboard'
 import { layoutAuthoredNodes } from '@open-pencil/core/layout'
 import { classifyOpenFile } from '../open-formats.ts'
-import { addPicture, placeAt, skipLocked, untilEditable, viewportCentre } from './easy.ts'
+import { addPicture, placeAt, skipLocked, startingStyle, untilEditable, viewportCentre } from './easy.ts'
 
 type Point = { x: number; y: number }
 /** What another program put on the clipboard. */
@@ -47,7 +47,7 @@ export function createLayerClipboard(editor: Editor) {
    * The engine lays what comes from elsewhere on the page, beside the design, or in the flow of its layers. This puts it
    * on top of the design at a point, in the Undo step the engine records for it.
    */
-  async function onTop(label: string, point: Point, add: () => Promise<unknown>, adjust?: (id: string) => void) {
+  async function onTop(label: string, point: Point, add: () => Promise<unknown>, adjust?: (id: string, point: Point) => void) {
     const { graph } = editor
     editor.select([])
     const stop = editor.onEditorEvent('history:changed', (change, step) => {
@@ -59,7 +59,7 @@ export function createLayerClipboard(editor: Editor) {
         for (const id of added) {
           if (parentId !== editor.state.currentPageId) graph.reparentNode(id, parentId)
           graph.updateNode(id, { layoutPositioning })
-          adjust?.(id)
+          adjust?.(id, point)
         }
         editor.select([...added])
       })
@@ -68,14 +68,14 @@ export function createLayerClipboard(editor: Editor) {
     editor.requestRender()
   }
 
-  /** Large enough to be read with the whole design in view, and not wider than it. */
-  function fitText(id: string) {
+  /** Pasted words start as added ones do, and no wider than the design. */
+  function fitText(id: string, point: Point) {
     const { graph } = editor
     const text = graph.getNode(id)!
     const design = graph.getNode(text.parentId!)!
     if (design.id === editor.state.currentPageId) return
     const middle = { x: text.x + text.width / 2, y: text.y + text.height / 2 }
-    graph.updateNode(id, { fontSize: Math.max(12, Math.round(Math.min(design.width, design.height) / 18)) })
+    graph.updateNode(id, startingStyle(editor, design.id, point))
     layoutAuthoredNodes(graph, [id])
     if (text.width > design.width * 0.9) {
       middle.x = design.width / 2

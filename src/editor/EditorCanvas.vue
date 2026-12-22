@@ -3,14 +3,17 @@
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { combineAsVariants } from '../engine/designer.ts'
-import { isLocked, layerKeys, skipLocked } from '../engine/easy.ts'
+import { hiddenToolKeys, isLocked, layerKeys, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, switchFocus } from './focus.ts'
 import type { EditorView } from './view.ts'
 
-const props = defineProps<{ dialogOpen: boolean; editable: boolean; view: EditorView; editText: (id: string) => void }>()
+const props = defineProps<{
+  dialogOpen: boolean; editable: boolean; view: EditorView
+  editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
+}>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
@@ -34,6 +37,7 @@ useEditorKeyboard({
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
     { id: 'skip-locked', keys: layerKeys, run: () => skipLocked(editor) },
     { id: 'open-layer', keys: 'Enter', run: openLayer },
+    { id: 'hidden-tools', keys: hiddenToolKeys, run: () => props.view === 'easy' ? undefined : false },
     { id: 'settings', keys: ['F6', 'Shift+F6'], global: true, run: () => switchFocus(editor) },
     { id: 'page-before', keys: 'PageUp', view: true, run: () => turnPage(-1) },
     { id: 'page-after', keys: 'PageDown', view: true, run: () => turnPage(1) },
@@ -68,7 +72,7 @@ onMounted(() => {
   if (!stage.value) return
   const enabled = () => props.editable && !props.dialogOpen
   stops.push(
-    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText }),
+    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),
     installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
   )
 })
