@@ -27,7 +27,7 @@ vi.mock('../../src/engine/index.ts', async () => {
 // Vue can mount the shell without a browser. Keep the canvas events and a small tree, so the alert's text can be read.
 type Element = { [key: string]: unknown }
 export function mountEditor(search: string) {
-  vi.stubGlobal('window', { location: { search } })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search } }))
   const canvas: Element = { children: [] }
   let alert: Element | undefined
   const kids = (element: Element) => (element.children ??= []) as Element[]

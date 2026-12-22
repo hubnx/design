@@ -6,6 +6,7 @@ import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
+import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
 import DesignerControls from './DesignerControls.vue'
@@ -234,5 +235,6 @@ async function openTemplate(id: string) {
       :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight"
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
+  <ClearingNotice :storage="storage" />
   <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>
 </template>

@@ -126,7 +126,7 @@ function click(button: Node, detail = 0) {
 function mount(search: string) {
   let url = '/editor/' + search
   const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
-  vi.stubGlobal('window', { location: { search, pathname: '/editor/' }, history })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search, pathname: '/editor/' }, history }))
   const root: Node = { tag: 'root', children: [] }
   let canvas: Node | undefined
   const noop = () => {}

@@ -19,6 +19,10 @@ export interface AutosaveState {
   exportErrors: { id: number; message: string }[]
   id: string | null; title: string; job: Job['slug'] | null
   status: SaveStatus; notice: string | null
+  /** Whether the browser promised to keep our storage. Null until the first save has asked. */
+  persistent: boolean | null
+  /** How many files this editor has written. */
+  filesSaved: number
 }
 export interface AutosaveOptions {
   store?: BrowserStore; initialTitle?: string; initialJob?: Job['slug'] | null; createId?: () => string
@@ -49,7 +53,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
 
   const state = reactive<AutosaveState>({
     phase: 'loading', id: null, title: initialTitle, job: options.initialJob ?? null,
-    loadError: null, saveError: null, openError: null, exportErrors: [], status: 'idle', notice: null,
+    loadError: null, saveError: null, openError: null, exportErrors: [], status: 'idle', notice: null, persistent: null, filesSaved: 0,
   })
 
   let revision = 0, titleVersion = 0, savedTitleVersion = 0
@@ -109,12 +113,14 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   async function requestPersistence() {
     if (persistenceRequested) return
     persistenceRequested = true
+    let kept = false
     try {
       const storage = globalThis.navigator?.storage
-      if (storage?.persist) console.info('design.storage.persist', await storage.persist())
+      if (storage?.persist) console.info('design.storage.persist', kept = await storage.persist())
     } catch (error) {
       console.error('design.storage.persist_failed', error)
     }
+    state.persistent = kept
   }
 
   function saveFailed(error: unknown) {
@@ -370,6 +376,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
           triggerBrowserDownload(bytes, 'application/octet-stream', suggestedName)
         }
         forgetExports(({ graph }, id) => graph === item.graph && id <= known)
+        state.filesSaved++
         return true
       } catch (error) {
         return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
