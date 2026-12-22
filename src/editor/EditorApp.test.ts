@@ -405,8 +405,9 @@ async function mountWithText(search = '') {
   ready()
   const button = (label: string) => findAll(root, node => node.tag === 'button' &&
     (textContent(node).trim() === label || String(node['aria-label']).startsWith(label)))[0]!
-  const ignore = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.ignore!
-  return { editor, page, root, button, ignore, error }
+  const { ignore, shortcuts } = vi.mocked(useEditorKeyboard).mock.lastCall![0]!
+  const key = (id: string) => shortcuts!.find(shortcut => shortcut.id === id)!.run({} as KeyboardEvent)
+  return { editor, page, root, button, ignore: ignore!, key, error }
 }
 
 test('Undo and Redo follow typing, undo, redo and new typing within one text session', async () => {
@@ -451,17 +452,52 @@ test('keyboard Add text starts typing at the centre of the panned and zoomed vie
   expect(editor.graph.getChildren(editor.state.currentPageId)).toHaveLength(0)
 })
 
-test('Enter respects text and ancestor locks', async () => {
-  const { editor, page, ignore } = await mountWithText()
+test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {
+  const { editor, page, key } = await mountWithText()
   const group = editor.graph.createNode('GROUP', page.id, { locked: true })
   const text = editor.graph.createNode('TEXT', group.id)
   editor.select([text.id])
-  const enter = { key: 'Enter' } as KeyboardEvent
-  expect(ignore(enter)).toBe(true)
+  expect(key('open-layer')).toBeUndefined()
   editor.graph.updateNode(group.id, { locked: false })
-  expect(ignore(enter)).toBe(false)
+  expect(key('open-layer')).toBe(false)
   editor.graph.updateNode(text.id, { locked: true })
-  expect(ignore(enter)).toBe(true)
+  expect(key('open-layer')).toBeUndefined()
+  const focus = vi.fn()
+  vi.stubGlobal('document', { querySelector: (selector: string) => (selector.startsWith('.easy-selection-bar') ? { focus } : null) })
+  editor.select([editor.graph.createNode('RECTANGLE', page.id).id])
+  expect(key('open-layer')).toBeUndefined()
+  expect(focus).toHaveBeenCalledTimes(1)
+})
+
+test('Enter opens onto layers that can be edited: hidden and locked ones stay closed', async () => {
+  const { editor, page, key } = await mountWithText()
+  const [first, second, locked] = [{}, {}, { locked: true }].map(changes => editor.graph.createNode('FRAME', page.id, changes))
+  const child = (parent: string, changes = {}) => editor.graph.createNode('RECTANGLE', parent, changes).id
+  const [one, two] = [child(first!.id), child(second!.id)]
+  child(first!.id, { locked: true })
+  child(second!.id, { visible: false })
+  child(locked!.id)
+  editor.select([first!.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([one])
+  editor.select([first!.id, second!.id, locked!.id])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([one, two])
+  editor.select([])
+  key('open-layer')
+  expect([...editor.state.selectedIds]).toEqual([second!.id])
+})
+
+test('arrows and keys that change a layer pass a locked one by', async () => {
+  const { editor, page, ignore, key } = await mountWithText()
+  const layer = editor.graph.createNode('RECTANGLE', page.id, { locked: true })
+  const arrow = { key: 'ArrowLeft' } as KeyboardEvent
+  editor.select([layer.id])
+  expect(ignore(arrow)).toBe(true)
+  expect(key('skip-locked')).toBe(true)
+  editor.graph.updateNode(layer.id, { locked: false })
+  expect(ignore(arrow)).toBe(false)
+  expect(key('skip-locked')).toBe(false)
 })
 
 test('Tab enters the controls from the page and keeps sibling navigation on the canvas', async () => {
@@ -473,16 +509,16 @@ test('Tab enters the controls from the page and keeps sibling navigation on the 
 })
 
 test('the canvas takes focus, Tab leaves it when nothing is selected and Enter opens one layer at a time', async () => {
-  const { editor, page, root, ignore } = await mountWithText()
-  expect(findAll(root, node => node.tag === 'canvas-surface')[0]?.tabindex).toBe('0')
+  const { editor, page, root, ignore, key } = await mountWithText()
+  const canvas = findAll(root, node => node.tag === 'canvas-surface')[0]!
+  expect(canvas.tabindex).toBe('0')
+  expect(textContent(findAll(root, node => node.id === canvas['aria-describedby'])[0])).toContain('F6 goes to its settings')
   const tab = () => ignore({ key: 'Tab', target: { tagName: 'CANVAS' } } as unknown as KeyboardEvent)
   expect(tab()).toBe(true)
   const group = editor.graph.createNode('FRAME', page.id)
   const under = editor.graph.createNode('RECTANGLE', group.id)
   const over = editor.graph.createNode('RECTANGLE', group.id)
-  const options = vi.mocked(useEditorKeyboard).mock.lastCall![0]!
-  const enter = options.shortcuts!.find(shortcut => shortcut.id === 'open-layer')!
-  const press = () => enter.run({} as KeyboardEvent)
+  const press = () => key('open-layer')
   press()
   expect([...editor.state.selectedIds]).toEqual([group.id])
   expect(tab()).toBe(false)
@@ -490,7 +526,6 @@ test('the canvas takes focus, Tab leaves it when nothing is selected and Enter o
   expect([...editor.state.selectedIds]).toEqual([over.id])
   editor.selectNextSibling()
   expect([...editor.state.selectedIds]).toEqual([under.id])
-  expect(press()).toBe(false)
 })
 
 test('a slow upload shows Cancel, then progress at five seconds, and Cancel stops it', async () => {
@@ -520,11 +555,26 @@ test('a slow upload shows Cancel, then progress at five seconds, and Cancel stop
   expect(bar()).toHaveLength(0)
 })
 
-test('Escape inside a tool panel bypasses canvas deselection', async () => {
+test('Escape inside a tool panel or the selection bar bypasses canvas deselection', async () => {
   const { ignore } = await mountWithText()
-  const target = { closest: (selector: string) => selector === '.easy-panel' }
-  expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
+  for (const place of ['.easy-panel', '.easy-selection-bar']) {
+    const target = { closest: (selector: string) => selector.split(', ').includes(place) }
+    expect(ignore({ key: 'Escape', target } as unknown as KeyboardEvent)).toBe(true)
+  }
   expect(ignore({ key: 'Escape' } as KeyboardEvent)).toBe(false)
+})
+
+test('the selection bar says when the selected layer is locked, whatever its kind', async () => {
+  const { editor, page, root } = await mountWithText()
+  const bar = () => textContent(findAll(root, node => node.class === 'easy-selection-bar')[0])
+  for (const type of ['RECTANGLE', 'TEXT'] as const) {
+    const layer = editor.graph.createNode(type, page.id, { name: type, locked: true })
+    editor.select([layer.id])
+    selectedNode.value = layer
+    selectedCount.value = 1
+    await nextTick()
+    expect(bar()).toMatch(new RegExp(`${type}\\s*Locked`))
+  }
 })
 
 test('a click on text edits nothing while the saved design is loading', async () => {
