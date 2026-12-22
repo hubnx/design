@@ -448,7 +448,7 @@ describe('loss-proof saving, Open and Save as file', () => {
     }
     expect(await controller.saveAsFile()).toBe(false)
     expect(serializeSpy).not.toHaveBeenCalled()
-    expect(controller.state.exportErrors).toEqual([])
+    expect(controller.state).toMatchObject({ exportErrors: [], filesSaved: 1 })
 
     // Fallback when showSaveFilePicker is absent: downloads via link.
     delete (win as unknown as Window).showSaveFilePicker
@@ -460,6 +460,7 @@ describe('loss-proof saving, Open and Save as file', () => {
     expect(createUrl).toHaveBeenCalledTimes(1)
     expect(link.download).toBe('My Poster.fig')
     expect(link.click).toHaveBeenCalledTimes(1)
+    expect(controller.state.filesSaved).toBe(2)
 
     controller.dispose()
   })
@@ -1189,8 +1190,10 @@ test('Retry of a failed export writes the open design as it is now', async () =>
   window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: async () => {} }) })
   write.mockRejectedValueOnce(new Error('Disk full'))
   expect(await controller.saveAsFile()).toBe(false)
+  expect(controller.state.filesSaved).toBe(0)
   editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Added since' })
   expect(await controller.retryExport(controller.state.exportErrors[0]!.id)).toBe(true)
+  expect(controller.state.filesSaved).toBe(1)
   const exported = makeEditor()
   await engine.openFigBytes(exported, write.mock.calls.at(-1)![0])
   expect([...exported.graph.nodes.values()].some(node => node.text === 'Added since')).toBe(true)

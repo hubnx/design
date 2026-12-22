@@ -59,14 +59,16 @@ function mountPart(part: Component, props: Record<string, unknown>) {
   })
   const app = renderer.createApp(part, props)
   app.mount(root)
+  const fire = <T extends object>(type: string, event: T) => {
+    for (const fn of listeners.get(type) ?? []) fn(event as unknown as Event)
+    return event
+  }
   return {
     app,
     root,
-    keydown(init: Partial<KeyboardEvent>) {
-      const event = { key: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, preventDefault: vi.fn(), ...init }
-      for (const fn of listeners.get('keydown') ?? []) fn(event as unknown as Event)
-      return event
-    },
+    fire,
+    keydown: (init: Partial<KeyboardEvent>) =>
+      fire('keydown', { key: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, preventDefault: vi.fn(), ...init }),
     keydownCount: () => listeners.get('keydown')?.size ?? 0,
   }
 }
@@ -80,7 +82,7 @@ afterEach(() => {
 
 test('FileControls edits the title, shows status and errors with Retry, opens/saves files and handles Ctrl/Cmd+S', async () => {
   const state = reactive<AutosaveState>({
-    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, openError: null, exportErrors: [], persistent: null,
+    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer', status: 'saved', notice: null, openError: null, exportErrors: [], persistent: null, filesSaved: 0,
   })
   const storage = {
     state,
@@ -172,7 +174,7 @@ test.each([
   { phase: 'ready', canvasReady: true, enabled: ['Design title', 'file', 'Open', 'Save as file'] },
 ] as const)('$phase with the canvas ready $canvasReady offers $enabled', ({ phase, canvasReady, enabled }) => {
   const state = reactive<AutosaveState>({
-    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, openError: null, exportErrors: [], persistent: null,
+    phase, loadError: null, saveError: null, id: null, title: 'Untitled', job: null, status: 'idle', notice: null, openError: null, exportErrors: [], persistent: null, filesSaved: 0,
   })
   const { app, root } = mountControls({ state } as AutosaveController, canvasReady)
   const controls = findAll(root, (n) => n.tag === 'button' || n.tag === 'input').filter((n) => !n.disabled)
@@ -181,14 +183,16 @@ test.each([
   app.unmount()
 })
 
-function mountNotice(persistent: boolean | null, saveAsFile = async () => true) {
-  const state = reactive({ persistent })
-  const { app, root } = mountPart(ClearingNotice, { storage: { state, saveAsFile } })
+function mountNotice(persistent: boolean | null) {
+  const state = reactive({ persistent, phase: 'ready', filesSaved: 0 })
+  const saveAsFile = vi.fn()
+  const { app, root, fire } = mountPart(ClearingNotice, { storage: { state, saveAsFile } })
   const press = async (label: string) => {
     ;(findAll(root, (n) => n.tag === 'button' && textContent(n) === label)[0]!.onClick as () => void)()
     await vi.waitFor(async () => { await nextTick() })
   }
-  return { app, state, press, text: () => textContent(root) }
+  const button = (label: string) => findAll(root, (n) => n.tag === 'button' && textContent(n) === label)[0]!
+  return { app, state, saveAsFile, press, button, fire, text: () => textContent(root) }
 }
 
 function stubLocalStorage() {
@@ -209,19 +213,46 @@ test('the first save says a browser can clear designs, unless this one promised 
   app.unmount()
 })
 
-test('the notice stays until it is dismissed or a file is saved, then never comes back', async () => {
+test('the notice stays until it is dismissed or a file is saved from anywhere, then never comes back', async () => {
   stubLocalStorage()
-  const saveAsFile = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-  const first = mountNotice(false, saveAsFile)
+  const first = mountNotice(false)
   await first.press('Save as file')
-  expect(saveAsFile).toHaveBeenCalledTimes(1)
+  expect(first.saveAsFile).toHaveBeenCalledTimes(1)
   expect(first.text()).not.toBe('')
-  await first.press('Save as file')
+  first.state.filesSaved++
+  await nextTick()
   expect(first.text()).toBe('')
   first.app.unmount()
   const later = mountNotice(false)
   expect(later.text()).toBe('')
   later.app.unmount()
+})
+
+test('a file saved before the notice shows doesn’t answer it, and it saves nothing while another design opens', async () => {
+  stubLocalStorage()
+  const { app, state, button, text } = mountNotice(null)
+  state.filesSaved++
+  state.persistent = false
+  await nextTick()
+  expect(text()).toContain('Keep a copy as a file')
+  expect(button('Save as file').disabled).toBe(false)
+  state.phase = 'loading'
+  await nextTick()
+  expect(button('Save as file').disabled).toBe(true)
+  app.unmount()
+})
+
+test('an answer in one tab takes the notice away in the others', async () => {
+  stubLocalStorage()
+  const { app, fire, text } = mountNotice(false)
+  localStorage.setItem('design.storage.clearing-told', 'yes')
+  fire('storage', { key: 'another' })
+  await nextTick()
+  expect(text()).not.toBe('')
+  fire('storage', { key: 'design.storage.clearing-told' })
+  await nextTick()
+  expect(text()).toBe('')
+  app.unmount()
 })
 
 test('blocked browser settings still show the notice and let it go', async () => {
