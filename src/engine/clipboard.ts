@@ -31,8 +31,10 @@ export const readyToCopy = () => prefetchFigmaSchema().catch(error => console.er
 
 /** Office programs and spreadsheets add a picture of the words they copy; a copied picture brings its address or its file's name at most. */
 function meansWords(html: string, text: string, files: File[]) {
-  if (!text.trim() || files.some(({ name }) => name === text.trim())) return false
-  return !html || Boolean(html.replace(/<(style|script|title)\b[\s\S]*?<\/\1>|<!--[\s\S]*?-->|<[^>]*>|&nbsp;/gi, '').trim())
+  const words = text.trim()
+  if (!words || files.some(({ name }) => name === words)) return false
+  if (!html) return !/^(https?|file|data|blob):\S+$/i.test(words)
+  return Boolean(html.replace(/<(style|script|title)\b[\s\S]*?<\/\1>|<!--[\s\S]*?-->|<[^>]*>|&nbsp;/gi, '').trim())
 }
 
 export function createLayerClipboard(editor: Editor) {
@@ -40,6 +42,7 @@ export function createLayerClipboard(editor: Editor) {
   let last: { id: string; graph: Editor['graph']; copied: ReturnType<Editor['prepareCopy']> } | undefined
 
   function copy(): Taken | null {
+    editor.flushNudge() // else a nudge just before it would be recorded after the cut or the paste
     const layers = editor.getSelectedNodes()
     if (!layers.length) return null
     const id = crypto.randomUUID()
@@ -193,6 +196,7 @@ export function createLayerClipboard(editor: Editor) {
     if (!(await stays())) return true
     if (snapshot && own!.graph === graph) {
       // In the design it was copied from it goes back where it came from, or into the frame that is selected, as in Figma.
+      editor.flushNudge()
       await editor.pasteSnapshot(snapshot)
       return true
     }

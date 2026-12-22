@@ -74,6 +74,35 @@ test('a copied layer pastes beside itself at once, also where the browser refuse
   expect(tellLast()).toBe('')
 })
 
+test('where the browser refuses the full copy, a cut says that only this tab has the layers', async () => {
+  const { editor, words, fire, tellLast } = open({ writes: false })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  editor.select([words.id])
+  fire('cut', clipboard())
+  await settled(() => expect(tellLast()).toBe('Your browser let only this tab keep what you cut. Paste it here, or bring it back with Undo.'))
+  editor.undoAction()
+  expect(editor.graph.getNode(words.id)).toBeDefined()
+})
+
+test('a nudge right before a cut, or between a copy and its paste, is a step of its own before it', async () => {
+  const { editor, graph, frame, fire, steps } = open()
+  const badge = graph.createNode('RECTANGLE', frame.id, { x: 50, y: 60, layoutPositioning: 'ABSOLUTE' })
+  editor.select([badge.id])
+  const data = clipboard()
+  fire('copy', data)
+  editor.nudgeSelected(5, 0)
+  fire('paste', data)
+  await settled(() => expect(steps()).toHaveLength(2))
+  editor.undoAction()
+  expect([frame.childIds.length, graph.getNode(badge.id)!.x]).toEqual([2, 55])
+  editor.select([badge.id])
+  editor.nudgeSelected(5, 0)
+  fire('cut', clipboard())
+  expect(steps()).toHaveLength(3)
+  editor.undoAction()
+  expect(graph.getNode(badge.id)!.x).toBe(60)
+})
+
 test('cut takes the layers off, leaves locked ones, and paste brings them back', async () => {
   const { editor, graph, frame, words, fire } = open()
   const locked = graph.createNode('RECTANGLE', frame.id, { name: 'Locked', locked: true })
@@ -113,6 +142,7 @@ test.each([
   { what: 'a picture', data: () => clipboard([picture], { 'text/plain': 'Cover.png' }), step: 'Add Cover.png', layer: { type: 'RECTANGLE', name: 'Cover', width: 100, height: 50 } },
   { what: 'a picture copied from a web page', data: () => clipboard([picture], { 'text/plain': 'https://example.org/cover.png', 'text/html': '<meta charset="utf-8"><img src="https://example.org/cover.png" alt="Cover">' }),
     step: 'Add Cover.png', layer: { type: 'RECTANGLE', width: 100, height: 50 } },
+  { what: 'a picture that comes with its address alone', data: () => clipboard([picture], { 'text/plain': 'https://example.org/cover.png' }), step: 'Add Cover.png', layer: { type: 'RECTANGLE' } },
 ])('$what from elsewhere lands in the middle on top of the design, as one step that moves nothing else', async ({ data, step, layer }) => {
   const { editor, graph, frame, words, fire, steps } = open()
   const { x, y } = words
@@ -226,6 +256,8 @@ test('a dropped picture lands where it was let go, a .fig opens, and no file mak
   await settled(() => expect(editor.getSelectedNode()).toMatchObject({ parentId: frame.id, x: 150, y: 125 }))
   const fig = new File(['fig'], 'Menu.fig')
   fire('drop', clipboard([fig]), at)
+  fire('drop', clipboard([picture, fig]), at)
+  expect(tellLast()).toBe('Nothing was added or opened. Drop “Menu.fig” on its own to open it.')
   expect(openDesign).toHaveBeenCalledExactlyOnceWith(fig)
   fire('drop', clipboard([new File(['x'], 'Notes.docx')]), at)
   await settled(() => expect(tellLast()).toContain('Couldn’t add “Notes.docx”'))
