@@ -2,19 +2,41 @@ import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { layerDependencies } from '@open-pencil/scene-graph/transfer'
 
+// Pictures an opened file arrived with that no loaded layer shows. The engine writes back records it can't read, and
+// one of those may use the picture in Figma, so none is cut until a layer has shown it.
+const unshown = new WeakMap<SceneGraph, Set<string>>()
+
+function shownPictures(graph: SceneGraph) {
+  return layerDependencies(graph, [...graph.nodes.values()]).images
+}
+
+export function keepUnshownPictures(graph: SceneGraph) {
+  const shown = shownPictures(graph)
+  unshown.set(graph, new Set([...graph.images.keys()].filter(hash => !shown.has(hash))))
+}
+
 // The engine writes every stored picture, so replaced and undone ones are cut from the written file.
 export async function dropUnusedPictures(graph: SceneGraph, fig: Uint8Array): Promise<Uint8Array> {
-  const used = layerDependencies(graph, [...graph.nodes.values()]).images
-  const spare = [...graph.images.keys()].filter(hash => !used.has(hash))
+  const shown = shownPictures(graph)
+  const arrived = unshown.get(graph)
+  for (const hash of shown) arrived?.delete(hash)
+  const spare = [...graph.images.keys()].filter(hash => !shown.has(hash) && !arrived?.has(hash))
   if (!spare.length) return fig
-  // Pages not opened yet exist only in the file, so the written copy says what it really uses.
-  const written = await parseFigFile(fig.slice().buffer, { populate: 'all' })
-  const kept = layerDependencies(written, [...written.nodes.values()]).images
-  return withoutEntries(fig, new Set(spare.filter(hash => !kept.has(hash)).map(hash => `images/${hash}`)))
+  try {
+    // Pages not opened yet exist only in the file, so the written copy, without its pictures, says what it really uses.
+    const layers = withoutEntries(fig, name => name.startsWith('images/'))
+    const kept = shownPictures(await parseFigFile(layers.buffer, { populate: 'all' }))
+    const cut = new Set(spare.filter(hash => !kept.has(hash)).map(hash => `images/${hash}`))
+    return withoutEntries(fig, name => cut.has(name))
+  } catch (error) {
+    // A picture too many is better than a design that can't be saved.
+    console.error('design.pictures.drop_failed', error)
+    return fig
+  }
 }
 
 // ZIP: the files, a directory naming where each starts, then a 22-byte end record (no comment or ZIP64 here).
-function withoutEntries(zip: Uint8Array, names: Set<string>) {
+function withoutEntries(zip: Uint8Array, dropped: (name: string) => boolean) {
   const end = zip.slice(-22)
   const tail = new DataView(end.buffer)
   if (tail.getUint32(0, true) !== 0x06054b50) throw new Error('Unexpected .fig archive')
@@ -33,7 +55,7 @@ function withoutEntries(zip: Uint8Array, names: Set<string>) {
   const records: Uint8Array[] = []
   let offset = 0
   entries.forEach(({ name, start, record }, index) => {
-    if (names.has(name)) return
+    if (dropped(name)) return
     const file = zip.subarray(start, entries[index + 1]?.start ?? directory)
     new DataView(record.buffer).setUint32(42, offset, true)
     files.push(file)
