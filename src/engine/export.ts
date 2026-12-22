@@ -1,9 +1,15 @@
 import type { Editor } from '@open-pencil/core'
+import { keepOpenPath, keepOpenText } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
 import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { computeAllLayouts } from '@open-pencil/core/layout'
+import { prepareGraphFonts } from '@open-pencil/core/text'
 import { WHITE } from '@open-pencil/scene-graph/constants'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paintShows } from '@open-pencil/scene-graph/paints'
+import { sizePDFsForPaper } from './pdf-paper.ts'
+import { withoutUnusedPictures } from './prune-images.ts'
+import { drawAlikeEverywhere } from './svg-shapes.ts'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
 export type DownloadFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'fig'
@@ -98,10 +104,34 @@ function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequ
   return { graph, target: { scope: 'selection', nodeIds }, fileName }
 }
 
+/** Text whose font is still on its way would be left out of a picture, or drawn in another font. */
+async function waitForFonts(editor: Editor) {
+  const { graph } = editor
+  const page = editor.state.currentPageId
+  const { changed } = await prepareGraphFonts(graph, [page])
+  if (editor.graph !== graph) throw new Error('Another design was opened meanwhile')
+  if (!changed) return
+  computeAllLayouts(graph, page) // lays the text out in them, as the canvas does
+  editor.requestRender()
+}
+
+function cutTo(svg: string, viewBox: number[]) {
+  const [, , width, height] = viewBox
+  return svg.replace(/ width="[^"]+" height="[^"]+" viewBox="[^"]+"/, ` width="${width}" height="${height}" viewBox="${viewBox.join(' ')}"`)
+}
+
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality } = options
+  // A path or words in progress show on the canvas, so a file without them isn't the design.
+  try { keepOpenPath(editor); keepOpenText(editor) } catch (error) {
+    console.error('design.export.path_failed', format, error)
+    throw new Error('The path or text in progress couldn’t be finished, so nothing was downloaded. Try again.')
+  }
   try {
+    if (format !== 'fig') await waitForFonts(editor)
     const request = exportRequest(editor, options)
+    const shapes = format === 'svg' && request.target.scope === 'selection' ? await drawAlikeEverywhere(request.graph, request.target.nodeIds) : null
+    if (format === 'pdf') await sizePDFsForPaper()
     let settings: unknown
     if (isRaster(format)) settings = { format: format.toUpperCase(), scale, quality }
     if (format === 'svg') settings = { xmlDeclaration: true, colorSpace: 'srgb' }
@@ -109,10 +139,12 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
 
     // Start with clean pictures. Passing the renderer keeps raster export from laying out
     // a partial selection again without its unselected siblings.
-    const { data, mimeType, extension, warnings } = await (isRaster(format) || format === 'fig'
+    const write = () => isRaster(format) || format === 'fig'
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
-      : io.exportContent(format, request, settings))
-    return { data, mimeType, extension, warnings: warnings?.map(warning => warning.message) ?? [] }
+      : io.exportContent(format, request, settings)
+    const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, write) : write())
+    const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
+    return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
   } catch (error) {
     console.error('design.export.failed', format, error)
     if (error instanceof MissingPicture) throw error

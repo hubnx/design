@@ -1,28 +1,42 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { isLocked } from './easy-input.ts'
+import { easySelection, isLocked, placeAt, putOnTop, viewportCentre } from '../engine/easy.ts'
+import EasySettings from './EasySettings.vue'
+import { focusCanvas } from './focus.ts'
 
 defineProps<{ canvasReady: boolean }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
-const openPanel = ref<'text' | null>(null)
-const textToolButton = useTemplateRef<HTMLButtonElement>('textToolButton')
+const tools = ['Text', 'Uploads', 'Colours'] as const
+type Tool = typeof tools[number]
+const openPanel = ref<Tool | null>(null)
+const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
+const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 type ToolAction = 'place' | 'toggle'
 type BarAction = { action: 'edit'; id: string } | { action: 'commit' }
 const panelError = ref<{ action: ToolAction; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
+const design = ref(0)
+// What failed, or is under way, is about its own design: a layer of the next one can have the same id.
+onUnmounted(editor.onEditorEvent('graph:replaced', () => { design.value++; panelError.value = null; barError.value = null }))
 
 const textToolActive = computed(() => editor.state.activeTool === 'TEXT')
 const editingText = computed(() => Boolean(editor.state.editingTextId))
+const selectedLocked = computed(() => selectedCount.value === 1 && Boolean(selectedNode.value) && !settings.value)
 const selectedText = computed(() => (selectedCount.value === 1 && selectedNode.value?.type === 'TEXT' ? selectedNode.value : null))
-const selectedTextLocked = computed(() =>
-  Boolean(selectedText.value && isLocked(editor, selectedText.value.id)),
-)
 const pageSize = computed(() => { void editor.state.sceneVersion; return downloadDimensions(editor, 'page', 1) })
 
-function toggleTextPanel() { openPanel.value = openPanel.value === 'text' ? null : 'text'; panelError.value = null }
-function closePanel() { openPanel.value = null; panelError.value = null; textToolButton.value?.focus() }
+function togglePanel(tool: Tool) {
+  if (tool !== 'Text' && textToolActive.value) editor.setTool('SELECT')
+  openPanel.value = openPanel.value === tool ? null : tool
+  panelError.value = null
+}
+function closePanel() {
+  buttons.value?.find(button => button.title === openPanel.value)?.focus()
+  openPanel.value = null
+  panelError.value = null
+}
 
 function addText(action: ToolAction) {
   panelError.value = null
@@ -31,13 +45,13 @@ function addText(action: ToolAction) {
       editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
       return
     }
-    const { width, height } = editor.getViewportSize()
-    const { x, y } = editor.screenToCanvas(width / 2, height / 2)
     editor.commitTextEdit()
     editor.setTool('SELECT')
+    const { x, y, parentId, layoutPositioning } = placeAt(editor, viewportCentre(editor))
     const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
-      const id = editor.createShape('TEXT', x, y, 0, 0)
-      editor.updateNodeWithUndo(id, { textAutoResize: 'WIDTH_AND_HEIGHT' })
+      const id = editor.createShape('TEXT', x, y, 0, 0, parentId)
+      editor.updateNodeWithUndo(id, { x, y, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning })
+      putOnTop(editor, [id])
       editor.select([id])
       return id
     })
@@ -66,20 +80,24 @@ function runBarAction(request: BarAction) {
 <template>
   <div id="left-panel" class="easy-left">
     <nav class="easy-rail" aria-label="Tools">
-      <button ref="textToolButton" type="button" class="rail-tool" :class="{ active: openPanel === 'text' }"
-        :aria-pressed="openPanel === 'text'" aria-controls="easy-text-panel" title="Text" @click="toggleTextPanel">
-        <svg class="icon-rail" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6" /></svg>
-        <span class="rail-caption">Text</span>
+      <button v-for="tool in tools" ref="buttons" :key="tool" type="button" class="rail-tool" :class="{ active: openPanel === tool }"
+        :aria-pressed="openPanel === tool" :aria-controls="`easy-${tool.toLowerCase()}-panel`" :title="tool" @click="togglePanel(tool)">
+        <svg class="icon-rail" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path v-if="tool === 'Text'" d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6" />
+          <path v-else-if="tool === 'Uploads'" d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <path v-else d="M11 7L6 2m12.992 10H2.041m19.104 6.38A3.34 3.34 0 0 1 20 16.5a3.3 3.3 0 0 1-1.145 1.88c-.575.46-.855 1.02-.855 1.595A2 2 0 0 0 20 22a2 2 0 0 0 2-2.025c0-.58-.285-1.13-.855-1.595M8.5 4.5l2.148-2.148a1.205 1.205 0 0 1 1.704 0l7.296 7.296a1.205 1.205 0 0 1 0 1.704l-7.592 7.592a3.615 3.615 0 0 1-5.112 0l-3.888-3.888a3.615 3.615 0 0 1 0-5.112L5.67 7.33"/>
+        </svg>
+        <span class="rail-caption">{{ tool }}</span>
       </button>
     </nav>
-    <section v-if="openPanel === 'text'" id="easy-text-panel" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
+    <section v-if="openPanel" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
       <div class="panel-header">
-        <h2 id="easy-panel-title">Text</h2>
-        <button type="button" class="icon-button compact" aria-label="Close Text panel" title="Close" @click="closePanel">
+        <h2 id="easy-panel-title">{{ openPanel }}</h2>
+        <button type="button" class="icon-button compact" :aria-label="`Close ${openPanel} panel`" title="Close" @click="closePanel">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
         </button>
       </div>
-      <div class="panel-body">
+      <div v-if="openPanel === 'Text'" class="panel-body">
         <button type="button" class="button-secondary panel-action" :disabled="!canvasReady"
           :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'"
           :class="{ selected: textToolActive }" :aria-pressed="textToolActive"
@@ -90,20 +108,22 @@ function runBarAction(request: BarAction) {
         <div v-if="panelError" class="inline-error" role="alert">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
           <span>{{ panelError.message }}</span>
-          <button type="button" class="button-quiet" @click="addText(panelError.action)">Retry</button>
+          <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action)">Retry</button>
         </div>
+      </div>
+      <div v-else class="panel-body">
+        <EasySettings :key="[design, openPanel, openPanel === 'Uploads' ? editor.state.currentPageId : selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />
       </div>
     </section>
   </div>
-  <div class="easy-selection-bar" role="region" aria-label="Selection">
+  <div class="easy-selection-bar" role="region" aria-label="Selection" @keydown.esc.stop="focusCanvas(editor)">
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
       <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>
     </template>
     <template v-else-if="selectedText">
       <span class="selection-label">{{ selectedText.name || 'Text' }}</span>
-      <button v-if="!selectedTextLocked" type="button" class="button-secondary" @click="editText(selectedText.id)">Edit text</button>
-      <span v-else class="selection-hint">Locked</span>
+      <button v-if="settings" type="button" class="button-secondary" :disabled="!canvasReady" @click="editText(selectedText.id)">Edit text</button>
     </template>
     <template v-else-if="selectedCount > 0">
       <span class="selection-label">{{ selectedCount === 1 ? (selectedNode?.name || 'Selected layer') : `${selectedCount} layers selected` }}</span>
@@ -112,10 +132,12 @@ function runBarAction(request: BarAction) {
       <span v-if="pageSize" class="selection-dimensions">{{ pageSize.width }} × {{ pageSize.height }} px</span>
       <span v-else class="selection-hint">Empty page</span>
     </template>
+    <span v-if="selectedLocked" class="selection-hint">Locked</span>
+    <EasySettings v-if="settings" :key="`${design} ${selectedNode?.id}`" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
     <div v-if="barError" class="inline-error" role="alert">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       <span>{{ barError.message }}</span>
-      <button type="button" class="button-quiet" @click="runBarAction(barError.request)">Retry</button>
+      <button type="button" class="button-quiet" :disabled="!canvasReady" @click="runBarAction(barError.request)">Retry</button>
     </div>
   </div>
   <slot :editText="editText" />

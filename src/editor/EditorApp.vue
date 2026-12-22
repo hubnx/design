@@ -20,10 +20,15 @@ const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.jo
 const storage = createAutosaveController(editor, { initialTitle, initialJob })
 
 const canvasReady = ref(false)
+const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
 const downloadOpen = ref(false)
+function openDownload() { downloadOpen.value = editable.value }
+// The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
+watch(editable, ready => { if (!ready) downloadOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
-const activeFailure = computed(() => failure.value ?? (storage.state.errorKind === 'load' && storage.state.error
-  ? { message: storage.state.error, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
+// A file opened after a failed start leaves that failure behind.
+const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
+  ? { message: storage.state.loadError, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
   : null))
 const historyError = ref<{ action: 'undo' | 'redo'; message: string } | null>(null)
 
@@ -84,8 +89,11 @@ function onReady() {
     ? { width: launch.job.defaultWidth, height: launch.job.defaultHeight }
     : launch.size
   if (size) {
-    editor.createShape('FRAME', 0, 0, size.width, size.height)
-    editor.zoomToFit()
+    try {
+      editor.setReadOnly(false) // for our own frame; markReady opens the canvas to the person
+      editor.createShape('FRAME', 0, 0, size.width, size.height)
+      editor.zoomToFit()
+    } catch (error) { return showFailure(error) }
   }
   storage.markReady({ title: initialTitle, job: initialJob })
 }
@@ -97,8 +105,9 @@ function openSaved(id: string) {
 
 async function openTemplate(id: string) {
   failure.value = null
+  storage.markLoading()
   const template = getTemplate(id)
-  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link or choose another template.' }; return }
+  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link, choose another template or open a file.' }; return }
   try {
     await loadTemplateIntoGraph(graph, page.id, await template.loadTree())
     editor.zoomToFit()
@@ -106,7 +115,7 @@ async function openTemplate(id: string) {
   } catch (error) {
     storage.markFailed()
     console.error('design.template.load_failed', template.id, error)
-    failure.value = { message: `Couldn’t open “${template.title}”. Reload the page or choose another template.`, retry: () => openTemplate(id) }
+    failure.value = { message: `Couldn’t open “${template.title}”. Try again, choose another template or open a file.`, retry: () => openTemplate(id) }
   }
 }
 </script>
@@ -135,9 +144,9 @@ async function openTemplate(id: string) {
         </span>
       </div>
       <div class="toolbar-group">
-        <FileControls :storage="storage" />
+        <FileControls :storage="storage" :canvas-ready="canvasReady" />
         <button type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
-          aria-keyshortcuts="Control+Shift+E Meta+Shift+E" @click="downloadOpen = true">Download</button>
+          aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
     </div>
   </header>
@@ -147,9 +156,9 @@ async function openTemplate(id: string) {
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
   </div>
   <main class="editor-main">
-    <EasyControls v-slot="{ editText }" :canvas-ready="canvasReady">
+    <EasyControls v-slot="{ editText }" :canvas-ready="editable">
       <div id="canvas">
-        <EditorCanvas :dialog-open="downloadOpen" :edit-text="editText" @ready="onReady" @download="downloadOpen = true" @failed="showFailure" />
+        <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :edit-text="editText" @ready="onReady" @download="openDownload" @failed="showFailure" />
       </div>
     </EasyControls>
     <div id="right-panel"></div>

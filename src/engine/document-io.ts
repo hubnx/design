@@ -1,18 +1,98 @@
 import type { Editor } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
-export async function serializeDocument(editor: Editor): Promise<Uint8Array> {
-  return exportFigFile(editor.graph, { documentName: editor.state.documentName })
+type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
+
+export async function serializeDocument({ graph, state }: DocumentSource): Promise<Uint8Array> {
+  const write = async () => ({ data: await exportFigFile(graph, { documentName: state.documentName }) })
+  return (await withoutUnusedPictures(graph, write)).data
 }
 
-export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuffer): Promise<void> {
+/** The file itself can't be read. Anything else openFigBytes throws comes from the design that is open. */
+export class UnreadableFileError extends Error {}
+
+interface OpenOptions {
+  /** Asked right before the swap: false leaves the open design. */
+  wanted?: () => boolean
+  deferRelease?: (graph: Editor['graph'], release: () => void) => void
+}
+
+/** Whether two paths draw the same: one read back from its layer can differ in the last digits. */
+function samePath(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 0.001
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return a === b
+  const [one, other] = [a, b] as Record<string, unknown>[]
+  return Object.keys({ ...one, ...other }).every(key => samePath(one![key], other![key]))
+}
+
+/** Whether a path being drawn or edited holds something the document doesn't yet. One point alone draws nothing. */
+export function hasOpenPath(editor: Editor) {
+  const { penState, nodeEditState } = editor.state
+  if ((penState?.vertices.length ?? 0) > 1) return true
+  const kept = nodeEditState?.origAbsNetwork
+  return Boolean(kept) && !(['vertices', 'segments', 'regions'] as const).every(part => samePath(nodeEditState![part], kept![part]))
+}
+
+/** Puts it in the document, or throws. A path being edited stays open for more. */
+export function keepOpenPath(editor: Editor) {
+  if (!hasOpenPath(editor)) return
+  if (editor.state.penState) editor.penCommit(false)
+  if (editor.state.nodeEditState) editor.commitNodeEditChanges()
+  if (hasOpenPath(editor)) throw new Error('The path was not kept')
+}
+
+/**
+ * Records what is being typed where a file would still have the words from before it: in a text that shows a variable,
+ * and in a component or a copy of one. The typing goes on.
+ */
+export function keepOpenText(editor: Editor) {
+  const id = editor.state.editingTextId
+  const node = id ? editor.graph.getNode(id) : undefined
+  if (!node) return
+  const fromElsewhere = 'text' in node.boundVariables || editor.graph.closest(node.id, ({ type }) => type === 'INSTANCE' || type === 'COMPONENT')
+  if (fromElsewhere) editor.runTextEditStep(() => {})
+}
+
+/** Ends typing, nudges and paths on the design they were made in, or throws while a path can't be kept. With none in progress it changes nothing. */
+export function endEdits(editor: Editor) {
+  const changed = hasOpenPath(editor)
+  keepOpenPath(editor)
+  const { penState, nodeEditState, editingTextId } = editor.state
+  if (penState) editor.penCommit(false)
+  // A path just kept is put back as its layer has it: keeping it once more would add an Undo step for its last digits.
+  if (nodeEditState) editor.exitNodeEditMode(!changed, { release: true })
+  if (editingTextId) editor.commitTextEdit()
+  editor.flushNudge()
+}
+
+export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuffer, options: OpenOptions = {}): Promise<boolean> {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  if (!view.byteLength) throw new Error('This file is empty.')
+  if (!view.byteLength) throw new UnreadableFileError('This file is empty.')
   // Copy into a tight ArrayBuffer and parse completely before swapping, so corrupt files leave the editor untouched.
   const graph = await parseFigFile(new Uint8Array(view).buffer, { populate: 'first-page' })
-  if (!graph.getPages().length) throw new Error('This file has no pages.')
+    .catch((cause: unknown) => { throw new UnreadableFileError('This file isn’t a .fig file, or is damaged.', { cause }) })
   const previous = editor.graph
-  editor.replaceGraph(graph)
-  editor.releaseGraphResources(previous)
-  editor.zoomToFit()
+  function release(target: Editor['graph']) {
+    try { editor.releaseGraphResources(target) }
+    catch (error) { console.error('design.open.release_failed', error) }
+  }
+  try {
+    if (!graph.getPages().length) throw new UnreadableFileError('This file has no pages.')
+    keepArrivedPictures(graph)
+    if (options.wanted?.() === false) return false
+    endEdits(editor)
+    editor.replaceGraph(graph)
+  } catch (error) {
+    // replaceGraph can throw from a listener after installing the new graph.
+    if (editor.graph !== graph) throw error
+    console.error('design.open.replace_failed', error)
+  } finally {
+    if (editor.graph !== graph) release(graph)
+  }
+  if (options.deferRelease) options.deferRelease(previous, () => release(previous))
+  else release(previous)
+  try { editor.zoomToFit() }
+  catch (error) { console.error('design.open.fit_failed', error) }
+  return true
 }
