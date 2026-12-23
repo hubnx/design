@@ -35,21 +35,28 @@ test('.fig always reopens as the whole editable document even with a selection',
   expect([...restored.nodes.values()].some(node => node.text === 'Print')).toBe(true)
 })
 
+/** The width of a .fig's preview, from the PNG itself: 1 is the engine's blank one. */
+function previewWidth(file: unknown) {
+  const bytes = Buffer.from(file as Uint8Array)
+  const png = bytes.indexOf(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'))
+  expect(png).toBeGreaterThan(0)
+  return bytes.readUInt32BE(png + 16)
+}
+
 test('a .fig has a preview only when the design held still meanwhile, as nothing else in it would tell what that shows', async () => {
   const { editor, graph, child } = design()
   const { exportContent: write } = IORegistry.prototype
   const exportContent = vi.spyOn(IORegistry.prototype, 'exportContent')
-  const previews = () => exportContent.mock.calls.map(call => Boolean((call[2] as { renderThumbnail?: boolean }).renderThumbnail))
-  await exportDesign(editor, { format: 'fig', scope: 'document' })
-  expect(previews()).toEqual([true])
-  exportContent.mockClear()
+  expect(previewWidth((await exportDesign(editor, { format: 'fig', scope: 'document' })).data)).toBeGreaterThan(100)
+  expect(exportContent).toHaveBeenCalledTimes(1)
   exportContent.mockImplementationOnce(function (this: IORegistry, ...call) {
     const writing = write.apply(this, call)
     graph.updateNode(child.id, { x: 30 })
     return writing
   })
   const { data } = await exportDesign(editor, { format: 'fig', scope: 'document' })
-  expect(previews()).toEqual([true, false])
+  expect(exportContent).toHaveBeenCalledTimes(3)
+  expect(previewWidth(data)).toBe(1)
   const restored = await parseFigFile((data as Uint8Array).slice().buffer)
   expect([...restored.nodes.values()].some(node => node.x === 30)).toBe(true)
 })

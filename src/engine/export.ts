@@ -143,15 +143,14 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
       ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
       : io.exportContent(format, request, settings)
     // The small preview in a .fig can show a picture that Undo brought back only while the file was written, and nothing in
-    // the file would tell. So a design changed meanwhile is written again, without one.
+    // the file would tell. So a design changed meanwhile is written again, without the renderer: given one, the engine
+    // draws a preview whatever the settings say.
     async function writeFig() {
       let still = true
       const change = () => { still = false }
       const stop = request.graph.onNodeEvents({ created: change, updated: change, deleted: change, previewUpdated: change })
       const file = await write().finally(stop)
-      if (still) return file
-      settings = { documentName: editor.state.documentName }
-      return write()
+      return still ? file : io.exportContent(format, request, { documentName: editor.state.documentName })
     }
     const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, writeFig, true) : write())
     const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
