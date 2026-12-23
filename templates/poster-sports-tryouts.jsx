@@ -1,6 +1,6 @@
 <Frame name="Sports tryouts poster" w={1056} h={1632} flex="col" bg="#121212">
   <Frame name="Top stripe" w="fill" h="hug" flex="row" justify="between" items="center" px={56} py={24} bg="#C81E1E">
-    <Text name="Club" size={24} font="Montserrat" weight={800} letterSpacing="10%" color="#FFFFFF">METRO FC ACADEMY</Text>
+    <Text name="Club" size={24} font="Montserrat" weight={800} letterSpacing="10%" color="#FFFFFF">LARCH FC ACADEMY</Text>
     <Text name="Season?" size={22} font="Montserrat" weight={700} letterSpacing="8%" color="#FFFFFF">FALL 2027 ROSTER</Text>
   </Frame>
   <Frame name="Field ⇄" w="fill" h="fill" flex="col">

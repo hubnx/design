@@ -19,7 +19,7 @@
       </Frame>
       <Frame name="Where card" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">
         <Text name="Where label?" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing="8%" color="#38BDF8">VENUE</Text>
-        <Text name="Venue" w="fill" size={32} font="Space Grotesk" weight={700} color="#F8FAFC">Bell Harbor, Pier 66</Text>
+        <Text name="Venue" w="fill" size={32} font="Space Grotesk" weight={700} color="#F8FAFC">Tansy Hall, Level 2</Text>
         <Text name="City" w="fill" size={22} font="Titillium Web" weight={400} color="#CBD5E1">2211 Tansy Way, Seattle</Text>
       </Frame>
       <Frame name="Tracks?" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">

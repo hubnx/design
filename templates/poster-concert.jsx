@@ -17,11 +17,11 @@
     <Frame name="Tickets" w="hug" h="hug" flex="col" gap={8} px={36} py={26} rounded={24} bg="#162038" stroke="#F59E0B" strokeWidth={2}>
       <Text name="Ticket label" size={20} font="DM Sans" weight={700} letterSpacing={3} color="#FDE68A">TICKETS</Text>
       <Text name="Price" size={48} font="Bebas Neue" weight={400} lineHeight="100%" color="#FFFBEB">$24 Advance</Text>
-      <Text name="Door price?" size={20} font="DM Sans" weight={400} color="#CBD5E1">$30 at the door</Text>
+      <Text name="Door price" size={20} font="DM Sans" weight={400} color="#CBD5E1">$30 at the door</Text>
     </Frame>
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} rounded={20} bg="#F59E0B">
     <Text name="Venue" size={24} font="DM Sans" weight={700} color="#0B1020">The Foundry Music Hall · 412 Mill St</Text>
-    <Text name="Entry note?" size={24} font="DM Sans" weight={700} color="#0B1020">Advance tickets at the box office</Text>
+    <Text name="Entry note" size={24} font="DM Sans" weight={700} color="#0B1020">Advance tickets at the box office</Text>
   </Frame>
 </Frame>

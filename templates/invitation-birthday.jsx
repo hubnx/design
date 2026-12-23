@@ -4,7 +4,7 @@
     <Frame name="Headline block" w="fill" h="hug" flex="col" gap={6} items="center" justify="center">
       <Text name="Kicker?" w="fill" textAlign="center" size={24} font="Caveat" weight={700} color="#F6C453">Come raise a glass</Text>
       <Text name="Headline" w="fill" textAlign="center" size={44} font="Poppins" weight={800} lineHeight="98%" color="#FFF8EE">Maya Turns 40!</Text>
-      <Text name="Tagline?" w="fill" textAlign="center" size={14} font="DM Sans" weight={500} color="#F3DFF7">Wood-fired pizza, backyard music, and cake at nine.</Text>
+      <Text name="Tagline?" w="fill" textAlign="center" size={14} font="DM Sans" weight={500} color="#F3DFF7">Wood-fired pizza, backyard music, and a very tall cake.</Text>
     </Frame>
   </Frame>
   <Frame name="Details card" w="fill" h="hug" flex="col" p={18} gap={10} rounded={18} bg="#FFF8EE">

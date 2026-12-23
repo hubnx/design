@@ -15,12 +15,12 @@
         <Text name="T1 title" w="fill" size={28} font="Space Grotesk" weight={700} color="#0F172A">Doors open & booths</Text>
         <Text name="T1 note?" w="fill" size={20} font="Titillium Web" weight={400} color="#334155">Meet student teams across 75 exhibits</Text>
       </Frame>
-      <Frame name="Track 2?" w="fill" h="fill" flex="col" gap={6} justify="center" p={24} rounded={20} bg="#FFFFFF" stroke="#CBD5E1" strokeWidth={2}>
+      <Frame name="Track 2" w="fill" h="fill" flex="col" gap={6} justify="center" p={24} rounded={20} bg="#FFFFFF" stroke="#CBD5E1" strokeWidth={2}>
         <Text name="T2 time" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing={2} color="#0D5C56">11:30 AM · ARENA</Text>
         <Text name="T2 title" w="fill" size={28} font="Space Grotesk" weight={700} color="#0F172A">Live robotics trials</Text>
         <Text name="T2 note?" w="fill" size={20} font="Titillium Web" weight={400} color="#334155">Autonomous rover course and solar racers</Text>
       </Frame>
-      <Frame name="Track 3?" w="fill" h="fill" flex="col" gap={6} justify="center" p={24} rounded={20} bg="#FFFFFF" stroke="#CBD5E1" strokeWidth={2}>
+      <Frame name="Track 3" w="fill" h="fill" flex="col" gap={6} justify="center" p={24} rounded={20} bg="#FFFFFF" stroke="#CBD5E1" strokeWidth={2}>
         <Text name="T3 time" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing={2} color="#0D5C56">2:30 PM · STAGE</Text>
         <Text name="T3 title" w="fill" size={28} font="Space Grotesk" weight={700} color="#0F172A">Awards ceremony</Text>
         <Text name="T3 note?" w="fill" size={20} font="Titillium Web" weight={400} color="#334155">Scholarships and regional finals announced</Text>

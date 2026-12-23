@@ -18,7 +18,7 @@
       <Text name="Event?" w="fill" size={22} font="Lora" weight={400} color="#595248" textAlign="center">Summer wedding · St Jude's Barn, Bath</Text>
     </Frame>
   </Frame>
-  <Frame name="Studio?" w="fill" h="hug" flex="row" justify="center" items="center">
+  <Frame name="Studio" w="fill" h="hug" flex="row" justify="center" items="center">
     <Text name="Studio name" size={22} font="DM Sans" weight={600} color="#595248" textAlign="center">Harbour &amp; Fig Florists · Bath</Text>
   </Frame>
 </Frame>

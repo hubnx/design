@@ -12,14 +12,14 @@
         <Text name="Date" w="fill" size={40} font="Playfair Display" weight={700} color="#FDF6E9">Saturday, July 17</Text>
         <Text name="Hours" w="fill" size={22} font="Lora" weight={400} color="#E7D5C4">Lawn 7:30 pm · Film 8:45 pm</Text>
       </Frame>
-      <Frame name="Bring?" w="fill" h="hug" flex="col" gap={8} p={28} rounded={18} bg="#2A141F">
-        <Text name="Bring label" w="fill" size={18} font="Montserrat" weight={700} letterSpacing={3} color="#F5D0A9">WHAT TO BRING</Text>
+      <Frame name="Bring" w="fill" h="hug" flex="col" gap={8} p={28} rounded={18} bg="#2A141F">
+        <Text name="Bring label?" w="fill" size={18} font="Montserrat" weight={700} letterSpacing={3} color="#F5D0A9">WHAT TO BRING</Text>
         <Text name="Seating" w="fill" size={32} font="Playfair Display" weight={700} color="#FDF6E9">Blankets & chairs</Text>
         <Text name="Snacks" w="fill" size={22} font="Lora" weight={400} color="#E7D5C4">Fresh popcorn $3 · Hot cocoa $2</Text>
       </Frame>
     </Frame>
     <Frame name="Ticket bar" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} rounded={16} bg="#9F1239">
-      <Text name="Venue" size={24} font="Montserrat" weight={700} color="#FDF6E9">Cedar Park Amphitheatre · North Lawn</Text>
+      <Text name="Venue" size={24} font="Montserrat" weight={700} color="#FDF6E9">Cedar Bay Amphitheatre · North Lawn</Text>
       <Text name="Admission" size={24} font="Montserrat" weight={700} color="#FDF6E9">Free admission</Text>
     </Frame>
   </Frame>

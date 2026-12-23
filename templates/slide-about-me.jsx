@@ -1,8 +1,8 @@
 <Frame name="About me slide" w={1920} h={1080} flex="col" p={96} gap={56} bg="#FBF0DF">
   <Frame name="Introduction ⇄" w="fill" h="fill" flex="row" gap={80} items="center">
-    <Frame name="Hello" w="fill" h="hug" flex="col" gap={20}>
+    <Frame name="Hello" w="fill" h="hug" flex="col" gap={16}>
       <Text name="Section?" w="fill" size={34} font="DM Sans" weight={700} letterSpacing="16%" color="#A8381B">ABOUT ME</Text>
-      <Text name="Name" w="fill" size={190} font="Poppins" weight={800} lineHeight="108%" letterSpacing="-3%" color="#1F3A5F">Hi, I’m Noor.</Text>
+      <Text name="Name" w="fill" size={180} font="Poppins" weight={800} lineHeight="108%" letterSpacing="-3%" color="#1F3A5F">Hi, I’m Noor.</Text>
       <Text name="Role" w="fill" size={48} font="DM Sans" weight={500} color="#1F3A5F">I plan the routes for our delivery team, and I started in May.</Text>
     </Frame>
     <Frame name="Monogram decoration?" w="hug" h="hug" flex="row" items="end">

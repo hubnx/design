@@ -15,7 +15,7 @@
     <Frame name="Entry" w="fill" h="fill" flex="col" p={32} gap={14} justify="center" bg="#35174D">
       <Text name="Distance" w="fill" size={60} font="Montserrat" weight={900} color="#D9FA54">5K run or walk</Text>
       <Text name="Date" w="fill" size={34} font="Inter" weight={700} color="#FFFFFF">Saturday, March 20 at 9 am</Text>
-      <Text name="Start" w="fill" size={28} font="Inter" weight={500} color="#FFFFFF">Start at the Lake Park boathouse.</Text>
+      <Text name="Start" w="fill" size={28} font="Inter" weight={500} color="#FFFFFF">Start at the Tern Lake boathouse.</Text>
       <Text name="Entry fee" w="fill" size={28} font="Inter" weight={500} color="#FFFFFF">$20 per adult · Kids run free</Text>
     </Frame>
   </Frame>

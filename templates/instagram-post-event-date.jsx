@@ -11,5 +11,5 @@
       <Text name="Time and price" w="fill" size={46} font="Titillium Web" weight={700} lineHeight="115%" color="#101939">Friday · 7 pm · $15 at the gate</Text>
     </Frame>
   </Frame>
-  <Text name="Venue" w="fill" size={38} font="Space Grotesk" weight={500} color="#FDF8EC">Pier 6, Brooklyn Bridge Park</Text>
+  <Text name="Venue" w="fill" size={38} font="Space Grotesk" weight={500} color="#FDF8EC">Old Ferry Pier, Larkspur Bay</Text>
 </Frame>

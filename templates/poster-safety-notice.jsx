@@ -5,7 +5,7 @@
     </Frame>
     <Text name="Headline" w="fill" size={76} font="Montserrat" weight={800} lineHeight="100%" color="#111827">EYE & EAR PROTECTION REQUIRED</Text>
   </Frame>
-  <Text name="Effective?" w="fill" size={28} font="Inter" weight={600} color="#334155">Effective March 1 · Required whenever saws, grinders or air compressors are running</Text>
+  <Text name="Effective" w="fill" size={28} font="Inter" weight={600} color="#334155">Effective March 1 · Required whenever saws, grinders or air compressors are running</Text>
   <Frame name="Body ⇄" w="fill" h="fill" flex="col" gap={28}>
     <Frame name="Rules ⇄" w="fill" h="hug" flex="col" gap={20}>
       <Frame name="Rule 1" w="fill" h="hug" flex="row" gap={24} items="center" p={28} rounded={18} bg="#F1F5F9">

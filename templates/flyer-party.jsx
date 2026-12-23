@@ -11,7 +11,7 @@
     <Frame name="Details" w="fill" h="hug" flex="col" p={32} gap={10} rounded={28} bg="#FFF3DC" items="center">
       <Text name="Date" w="fill" textAlign="center" size={42} font="Poppins" weight={800} color="#1D1233">Saturday, July 17</Text>
       <Text name="Time" w="fill" textAlign="center" size={28} font="DM Sans" weight={700} color="#0B6E69">4 pm till the lights go out</Text>
-      <Text name="Place" w="fill" textAlign="center" size={26} font="DM Sans" weight={500} color="#1D1233">Alder Street, between 4th and 6th, Portland</Text>
+      <Text name="Place" w="fill" textAlign="center" size={26} font="DM Sans" weight={500} color="#1D1233">Briar Street, between 4th and 6th, Portland</Text>
       <Text name="Bring" w="fill" textAlign="center" size={26} font="DM Sans" weight={500} color="#1D1233">Free · Bring a dish and a chair</Text>
     </Frame>
   </Frame>

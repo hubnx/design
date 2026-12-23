@@ -1,10 +1,10 @@
 // Rule: the six templates of part 66 parse at their job's size with auto layout, resize marks, the listed fonts, readable
-// text, and every fact a reader acts on outside any layer that may drop.
+// text, nothing running out of its frame, and every fact a reader acts on outside any layer that may drop.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { createDesignEditor } from '../src/engine/index.ts'
 import { useLocalFonts } from '../src/engine/node-fonts.ts'
-import { templateName } from '../src/engine/template-source.ts'
+import { layOutTemplate } from '../tests/helpers/lay-out-template.ts'
 
 const templates = [
   { name: 'instagram-post-happy-birthday', width: 1080, height: 1080, facts: ['Greeting', 'Birthday person', 'Sender'] },
@@ -31,27 +31,27 @@ test.each(templates)('$name renders with readable text and keeps every fact on r
   expect(source).toMatch(/name="[^"]*\?"/)
   expect(source).not.toMatch(/<[^>]*\s[xy]\s*=/)
 
-  const { render, graph, page } = createDesignEditor()
+  const { render } = createDesignEditor()
   useLocalFonts()
   const results = await render(source)
   expect(results).toHaveLength(1)
   expect(results[0]!.warnings ?? []).toEqual([])
-  const root = graph.getChildren(page.id)[0]!
+  const { graph, root, optional, spills } = await layOutTemplate(source)
+  expect(spills).toEqual([])
   expect(root).toMatchObject({ type: 'FRAME', width: template.width, height: template.height })
 
   const found = new Set<string>()
-  function checkLayer(node: typeof root, background: number, optionalParent = false) {
-    const optional = optionalParent || node.name.endsWith('?')
+  function checkLayer(node: typeof root, background: number) {
     const fill = node.fills[0]
     if (node.type === 'FRAME') {
       expect(node.layoutMode, node.name).not.toBe('NONE')
       const surface = fill ? luminance(fill.color) : background
-      for (const child of graph.getChildren(node.id)) checkLayer(child, surface, optional)
+      for (const child of graph.getChildren(node.id)) checkLayer(child, surface)
     }
     if (node.type !== 'TEXT') return
-    const layer = templateName(node.name)
+    const layer = node.name
     if (template.facts.includes(layer)) {
-      expect(optional, layer).toBe(false)
+      expect(optional.has(node.id), layer).toBe(false)
       found.add(layer)
     }
     expect(fonts, layer).toContain(node.fontFamily)
