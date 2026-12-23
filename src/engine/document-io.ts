@@ -40,8 +40,17 @@ export function hasOpenPath(editor: Editor) {
 /** Puts it in the document, or throws. A path being edited stays open for more. */
 export function keepOpenPath(editor: Editor) {
   if (!hasOpenPath(editor)) return
-  if (editor.state.penState) editor.penCommit(false)
-  if (editor.state.nodeEditState) editor.commitNodeEditChanges()
+  const { penState, nodeEditState: path } = editor.state
+  if (penState) editor.penCommit(false)
+  const before = path?.origAbsNetwork
+  if (path) editor.commitNodeEditChanges()
+  const [from] = path?.vertices ?? []
+  const [to] = path?.origAbsNetwork.vertices ?? []
+  // Auto layout moves a layer whose path grew or shrank. The open path goes with it, or it would never match its layer.
+  if (path && path.origAbsNetwork !== before && from && to) {
+    const [x, y] = [to.x - from.x, to.y - from.y]
+    path.vertices = path.vertices.map(point => ({ ...point, x: point.x + x, y: point.y + y }))
+  }
   if (hasOpenPath(editor)) throw new Error('The path was not kept')
 }
 

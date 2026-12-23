@@ -1,7 +1,7 @@
 import type { Editor } from '@open-pencil/core'
 import { keepOpenPath, keepOpenText } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
-import { exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { computeContentBounds, exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { computeAllLayouts } from '@open-pencil/core/layout'
 import { prepareGraphFonts } from '@open-pencil/core/text'
 import { WHITE } from '@open-pencil/scene-graph/constants'
@@ -26,11 +26,32 @@ export function isRaster(format: DownloadFormat) {
   return io.getFormat(format)?.category === 'raster'
 }
 
+/** The page's layers. The only frame on a page is the design, so what lies beside it stays out, as in print. */
+function pageLayers({ graph, state }: Editor) {
+  // Undoing Add page removes the page on screen a moment before the engine opens another.
+  const layers = graph.getNode(state.currentPageId)?.childIds ?? []
+  const shown = layers.filter((id) => graph.getNode(id)!.visible)
+  const frames = shown.filter((id) => graph.getNode(id)!.type === 'FRAME')
+  const design = frames.length === 1 && shown.length > 1 && exportBounds(graph, frames)
+  if (!design) return [...layers]
+  const thickestStroke = (id: string): number => {
+    const { strokes, childIds } = graph.getNode(id)!
+    return Math.max(0, ...strokes.map(({ weight }) => weight), ...childIds.map(thickestStroke))
+  }
+  return shown.filter((id) => {
+    const layer = exportBounds(graph, [id]) && computeContentBounds(graph, [id])
+    if (!layer) return true // It draws nothing, so nobody misses it.
+    // One that reaches over the design's edge is still seen on it, be it with the last of a blur or a shadow. A slanted
+    // line's square end reaches a fifth of its width further than the engine reckons.
+    const end = thickestStroke(id) / 4
+    return layer.minX - end < design.maxX && layer.maxX + end > design.minX && layer.minY - end < design.maxY && layer.maxY + end > design.minY
+  })
+}
+
 function exportLayers(editor: Editor, scope: DesignExportOptions['scope']) {
   const { currentPageId, selectedIds } = editor.state
-  // Undoing Add page removes the page on screen a moment before the engine opens another.
+  if (scope !== 'selection' || !selectedIds.size) return pageLayers(editor)
   const page = editor.graph.getNode(currentPageId)!
-  if (scope !== 'selection' || !selectedIds.size) return [...page?.childIds ?? []]
 
   // Stop at each selected root so its descendants are painted only once.
   function selectedRoots(id: string): string[] {
@@ -58,7 +79,10 @@ export function downloadDimensions(editor: Editor, scope: DesignExportOptions['s
   const nodeIds = exportLayers(editor, scope)
   const graph = options?.transparent && options.format === 'png' ? exportGraph(editor, nodeIds, options) : editor.graph
   const bounds = exportBounds(graph, nodeIds)
-  return bounds && rasterSize(bounds, scale)
+  // The dialog says so when something beside the design stays out.
+  const leavesOut = scope === 'page'
+    && editor.graph.getChildren(editor.state.currentPageId).some(({ id, visible }) => visible && !nodeIds.includes(id))
+  return bounds && { ...rasterSize(bounds, scale), ...leavesOut && { leavesOut } }
 }
 
 class MissingPicture extends Error {}
@@ -106,7 +130,7 @@ function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequ
 }
 
 /** Text whose font is still on its way would be left out of a picture, or drawn in another font. */
-async function waitForFonts(editor: Editor) {
+export async function waitForFonts(editor: Editor) {
   const { graph } = editor
   const page = editor.state.currentPageId
   const { changed } = await prepareGraphFonts(graph, [page])

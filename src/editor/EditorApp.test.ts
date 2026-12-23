@@ -4,7 +4,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { createDesignEditor, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
 import EditorApp from './EditorApp.vue'
 
@@ -81,8 +81,9 @@ vi.mock('../engine/index.ts', () => ({
   provideEditor: vi.fn(),
   useEditor: vi.fn(() => editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
-  downloadDimensions: () => ({ width: 1080, height: 1080 }),
+  downloadDimensions: vi.fn(() => ({ width: 1080, height: 1080 })),
   exportDesign: vi.fn(),
+  waitForFonts: vi.fn(async () => {}),
   isRaster: () => false,
   hasOpenPath: () => false,
   keepOpenPath: vi.fn(),
@@ -408,6 +409,26 @@ test('opening Download ends a path in progress first, so its size and selection 
   await nextTick()
   expect(findAll(root, node => node.tag === 'dialog')).toHaveLength(1)
   expect(keepOpenPath).toHaveBeenCalledExactlyOnceWith(editor)
+})
+
+test('the Download dialog says what stays out once the fonts are in that the design is measured with, and as they change it', async () => {
+  resetFixture()
+  const { app, root, ready } = mount('')
+  const fonts = Promise.withResolvers<void>()
+  vi.mocked(waitForFonts).mockReturnValueOnce(fonts.promise)
+  vi.mocked(downloadDimensions).mockReturnValue({ width: 1080, height: 1080, leavesOut: true })
+  onTestFinished(() => { app.unmount(); vi.mocked(downloadDimensions).mockReturnValue({ width: 1080, height: 1080 }); vi.unstubAllGlobals() })
+  ready()
+  click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
+  await nextTick()
+  const dialog = () => textContent(findAll(root, node => node.tag === 'dialog')[0])
+  expect(dialog()).not.toContain('left out')
+  fonts.resolve()
+  await vi.waitFor(() => expect(dialog()).toContain('left out'), { timeout: 10_000 })
+  vi.mocked(downloadDimensions).mockReturnValue({ width: 1200, height: 1080 })
+  editor.state.sceneVersion++
+  await nextTick()
+  expect(dialog()).not.toContain('left out')
 })
 
 test('while a path can’t be finished the Download dialog says so and offers nothing, since its size and selection would be wrong', async () => {

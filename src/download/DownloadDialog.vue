@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, toRefs, useTemplateRef } from 'vue'
-import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor } from '../engine/index.ts'
+import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor, waitForFonts } from '../engine/index.ts'
 import { buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
 
 defineEmits<{ close: [] }>()
 const editor = useEditor()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
-onMounted(() => dialog.value!.showModal())
+// Words measured in another font than the download's would give another size.
+const measured = ref(false)
+onMounted(async () => {
+  dialog.value!.showModal()
+  try { await waitForFonts(editor) } catch (cause) { console.error('design.download.fonts_failed', cause) }
+  measured.value = true
+})
 
 // Before the size and the selection are read: ending a path selects it. Without the path, neither is the design's.
 function finishPath() {
@@ -20,9 +26,10 @@ const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(edi
 const busy = ref(false)
 const error = ref(unfinished)
 const warnings = ref<string[]>([])
-const size = computed(() => downloadDimensions(editor, scope.value, scale.value, {
-  format: prefs.value.format, transparent: transparent.value,
-}))
+const size = computed(() => {
+  void editor.state.sceneVersion
+  return measured.value ? downloadDimensions(editor, scope.value, scale.value, { format: prefs.value.format, transparent: transparent.value }) : null
+})
 
 async function download() {
   const { format, quality } = prefs.value
@@ -66,6 +73,7 @@ async function download() {
           <label><input v-model="scope" type="radio" value="selection" name="scope"
             :disabled="!editor.state.selectedIds.size"> Selection</label>
         </div>
+        <span v-if="prefs.format !== 'fig' && size?.leavesOut">What lies beside the design is left out.</span>
         <label v-if="prefs.format === 'png' || prefs.format === 'svg'" class="check">
           <input v-model="transparent" type="checkbox"> Transparent background
         </label>

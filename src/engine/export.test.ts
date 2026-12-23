@@ -66,8 +66,8 @@ test.each(['fig', 'svg'] as const)('a .%s holds a path still being drawn, and no
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const exportContent = vi.spyOn(IORegistry.prototype, 'exportContent')
   editor.setTool('PEN')
-  editor.penAddVertex(300, 0)
-  editor.penAddVertex(340, 40)
+  editor.penAddVertex(100, 0)
+  editor.penAddVertex(140, 40)
   vi.spyOn(editor, 'penCommit').mockImplementationOnce(() => { throw new Error('Path') })
   await expect(exportDesign(editor, { format, scope: 'page' })).rejects.toThrow('path or text in progress')
   expect(exportContent).not.toHaveBeenCalled()
@@ -89,6 +89,39 @@ test('transparent SVG removes only root fills and leaves the design and history 
   expect(frame.fills).toEqual([background])
   expect(child.fills).toEqual([ink])
   expect(editor.undo.canUndo).toBe(false)
+})
+
+test('what lies beside a page\'s only frame stays out of its download, and the size says so', async () => {
+  const { editor, graph, frame, pageId } = design()
+  const green = { ...ink, color: { r: 0, g: 1, b: 0, a: 1 } }
+  const beside = graph.createNode('RECTANGLE', pageId, { x: 300, width: 40, height: 40, fills: [green] })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100, leavesOut: true })
+  expect((await exportDesign(editor, { format: 'svg', scope: 'page' })).data).not.toContain('#00FF00')
+  // Nobody misses a hidden layer.
+  graph.updateNode(beside.id, { visible: false })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100 })
+  // One that reaches over the edge is seen on the design.
+  graph.updateNode(beside.id, { visible: true, x: 180 })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 220, height: 100 })
+  expect((await exportDesign(editor, { format: 'svg', scope: 'page' })).data).toContain('#00FF00')
+  // So is one that only a blur or a slanted line's square end brings onto it.
+  graph.updateNode(beside.id, { x: 225, effects: [{ ...blur, radius: 20 }] })
+  expect(downloadDimensions(editor, 'page', 1)).not.toHaveProperty('leavesOut')
+  graph.updateNode(beside.id, { x: 300, effects: [] })
+  const line = graph.createNode('VECTOR', pageId, {
+    x: 222, y: 20, width: 60, height: 60, strokes: [{ ...green, weight: 40, align: 'CENTER', cap: 'SQUARE' }],
+    vectorNetwork: { vertices: [{ x: 0, y: 0 }, { x: 60, y: 60 }], segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }], regions: [] },
+  })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 302, height: 100, leavesOut: true })
+  graph.updateNode(line.id, { x: 240 })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100, leavesOut: true })
+  graph.deleteNode(line.id)
+  // With two frames, or none, nothing says which layers are the design.
+  const second = graph.createNode('FRAME', pageId, { x: 400, width: 50, height: 50 })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 450, height: 100 })
+  graph.deleteNode(second.id)
+  graph.deleteNode(frame.id)
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 40, height: 40 })
 })
 
 test('SVG returns readable warnings for omitted effects', async () => {
