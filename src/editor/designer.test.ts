@@ -165,6 +165,30 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click }
 }
 
+test('a panel that takes some of the canvas leaves a design shown whole, and a view the person chose where it was', async () => {
+  const { root, editor, graph, page, win, button, click } = mountEditor(390, 844)
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  Object.assign(stage, { clientWidth: 390, clientHeight: 640 })
+  win.dispatchResize(390, 843)
+  await nextTick()
+  const frame = graph.createNode('FRAME', page.id, { width: 100, height: 200 })
+  editor.zoomToFit()
+  const foot = () => frame.height * editor.state.zoom + editor.state.panY
+  expect(foot()).toBeCloseTo(640 - 16)
+
+  stage.clientHeight = 480
+  click(button('Text'))
+  await nextTick()
+  expect(foot()).toBeCloseTo(480 - 16)
+
+  editor.setZoomAroundPoint(4, 0, 0)
+  const { panX, panY } = editor.state
+  stage.clientHeight = 420
+  click(button('Colours'))
+  await nextTick()
+  expect(editor.state).toMatchObject({ zoom: 4, panX, panY })
+})
+
 test('switching Easy <-> Designer keeps one editor, one canvas mount, page, selection, zoom and Undo', async () => {
   const { editor, graph, storage, button, click } = mountEditor()
   const zoomSpy = vi.spyOn(editor, 'zoomToFit')

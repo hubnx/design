@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
-import { onMounted, onUnmounted, useTemplateRef, watchEffect } from 'vue'
+import { onMounted, onUnmounted, useTemplateRef, watch, watchEffect } from 'vue'
+import { createCanvasView } from '../engine/canvas-view.ts'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import { combineAsVariants } from '../engine/designer.ts'
 import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
@@ -8,10 +9,13 @@ import { pageBeside } from '../engine/pages.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, leaveField, switchFocus } from './focus.ts'
+import { followKeyboard } from './keyboard.ts'
 import type { EditorView } from './view.ts'
+import { isPhoneViewport } from './viewport.ts'
 
+// `layout` names the arrangement round the canvas, so its size is looked at again with each new one.
 const props = defineProps<{
-  dialogOpen: boolean; editable: boolean; view: EditorView
+  dialogOpen: boolean; editable: boolean; view: EditorView; layout: string
   editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
 }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
@@ -89,11 +93,23 @@ function openLayer() {
   if (top) editor.select([top.id])
 }
 
+const room = () => ({ width: stage.value!.clientWidth, height: stage.value!.clientHeight, margin: isPhoneViewport() ? 16 : 45 })
+let canvasView: ReturnType<typeof createCanvasView> | undefined
+let keyboardOpen = false
+function fitRoom() {
+  if (keyboardOpen && editor.state.editingTextId) canvasView?.type(room())
+  else canvasView?.resize(room())
+}
+watch(() => [props.layout, props.view, props.editable], fitRoom, { flush: 'post' })
+watch(() => [editor.state.editingTextId, editor.state.sceneVersion, editor.state.textSelectionVersion], ([id]) => { if (keyboardOpen && id) fitRoom() }, { flush: 'post' })
+
 const stops: (() => void)[] = []
 onMounted(() => {
   if (!stage.value) return
   const enabled = () => props.editable && !props.dialogOpen
+  canvasView = createCanvasView(editor, room())
   stops.push(
+    followKeyboard(stage.value, open => { keyboardOpen = open; fitRoom() }),
     installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),
     installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
   )

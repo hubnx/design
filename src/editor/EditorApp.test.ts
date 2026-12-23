@@ -51,6 +51,7 @@ const editor = vi.hoisted(() => ({
   createShape: vi.fn(),
   zoomToFit: vi.fn(),
   setReadOnly: vi.fn(),
+  setViewportChrome: vi.fn(),
   dispose: vi.fn(),
   undoAction: engineUndo,
   redoAction: vi.fn(),

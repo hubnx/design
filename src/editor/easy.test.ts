@@ -7,9 +7,10 @@ test('the engine input stays focusable, invisible and out of document flow', () 
   expect(css).toMatch(/\[data-canvas-text-input\]\s*\{[^}]*position: fixed;[^}]*opacity: 0;/)
 })
 
-test('the phone header drops the brand and gives File a separate row below history and Download', () => {
+test('on a phone the way home stays, and the file has a line of its own that no message can make taller', () => {
   const phone = css.slice(css.indexOf('@media (max-width: 899px)'))
-  expect(phone).toContain('.topbar-start { display: none; }')
-  expect(phone).toContain('.file-controls { order: 1; flex-basis: 100%;')
-  expect(phone).toContain('.title-field { min-width: 0;')
+  expect(phone).not.toContain('.topbar-start { display: none; }')
+  expect(phone).toContain('.topbar::after { content: ""; order: 4; flex-basis: 100%;')
+  expect(phone).toMatch(/\.title-field \{ order: 5; [^}]*min-width: var\(--space-0\);/)
+  expect(phone).toContain('.file-controls > :is(.inline-error, .notice-group) { order: 6; flex-basis: 100%; }')
 })
