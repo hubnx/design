@@ -67,12 +67,12 @@ export function viewportCentre(editor: Editor) {
   return editor.screenToCanvas(width / 2, height / 2)
 }
 
-/** Where a layer added at a point of the page goes: on top of the design there, outside its layout, or on the page. */
-export function placeAt(editor: Editor, point: { x: number; y: number }) {
+/** Where a layer added at a point of the page goes: on top of the design there, outside its layout, or on the page. `added` are layers that wait there for their place. */
+export function placeAt(editor: Editor, point: { x: number; y: number }, added: ReadonlySet<string> = new Set()) {
   const { graph, state: { currentPageId: page } } = editor
   // The outermost frame, in groups and sections or not. One inside a component is that component's to change.
   let design: SceneNode | undefined
-  let layer = graph.hitTestDropTarget(point.x, point.y, new Set(), page) ?? undefined
+  let layer = graph.hitTestDropTarget(point.x, point.y, added, page) ?? undefined
   while (layer && layer.id !== page) {
     if (layer.type === 'FRAME') design = layer
     else if (layer.type !== 'GROUP' && layer.type !== 'SECTION') design = undefined
@@ -113,7 +113,24 @@ function untilEditable(editor: Editor) {
   })
 }
 
-async function readPicture(file: File) {
+/** Notes where something from elsewhere is to go. Asked once that is read, says whether the same page of the same design is open and may change. */
+export function destination(editor: Editor) {
+  const { graph, state } = editor
+  const page = state.currentPageId
+  return async () => {
+    await untilEditable(editor)
+    return editor.graph === graph && state.currentPageId === page
+  }
+}
+
+/** Something from elsewhere, read and measured, that waits for its place: `make` draws its layer there, at that size. */
+export interface Arrival {
+  width: number
+  height: number
+  make: (parentId: string, place: { x: number; y: number; width: number; height: number; layoutPositioning: SceneNode['layoutPositioning'] }) => SceneNode
+}
+
+async function readImage(file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer())
   const header = imageHeader(bytes)
   if (!header || !pictureTypes.includes(header.type)) throw new Error('Expected a PNG, JPEG or WebP')
@@ -123,32 +140,45 @@ async function readPicture(file: File) {
   return { bytes, width, height }
 }
 
-/** Adds a picture in the middle of the view, small enough to be seen whole, unless the page has changed meanwhile. */
-export async function addPicture(editor: Editor, file: File, signal?: AbortSignal) {
-  if (editor.state.editingTextId) editor.commitTextEdit()
+export async function readPicture(editor: Editor, file: File): Promise<Arrival> {
+  const { graph } = editor
+  const { bytes, width, height } = await readImage(file)
+  return { width, height, make: (parentId, place) => graph.createNode('RECTANGLE', parentId, {
+    name: file.name.replace(/\.[^.]+$/, '') || file.name, fills: [stillFramePaint(editor.storeImage(bytes))], ...place,
+  }) }
+}
+
+/** Adds what was read round a point of the page, on top of the design there and small enough to be seen whole, each a little further on. One Undo step. */
+export function addOnTop(editor: Editor, label: string, arrivals: readonly Arrival[], middle: { x: number; y: number }) {
   const { graph, state } = editor
-  const page = state.currentPageId
-  const middle = viewportCentre(editor)
-  const picture = await readPicture(file)
-  await untilEditable(editor)
-  if (signal?.aborted || editor.graph !== graph || state.currentPageId !== page) return
   const { parentId, x, y, layoutPositioning } = placeAt(editor, middle)
+  const onPage = parentId === state.currentPageId
   const view = editor.getViewportSize()
-  const room = parentId === page ? { width: view.width / state.zoom, height: view.height / state.zoom } : graph.getNode(parentId)!
-  const scale = Math.min(1, room.width / picture.width, room.height / picture.height)
-  const [width, height] = [picture.width, picture.height].map(side => Math.max(1, Math.round(side * scale))) as [number, number]
+  const room = onPage ? { width: view.width / state.zoom, height: view.height / state.zoom } : graph.getNode(parentId)!
   // A frame cuts off what sticks out of it, and the view's middle is seldom its own.
-  const beside = (middle: number, side: number, whole: number) =>
-    Math.round(parentId === page ? middle - side / 2 : Math.max(0, Math.min(middle - side / 2, whole - side)))
-  editor.recordEdit({ label: `Add picture ${file.name}`, selection: 'restore' }, () => {
-    const node = graph.createNode('RECTANGLE', parentId, {
-      name: file.name.replace(/\.[^.]+$/, '') || file.name, x: beside(x, width, room.width), y: beside(y, height, room.height), width, height,
-      fills: [stillFramePaint(editor.storeImage(picture.bytes))], layoutPositioning,
+  const beside = (at: number, side: number, whole: number) =>
+    Math.round(onPage ? at - side / 2 : Math.max(0, Math.min(at - side / 2, whole - side)))
+  editor.flushNudge()
+  editor.recordEdit({ label, selection: 'restore' }, () => {
+    const added = arrivals.map((arrival, index) => {
+      const scale = Math.min(1, room.width / arrival.width, room.height / arrival.height)
+      const [width, height] = [arrival.width, arrival.height].map(side => Math.max(1, Math.round(side * scale))) as [number, number]
+      const step = index * 24 / state.zoom
+      return arrival.make(parentId, { x: beside(x + step, width, room.width), y: beside(y + step, height, room.height), width, height, layoutPositioning }).id
     })
-    putOnTop(editor, [node.id])
-    if (!state.editingTextId && !state.penState && !state.nodeEditState) editor.select([node.id])
+    putOnTop(editor, added)
+    if (!state.editingTextId && !state.penState && !state.nodeEditState) editor.select(added)
   })
   editor.requestRender()
+}
+
+/** Adds a picture in the middle of the view, unless the page has changed meanwhile. */
+export async function addPicture(editor: Editor, file: File, signal?: AbortSignal) {
+  if (editor.state.editingTextId) editor.commitTextEdit()
+  const stays = destination(editor)
+  const middle = viewportCentre(editor)
+  const picture = await readPicture(editor, file)
+  if (await stays() && !signal?.aborted) addOnTop(editor, `Add picture ${file.name}`, [picture], middle)
 }
 
 // Where the characters of a text differ, the first one's style shows and a change reaches them all, as in Figma.
@@ -231,7 +261,7 @@ export function easySelection(editor: Editor, id: string) {
     },
     async replacePicture(file: File, signal?: AbortSignal) {
       if (!picture) return
-      const { bytes } = await readPicture(file)
+      const { bytes } = await readImage(file)
       await untilEditable(editor)
       if (signal?.aborted || !current() || node.fills !== fills) return
       const imageHash = editor.storeImage(bytes)
