@@ -1,10 +1,13 @@
-import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
+import { platformSizes, type PlatformSizeId } from '@hubnx/web-parts/platform-sizes'
+import { FigmaAPI } from '@open-pencil/core/figma-api'
+import { headlessRenderer, headlessRenderNodes } from '@open-pencil/core/io/formats/raster'
 import { computeAllLayouts, installTextMeasurer } from '@open-pencil/core/layout'
 import { installTextInkMeasurer, prepareGraphFonts } from '@open-pencil/core/text'
-import { SceneGraph } from '@open-pencil/scene-graph'
+import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
+import { resizeScript } from '../../gate0/resize-script.ts'
 import { useLocalFonts } from './node-fonts.ts'
 import { templateTree } from './template-tree.ts'
-import { loadTemplateIntoGraph, REFLOW_OPTIONAL_KEY } from './templates.ts'
+import { loadTemplateIntoGraph, REFLOW_OPTIONAL_KEY, renderJSX } from './templates.ts'
 
 useLocalFonts()
 const renderer = await headlessRenderer()
@@ -40,4 +43,24 @@ export async function layOutTemplate(source: string) {
   }
   read(root, false)
   return { graph, root, optional, lines, spills }
+}
+
+/** Run Gate 0 on the original JSX, before the editor moves the resize marks out of the layer names. */
+export async function resizeTemplate(source: string, sizeId: PlatformSizeId) {
+  const graph = new SceneGraph()
+  const page = graph.getPages()[0]!
+  await renderJSX(graph, source, { parentId: page.id })
+  const figma = new FigmaAPI(graph, { renderer: () => renderer })
+  figma.exportImage = (ids, options) => headlessRenderNodes(graph, page.id, ids, options)
+  const script = resizeScript(platformSizes.filter(size => size.id === sizeId))
+  const run = new Function('figma', `return (async () => {\n${script}\n})()`)
+  const { report } = await run(figma)
+  const row = graph.getChildren(page.id).at(-1)!
+  const copy = graph.getChildren(row.id)[0]!
+  const layers = new Map(graph.flattenTree(copy.id).map(({ node }) => [node.name, node]))
+  return { layers, spills: report[0].spills as string[] }
+}
+
+export function wordWidth(node: SceneNode, text: string) {
+  return renderer.measureTextNode({ ...node, text, textAutoResize: 'WIDTH_AND_HEIGHT' })!.width
 }
