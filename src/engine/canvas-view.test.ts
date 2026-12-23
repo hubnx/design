@@ -128,12 +128,29 @@ test('turned text is in sight as it is typed', () => {
   expect(bottom).toBeLessThanOrEqual(240 - 16 + 1e-6)
 })
 
-test('a view moved while typing stays when the keyboard goes', () => {
+test.each([
+  ['', false],
+  [', also after more is typed', true],
+])('a view moved while typing stays when the keyboard goes%s', (_, typedOn) => {
   const { editor, frame, view } = flyer()
   typeIn(editor, frame.id, { x: 40, y: 1000 }, { x: 200, y0: 0, y1: 30 })
   view.type(overKeyboard)
   editor.pan(-30, 60)
   const moved = viewOf(editor)
+  if (typedOn) {
+    view.type(overKeyboard)
+    expect(viewOf(editor)).not.toEqual(moved) // back above the keyboard
+  }
   view.resize(phone)
   expect(viewOf(editor)).toEqual(moved)
+})
+
+test('a line typed below a box of a fixed height is in sight', () => {
+  const { editor, frame, view } = flyer()
+  const caret = { x: 60, y0: 60, y1: 90 }
+  const text = typeIn(editor, frame.id, { x: 40, y: 900 }, caret)
+  view.type(overKeyboard)
+  const { zoom, panY } = editor.state
+  expect((900 + caret.y1) * zoom + panY).toBeCloseTo(240 - 16)
+  expect(placeOf(editor, text.id).top).toBeGreaterThanOrEqual(16)
 })

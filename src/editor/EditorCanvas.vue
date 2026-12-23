@@ -94,7 +94,7 @@ function fitRoom() {
   else canvasView?.resize(room())
 }
 watch(() => [props.layout, props.view, props.editable], fitRoom, { flush: 'post' })
-watch(() => [editor.state.editingTextId, editor.state.sceneVersion], ([id]) => { if (keyboardOpen && id) fitRoom() }, { flush: 'post' })
+watch(() => [editor.state.editingTextId, editor.state.sceneVersion, editor.state.textSelectionVersion], ([id]) => { if (keyboardOpen && id) fitRoom() }, { flush: 'post' })
 
 const stops: (() => void)[] = []
 onMounted(() => {
@@ -102,7 +102,7 @@ onMounted(() => {
   const enabled = () => props.editable && !props.dialogOpen
   canvasView = createCanvasView(editor, room())
   stops.push(
-    followKeyboard(open => { keyboardOpen = open; fitRoom() }),
+    followKeyboard(stage.value, open => { keyboardOpen = open; fitRoom() }),
     installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),
     installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
   )

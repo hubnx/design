@@ -24,7 +24,7 @@ function takeRoom(editor: Editor, { width, height, margin }: Room) {
   editor.setViewportChrome({ left: margin - RULERS.left, right: margin - RULERS.right, top: margin - RULERS.top, bottom: margin - RULERS.bottom })
 }
 
-/** Moves the view no further than it takes to have the text in sight, or its caret where all of it is too much. */
+/** Moves the view no further than it takes to have the text in sight, its caret too, or that alone where all is too much. */
 function showTyping(editor: Editor, { width, height }: Room) {
   const { graph, state } = editor
   const text = graph.getNode(state.editingTextId ?? '')
@@ -43,22 +43,25 @@ function showTyping(editor: Editor, { width, height }: Room) {
   if (readable > state.zoom) editor.setZoomAroundPoint(readable, 0, 0)
   const { panX, panY, zoom } = state
   const along = (at: 'x' | 'y', side: 'width' | 'height', pan: number, space: number) => {
-    const box = whole[side] * zoom > space - 2 * CLEAR ? line : whole
-    const start = box[at] * zoom + pan
-    return Math.max(CLEAR - start, Math.min(0, space - CLEAR - start - box[side] * zoom))
+    // Lines typed in a box of a fixed height go on below it.
+    let [from, to] = [Math.min(whole[at], line[at]), Math.max(whole[at] + whole[side], line[at] + line[side])]
+    if ((to - from) * zoom > space - 2 * CLEAR) [from, to] = [line[at], line[at] + line[side]]
+    const start = from * zoom + pan
+    return Math.max(CLEAR - start, Math.min(0, space - CLEAR - start - (to - from) * zoom))
   }
   editor.pan(along('x', 'width', panX, width), along('y', 'height', panY, height))
 }
 
 export function createCanvasView(editor: Editor, room: Room) {
   let typing: { before: View; after: View } | null = null
+  /** The view as the person left it: what typing moved doesn't count, unless they have moved it since. */
+  const chosen = () => typing && alike(viewOf(editor), typing.after) ? typing.before : viewOf(editor)
   takeRoom(editor, room)
   return {
     /** The canvas has another size. A design shown whole is shown whole again; a view the person chose stays. */
     resize(next: Room) {
       if (!typing && next.width === room.width && next.height === room.height && next.margin === room.margin) return
-      // What typing moved goes back, unless the person has moved it since.
-      const shown = typing && alike(viewOf(editor), typing.after) ? typing.before : viewOf(editor)
+      const shown = chosen()
       typing = null
       const whole = [room, { ...room, ...editor.getViewportSize() }].some(old => {
         takeRoom(editor, old)
@@ -73,7 +76,7 @@ export function createCanvasView(editor: Editor, room: Room) {
     },
     /** This is what a phone's keyboard leaves of the canvas while text is typed on it. */
     type(left: Room) {
-      const before = typing?.before ?? viewOf(editor)
+      const before = chosen()
       takeRoom(editor, left)
       showTyping(editor, left)
       typing = { before, after: viewOf(editor) }

@@ -5,8 +5,8 @@
 const KEYBOARD_MIN = 120
 const TIGHT = 240
 
-/** Marks the page while a keyboard covers part of it, and tells of each change to what is left. */
-export function followKeyboard(changed: (open: boolean) => void): () => void {
+/** Marks the page while a keyboard covers part of it, and tells of each change to what is left, of the page or of its canvas. */
+export function followKeyboard(canvas: Element, changed: (open: boolean) => void): () => void {
   const seen = typeof window === 'undefined' ? null : window.visualViewport
   if (!seen) return () => {}
   const { dataset, style } = document.documentElement
@@ -31,9 +31,13 @@ export function followKeyboard(changed: (open: boolean) => void): () => void {
     left = height
     changed(open)
   }
+  // An alert above the canvas takes some of its height too.
+  const resized = new ResizeObserver(() => { if (left) changed(true) })
+  resized.observe(canvas)
   seen.addEventListener('resize', read)
   seen.addEventListener('scroll', read)
   return () => {
+    resized.disconnect()
     seen.removeEventListener('resize', read)
     seen.removeEventListener('scroll', read)
     mark(0)

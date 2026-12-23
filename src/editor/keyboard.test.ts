@@ -9,14 +9,17 @@ function phone(height = 844) {
   const style = { setProperty: (name: string, value: string) => styles.set(name, value), removeProperty: (name: string) => styles.delete(name) }
   vi.stubGlobal('window', { innerHeight: height, visualViewport: seen })
   vi.stubGlobal('document', { documentElement: { dataset, style } })
+  let resizeCanvas = () => {}
+  const disconnect = vi.fn()
+  vi.stubGlobal('ResizeObserver', class { constructor(told: () => void) { resizeCanvas = told }; observe() {}; disconnect = disconnect })
   onTestFinished(() => { vi.unstubAllGlobals() })
   const changed = vi.fn()
-  const stop = followKeyboard(changed)
+  const stop = followKeyboard({} as Element, changed)
   const see = (part: { height?: number; pageTop?: number; scale?: number }, event = 'resize') => {
     Object.assign(seen, part)
     seen.dispatchEvent(new Event(event))
   }
-  return { changed, dataset, styles, see, stop }
+  return { changed, dataset, styles, see, stop, disconnect, resizeCanvas: () => resizeCanvas() }
 }
 
 test('the part above the keyboard is marked, follows the page as it scrolls, and goes with the keyboard', () => {
@@ -50,10 +53,23 @@ test.each([
   expect(dataset).toEqual({})
 })
 
+test('an alert that takes some of the canvas counts only while the keyboard is open', () => {
+  const { changed, see, resizeCanvas } = phone()
+  resizeCanvas()
+  expect(changed).not.toHaveBeenCalled()
+  see({ height: 508 })
+  resizeCanvas()
+  expect(changed.mock.calls).toEqual([[true], [true]])
+  see({ height: 844 })
+  resizeCanvas()
+  expect(changed.mock.calls).toEqual([[true], [true], [false]])
+})
+
 test('leaving the editor with the keyboard open leaves the page as it was', () => {
-  const { changed, dataset, styles, see, stop } = phone()
+  const { changed, dataset, styles, see, stop, disconnect } = phone()
   see({ height: 508 })
   stop()
+  expect(disconnect).toHaveBeenCalled()
   expect(dataset).toEqual({})
   expect(styles.size).toBe(0)
   see({ height: 400 })
