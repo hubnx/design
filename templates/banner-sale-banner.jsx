@@ -8,7 +8,7 @@
     <Frame name="Details" w="fill" h="fill" flex="col" justify="center" gap={16} px={12}>
       <Text name="Store" w="fill" size={20} font="Poppins" weight={800} letterSpacing="8%" color="#B81D24">ALDER &amp; PINE OUTFITTERS</Text>
       <Text name="Items" w="fill" size={42} font="Poppins" weight={800} lineHeight="114%" color="#17171A">Winter coats, boots &amp; knits</Text>
-      <Text name="Dates?" w="fill" size={22} font="Poppins" weight={500} color="#4A4A52">Online and in store through Feb 14</Text>
+      <Text name="Dates" w="fill" size={22} font="Poppins" weight={500} color="#4A4A52">Online and in store through Feb 14</Text>
       <Frame name="Code pill" w="hug" h="hug" flex="row" px={22} py={10} rounded={12} bg="#17171A" items="center">
         <Text name="Promo code" size={22} font="Poppins" weight={700} color="#FFFDF9">Use code WINTER50</Text>
       </Frame>

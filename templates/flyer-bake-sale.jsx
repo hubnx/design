@@ -10,7 +10,7 @@
       <Text name="Menu list" w="fill" size={20} font="DM Sans" weight={500} lineHeight="145%" color="#4A2511">Sourdough loaves · $6{"\n"}Brown butter cookies · $3{"\n"}Apple hand pies · $4</Text>
     </Frame>
     <Frame name="Schedule" w="fill" h="hug" flex="col" p={24} gap={10} rounded={18} bg="#F2E2CC" justify="center">
-      <Text name="When" w="fill" size={28} font="DM Sans" weight={700} color="#2D160A">May 16 · 9 am–1 pm</Text>
+      <Text name="When" w="fill" size={28} font="DM Sans" weight={700} color="#2D160A">May 15 · 9 am–1 pm</Text>
       <Text name="Where" w="fill" size={22} font="DM Sans" weight={500} color="#4A2511">Maple Grove School Yard</Text>
       <Text name="Address" w="fill" size={18} font="DM Sans" weight={400} color="#7C2D12">412 Cedar Ave · Cash or card</Text>
     </Frame>

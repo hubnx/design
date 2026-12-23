@@ -12,7 +12,7 @@
     </Frame>
     <Frame name="Box office" w="fill" h="hug" flex="col" justify="center" px={44} py={42} gap={12} bg="#FFE9C2">
       <Text name="Performance" w="fill" textAlign="center" size={42} font="Playfair Display" weight={700} color="#390D20">Friday, March 12, 2027 · 7:30 pm</Text>
-      <Text name="Theatre" w="fill" textAlign="center" size={28} font="Montserrat" weight={500} color="#390D20">Lyric Theatre · 16 Tansy Street, Bristol</Text>
+      <Text name="Theatre" w="fill" textAlign="center" size={28} font="Montserrat" weight={500} color="#390D20">Larch Theatre · 16 Tansy Street, Bristol</Text>
       <Text name="Tickets" w="fill" textAlign="center" size={30} font="Montserrat" weight={700} color="#8F1D37">£18 at the door</Text>
     </Frame>
   </Frame>

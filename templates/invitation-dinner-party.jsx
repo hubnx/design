@@ -13,7 +13,7 @@
   <Frame name="Details" w="fill" h="hug" flex="col" gap={10}>
     <Frame name="When and where" w="fill" h="hug" flex="row" justify="between" items="center" gap={12}>
       <Frame name="Date block" w="fill" h="hug" flex="col" gap={2}>
-        <Text name="Date" w="fill" size={15} font="Montserrat" weight={700} color="#F6EFE6">Friday, October 23</Text>
+        <Text name="Date" w="fill" size={15} font="Montserrat" weight={700} color="#F6EFE6">Friday, October 22</Text>
         <Text name="Time" w="fill" size={13} font="DM Sans" weight={500} color="#E8A87C">7:00 pm cocktails · 7:45 pm dinner</Text>
       </Frame>
       <Frame name="Place block" w="fill" h="hug" flex="col" gap={2} items="end">
@@ -22,7 +22,7 @@
       </Frame>
     </Frame>
     <Frame name="RSVP bar" w="fill" h="hug" flex="row" justify="between" items="center" px={14} py={10} rounded={10} bg="#7C2D2B" gap={10}>
-      <Text name="RSVP" size={12} font="Montserrat" weight={600} color="#F6EFE6">RSVP elena@waverlytable.example by Oct 16</Text>
+      <Text name="RSVP" size={12} font="Montserrat" weight={600} color="#F6EFE6">Text Elena by Oct 15 · (718) 555-0142</Text>
       <Text name="Note?" size={12} font="DM Sans" weight={400} color="#F6EFE6">Bring a bottle</Text>
     </Frame>
   </Frame>

@@ -2,7 +2,7 @@
   <Frame name="Top" w="fill" h="hug" flex="col" gap={16}>
     <Text name="Kicker?" w="fill" size={28} font="Caveat" weight={700} color="#C2410C">Everyone welcome</Text>
     <Text name="Headline" w="fill" size={104} font="Inter" weight={800} lineHeight="95%" color="#431407">Bake Sale</Text>
-    <Text name="Subhead?" w="fill" size={32} font="Inter" weight={500} color="#7C2D12">Cookies, pies and bread, all made by our neighbours</Text>
+    <Text name="Subhead?" w="fill" size={32} font="Inter" weight={500} color="#7C2D12">Cookies, pies and bread, all made by our neighbors</Text>
   </Frame>
   <Frame name="Middle ⇄" w="fill" h="fill" flex="row" gap={32}>
     <Rectangle name="Picture?" w="fill" h="fill" rounded={24} bg="#FDBA74" />
@@ -13,7 +13,7 @@
     </Frame>
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" py={20} px={28} rounded={20} bg="#C2410C">
-    <Text name="Contact" size={22} font="Inter" weight={600} color="#FFF7EC">oakstreet.org</Text>
+    <Text name="Contact" size={22} font="Inter" weight={600} color="#FFF7EC">Text (503) 555-0142</Text>
     <Text name="Price" size={22} font="Inter" weight={600} color="#FFF7EC">Free entry</Text>
   </Frame>
 </Frame>

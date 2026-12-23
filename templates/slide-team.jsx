@@ -1,7 +1,7 @@
 <Frame name="Team slide" w={1920} h={1080} flex="col" p={80} gap={44} bg="#FAF6F0">
   <Frame name="Header" w="fill" h="hug" flex="col" gap={12}>
     <Text name="Title" w="fill" size={68} font="Playfair Display" weight={700} lineHeight="104%" color="#1C1917">The People Behind Cedar Press</Text>
-    <Text name="Studio location" w="fill" size={26} font="DM Sans" weight={600} color="#9A3412">Independent book &amp; exhibition studio · Portland, Oregon · cedarpress.co</Text>
+    <Text name="Studio location" w="fill" size={26} font="DM Sans" weight={600} color="#9A3412">Independent book &amp; exhibition studio · Portland, Oregon</Text>
   </Frame>
   <Frame name="Members ⇄" w="fill" h="fill" flex="row" gap={36} items="stretch">
     <Frame name="Maya card" w="fill" h="fill" flex="col" p={32} gap={18} rounded={24} bg="#FFFFFF">

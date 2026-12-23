@@ -9,7 +9,7 @@
       <Text name="Quotation" w="fill" textAlign="center" size={88} font="Lora" weight={600} lineHeight="118%" color="#FDF8EE">“Start before you feel ready. Every craft begins as a rough first draft.”</Text>
       <Frame name="Byline" w="fill" h="hug" flex="col" items="center" gap={8}>
         <Text name="Author" w="fill" textAlign="center" size={32} font="Inter" weight={700} color="#F5C451">— Clara Ortiz</Text>
-        <Text name="Source?" w="fill" textAlign="center" size={22} font="Inter" weight={500} color="#DBEAFE">Workshop Notes, 2024</Text>
+        <Text name="Source?" w="fill" textAlign="center" size={22} font="Inter" weight={500} color="#DBEAFE">Workshop Notes</Text>
       </Frame>
     </Frame>
   </Frame>

@@ -6,7 +6,7 @@
       <Star name="Small bloom" points={8} innerRadius={0.58} w={62} h={62} bg="#6946A4" />
     </Frame>
     <Text name="Invitation?" w="fill" textAlign="center" size={86} font="Caveat" weight={700} color="#912051">Tell me about your wedding</Text>
-    <Text name="Email" w="fill" textAlign="center" size={156} font="Lora" weight={600} lineHeight="120%" color="#321B58">lea@iris.studio</Text>
+    <Text name="Email" w="fill" textAlign="center" size={156} font="Lora" weight={600} lineHeight="120%" color="#321B58">lea@irisstudio.example</Text>
     <Text name="Enquiry details" w="fill" textAlign="center" size={42} font="Lora" color="#321B58">Please include your date, venue and flower budget.</Text>
   </Frame>
   <Frame name="Calling card" w="fill" h="hug" flex="row" items="center" gap={28} px={44} py={26} rounded={40} bg="#321B58">

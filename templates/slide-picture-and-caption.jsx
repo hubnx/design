@@ -2,7 +2,7 @@
   <Rectangle name="Feature photo?" w="fill" h="fill" rounded={24} fills={[linearGradient([['#F59E0B', 0], ['#C2410C', 0.5], ['#431407', 1]], { transform: [[0.85, 0.52, 0], [-0.52, 0.85, 0.25]] })]} />
   <Frame name="Caption bar ⇄" w="fill" h="hug" flex="row" p={44} gap={48} rounded={24} bg="#24201E" items="center">
     <Frame name="Title block" w="fill" h="hug" flex="col" gap={10}>
-      <Text name="Location" w="fill" size={20} font="Poppins" weight={700} letterSpacing="10%" color="#F59E0B">KYOTO BOTANICAL GARDEN · OCT 2026</Text>
+      <Text name="Location" w="fill" size={20} font="Poppins" weight={700} letterSpacing="10%" color="#F59E0B">LARKSPUR TEA GARDEN · OCT 2027</Text>
       <Text name="Headline" w="fill" size={52} font="Poppins" weight={700} lineHeight="106%" color="#FAF7F2">Timber Pavilion at Dawn</Text>
     </Frame>
     <Frame name="Caption block" w="fill" h="hug" flex="col" gap={12}>

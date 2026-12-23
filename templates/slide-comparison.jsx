@@ -1,7 +1,7 @@
 <Frame name="Comparison slide" w={1920} h={1080} flex="col" p={80} gap={40} bg="#F1F5F9">
   <Frame name="Header" w="fill" h="hug" flex="col" gap={10}>
     <Text name="Title" w="fill" size={64} font="Montserrat" weight={800} lineHeight="104%" color="#0F172A">Compare Our Plans</Text>
-    <Text name="Offer" w="fill" size={26} font="Inter" weight={600} color="#1E3A8A">Annual billing in USD · Save up to 20% at cedarworks.app/pricing</Text>
+    <Text name="Offer" w="fill" size={26} font="Inter" weight={600} color="#1E3A8A">Annual billing in USD · Save up to 20% at cedarworks.example/pricing</Text>
   </Frame>
   <Frame name="Plans ⇄" w="fill" h="fill" flex="row" gap={36} items="stretch">
     <Frame name="Starter plan" w="fill" h="fill" flex="col" p={44} gap={24} rounded={24} bg="#FFFFFF">

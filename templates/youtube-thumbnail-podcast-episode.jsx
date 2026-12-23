@@ -9,7 +9,7 @@
   <Frame name="Interview ⇄" w="fill" h="fill" flex="row" items="center" gap={56}>
     <Ellipse name="Guest portrait?" w={440} h={440} fills={[radialGradient([['#FCD8AF', 0], ['#D78598', 0.7], ['#BE6E8C', 1]])]} />
     <Frame name="Conversation" w="fill" h="fill" flex="col" gap={32} justify="center">
-      <Text name="Topic" w="fill" font="Lora" size={124} weight={700} lineHeight="103%" color="#FFF1DB">When to quit</Text>
+      <Text name="Topic" w="fill" font="Lora" size={104} weight={700} lineHeight="103%" color="#FFF1DB">When to quit</Text>
       <Text name="Guest" w="fill" font="DM Sans" size={44} weight={600} color="#FFB862">with Nina Patel</Text>
     </Frame>
   </Frame>

@@ -3,7 +3,7 @@
     <Frame name="Channel" w="fill" h="fill" flex="col" gap={14} justify="center">
       <Frame name="Live badge?" w="hug" h="hug" flex="row" items="center" gap={10} px={18} py={8} rounded={999} bg="#FF5C8A">
         <Ellipse name="Signal dot" w={10} h={10} bg="#100D1E" />
-        <Text name="Live label" size={18} font="Titillium Web" weight={900} letterSpacing="8%" color="#100D1E">LIVE 4 NIGHTS A WEEK</Text>
+        <Text name="Live label" size={18} font="Titillium Web" weight={900} letterSpacing="8%" color="#100D1E">LIVE 4 DAYS A WEEK</Text>
       </Frame>
       <Text name="Channel name" w="fill" size={76} font="Space Grotesk" weight={700} lineHeight="96%" color="#F8FAFC">KAIRO PLAYS</Text>
       <Text name="Games" w="fill" size={24} font="Titillium Web" weight={600} lineHeight="130%" color="#5CE1E6">Indie roguelikes · Co-op runs · Speedrun PBs</Text>
