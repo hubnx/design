@@ -3,7 +3,7 @@
 // number in one belongs to anybody.
 import { globSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { layOutTemplate } from '../tests/helpers/lay-out-template.ts'
+import { layOutTemplate } from '../src/engine/lay-out-template.ts'
 
 const templateYear = 2027
 const opens = Date.UTC(2026, 11, 30) // the day hubnx Design opens

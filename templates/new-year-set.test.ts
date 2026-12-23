@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { createDesignEditor } from '../src/engine/index.ts'
 import { useLocalFonts } from '../src/engine/node-fonts.ts'
-import { layOutTemplate } from '../tests/helpers/lay-out-template.ts'
+import { layOutTemplate } from '../src/engine/lay-out-template.ts'
 
 const templates = [
   { name: 'instagram-post-happy-birthday', width: 1080, height: 1080, facts: ['Greeting', 'Birthday person', 'Sender'] },

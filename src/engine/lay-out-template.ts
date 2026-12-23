@@ -2,9 +2,9 @@ import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import { computeAllLayouts, installTextMeasurer } from '@open-pencil/core/layout'
 import { installTextInkMeasurer, prepareGraphFonts } from '@open-pencil/core/text'
 import { SceneGraph } from '@open-pencil/scene-graph'
-import { useLocalFonts } from '../../src/engine/node-fonts.ts'
-import { templateTree } from '../../src/engine/template-tree.ts'
-import { loadTemplateIntoGraph, REFLOW_OPTIONAL_KEY } from '../../src/engine/templates.ts'
+import { useLocalFonts } from './node-fonts.ts'
+import { templateTree } from './template-tree.ts'
+import { loadTemplateIntoGraph, REFLOW_OPTIONAL_KEY } from './templates.ts'
 
 useLocalFonts()
 const renderer = await headlessRenderer()
@@ -12,8 +12,9 @@ installTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth)
 installTextInkMeasurer((node) => renderer.measureTextInk(node))
 
 /**
- * A template as the app places it, laid out in the site's own fonts: every line of its text, whether a small copy may
- * drop that line (its own mark or that of a frame around it), and every layer that runs over 1 px out of its frame.
+ * For the tests, in Node. A template as the app places it, laid out in the site's own fonts: every line of its text,
+ * whether a small copy may drop that line (its own mark or that of a frame around it), and every layer that runs over
+ * 1 px out of its frame.
  */
 export async function layOutTemplate(source: string) {
   const graph = new SceneGraph()
