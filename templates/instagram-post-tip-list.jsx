@@ -51,7 +51,7 @@
     </Frame>
   </Frame>
   <Frame name="Footer?" w="fill" h="hug" flex="row" justify="between" items="center" px={28} py={18} rounded={16} bg="#14261C">
-    <Text name="Handle" size={22} font="DM Sans" weight={700} color="#F5F3EE">@northlightstudio</Text>
+    <Text name="Handle" size={22} font="DM Sans" weight={700} color="#F5F3EE">@northlight-studio</Text>
     <Text name="Prompt?" size={22} font="DM Sans" weight={500} color="#A7F3D0">Save for your next shoot</Text>
   </Frame>
 </Frame>

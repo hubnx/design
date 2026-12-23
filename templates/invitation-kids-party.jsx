@@ -9,7 +9,7 @@
         <Rectangle name="Birthday photo?" w="fill" h="fill" rounded={36} fills={[linearGradient([['#92E1FA', 0], ['#CEB7FF', 0.5], ['#FF9ED6', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
         <Frame name="Skate decoration?" w="hug" h="hug" flex="col" gap={16} items="center">
           <Star name="Sparkle" points={4} innerRadius={0.35} w={46} h={46} bg="#FF9ED6" />
-          <Vector name="Roller skate" w={92} h={88} bg="#E0FF5C" d="M4 0H43V9H30V14H45V22H32V27H49Q53 37 74 38Q92 39 92 58H0Z M0 62H92V67H0Z M11 79A9 9 0 1 1 29 79A9 9 0 1 1 11 79Z M62 79A9 9 0 1 1 80 79A9 9 0 1 1 62 79Z" />
+          <Vector name="Roller skate" w={92} h={88} bg="#E0FF5C" d="M4 0H44V26Q50 37 70 39Q92 41 92 58H0V4Q0 0 4 0Z M0 62H92V67H0Z M11 79A9 9 0 1 1 29 79A9 9 0 1 1 11 79Z M62 79A9 9 0 1 1 80 79A9 9 0 1 1 62 79Z" />
           <Star name="Twinkle" points={4} innerRadius={0.35} w={32} h={32} bg="#92E1FA" />
         </Frame>
       </Frame>

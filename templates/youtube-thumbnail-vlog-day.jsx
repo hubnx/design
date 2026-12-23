@@ -2,7 +2,7 @@
   <Frame name="Travel diary" w="fill" h="hug" flex="row" items="center" gap={32}>
     <Text name="Day" font="Caveat" size={52} weight={700} color="#A33D25">day four</Text>
     <Rectangle name="Rule" w="fill" h={2} bg="#BC7858" />
-    <Text name="Date?" font="Caveat" size={42} weight={600} color="#803A27">12 April 2026</Text>
+    <Text name="Date?" font="Caveat" size={42} weight={600} color="#803A27">12 April 2027</Text>
   </Frame>
   <Frame name="Snapshots" w="fill" h="fill" flex="row" gap={18}>
     <Rectangle name="Morning market" w="fill" h="fill" fills={[linearGradient([['#FBD6AF', 0], ['#D88163', 1]], { transform: [[0.5, 0.5, 0], [-0.5, 0.5, 0.5]] })]} />

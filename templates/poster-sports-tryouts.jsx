@@ -1,7 +1,7 @@
 <Frame name="Sports tryouts poster" w={1056} h={1632} flex="col" bg="#121212">
   <Frame name="Top stripe" w="fill" h="hug" flex="row" justify="between" items="center" px={56} py={24} bg="#C81E1E">
-    <Text name="Club" size={24} font="Montserrat" weight={800} letterSpacing="10%" color="#FFFFFF">METRO FC ACADEMY</Text>
-    <Text name="Season?" size={22} font="Montserrat" weight={700} letterSpacing="8%" color="#FFFFFF">FALL 2026 ROSTER</Text>
+    <Text name="Club" size={24} font="Montserrat" weight={800} letterSpacing="10%" color="#FFFFFF">LARCH FC ACADEMY</Text>
+    <Text name="Season?" size={22} font="Montserrat" weight={700} letterSpacing="8%" color="#FFFFFF">FALL 2027 ROSTER</Text>
   </Frame>
   <Frame name="Field ⇄" w="fill" h="fill" flex="col">
     <Rectangle name="Action photo?" w="fill" h="fill" fills={[linearGradient([['#2C3647', 0], ['#9F1D2C', 0.55], ['#18181B', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
@@ -13,7 +13,7 @@
       <Frame name="Logistics" w="fill" h="hug" flex="row" gap={22} items="stretch">
         <Frame name="Schedule card" w="fill" h="hug" flex="col" p={26} gap={8} rounded={14} bg="#242424" justify="center">
           <Text name="When label?" w="fill" size={18} font="Montserrat" weight={800} letterSpacing="10%" color="#F87171">DATE &amp; CHECK-IN</Text>
-          <Text name="Date" w="fill" size={30} font="Montserrat" weight={800} color="#FFFFFF">Saturday, Aug 22</Text>
+          <Text name="Date" w="fill" size={44} font="Montserrat" weight={800} color="#FFFFFF">Saturday, Aug 21</Text>
           <Text name="Time" w="fill" size={21} font="Montserrat" weight={500} color="#E5E5E5">9:00 am check-in · Drills 9:30 am</Text>
         </Frame>
         <Frame name="Location card" w="fill" h="hug" flex="col" p={26} gap={8} rounded={14} bg="#242424" justify="center">
@@ -28,7 +28,7 @@
     </Frame>
   </Frame>
   <Frame name="Register bar" w="fill" h="hug" flex="row" justify="between" items="center" px={56} py={26} bg="#FFFFFF">
-    <Text name="Website" size={28} font="Montserrat" weight={800} color="#121212">metrofc.org/tryouts</Text>
+    <Text name="Sign up" size={28} font="Montserrat" weight={800} color="#121212">Register at check-in</Text>
     <Text name="Fee" size={26} font="Montserrat" weight={800} color="#B91C1C">$15 · Tryout jersey included</Text>
   </Frame>
 </Frame>

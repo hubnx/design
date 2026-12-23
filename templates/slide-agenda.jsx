@@ -8,7 +8,7 @@
       </Frame>
       <Frame name="Screening details" w="fill" h="hug" flex="col" gap={8}>
         <Text name="Date" w="fill" size={44} font="DM Sans" weight={700} color="#FFF4DE">18 March 2027</Text>
-        <Text name="Venue" w="fill" size={40} font="DM Sans" color="#FFF4DE">Rex Cinema, Bristol</Text>
+        <Text name="Venue" w="fill" size={40} font="DM Sans" color="#FFF4DE">Moth Cinema, Bristol</Text>
       </Frame>
     </Frame>
     <Frame name="Running order" w="fill" h="fill" flex="col" px={84} py={44} gap={0} bg="#FFF4DE">
