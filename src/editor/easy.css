@@ -41,6 +41,9 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 /* Alerts and inline errors (§8) */
 .shell-alert, .inline-error { display: flex; align-items: center; gap: var(--space-2); color: var(--wrong); overflow-wrap: anywhere; }
 .shell-alert { padding: var(--space-3) var(--space-4); background: var(--surface); border-bottom: var(--stroke-width) solid var(--line); }
+/* Below the workspace, so the canvas under a pointer never moves when it appears. */
+.shell-notice { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--warn-ground); color: var(--warn); }
+.shell-notice-text { flex: 1 1 var(--width-dock); }
 
 /* Workspace grid (§6): keeps #canvas stable across view and width changes. */
 .editor-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "left bar right" "left canvas right"; flex: 1; min-height: var(--space-0); }

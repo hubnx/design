@@ -4,6 +4,7 @@ import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../eng
 import { createPendingFileStore } from '../pending-file.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
+import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
 import EasyControls from './EasyControls.vue'
@@ -186,5 +187,6 @@ async function openTemplate(id: string) {
     </EasyControls>
     <div id="right-panel"></div>
   </main>
+  <ClearingNotice :storage="storage" />
   <div id="dialogs"><DownloadDialog v-if="downloadOpen" @close="downloadOpen = false" /></div>
 </template>
