@@ -11,7 +11,7 @@ export { provideEditor, useEditor } from '@open-pencil/vue'
 export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
-export { downloadDimensions, exportDesign, isRaster, type DesignExportOptions, type DownloadFormat } from './export.ts'
+export { downloadDimensions, exportDesign, isRaster, waitForFonts, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 export { blankPageNotice, readAsFig, type OpenableFile } from './open-file.ts'
 export type { Editor }

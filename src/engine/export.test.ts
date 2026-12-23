@@ -97,8 +97,19 @@ test('what lies beside a page\'s only frame stays out of its download, and the s
   graph.updateNode(beside.id, { visible: true, x: 180 })
   expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 220, height: 100 })
   expect((await exportDesign(editor, { format: 'svg', scope: 'page' })).data).toContain('#00FF00')
+  // So is one that only a blur or a slanted line's square end brings onto it.
+  graph.updateNode(beside.id, { x: 225, effects: [{ ...blur, radius: 20 }] })
+  expect(downloadDimensions(editor, 'page', 1)).not.toHaveProperty('leavesOut')
+  graph.updateNode(beside.id, { x: 300, effects: [] })
+  const line = graph.createNode('VECTOR', pageId, {
+    x: 222, y: 20, width: 60, height: 60, strokes: [{ ...green, weight: 40, align: 'CENTER', cap: 'SQUARE' }],
+    vectorNetwork: { vertices: [{ x: 0, y: 0 }, { x: 60, y: 60 }], segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }], regions: [] },
+  })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 302, height: 100, leavesOut: true })
+  graph.updateNode(line.id, { x: 240 })
+  expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 200, height: 100, leavesOut: true })
+  graph.deleteNode(line.id)
   // With two frames, or none, nothing says which layers are the design.
-  graph.updateNode(beside.id, { x: 300 })
   const second = graph.createNode('FRAME', pageId, { x: 400, width: 50, height: 50 })
   expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 450, height: 100 })
   graph.deleteNode(second.id)

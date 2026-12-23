@@ -1,7 +1,6 @@
 import type { Editor } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
-import { cloneVectorNetwork } from '@open-pencil/scene-graph/copy'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
@@ -45,8 +44,13 @@ export function keepOpenPath(editor: Editor) {
   if (penState) editor.penCommit(false)
   const before = path?.origAbsNetwork
   if (path) editor.commitNodeEditChanges()
+  const [from] = path?.vertices ?? []
+  const [to] = path?.origAbsNetwork.vertices ?? []
   // Auto layout moves a layer whose path grew or shrank. The open path goes with it, or it would never match its layer.
-  if (path && path.origAbsNetwork !== before) Object.assign(path, cloneVectorNetwork(path.origAbsNetwork))
+  if (path && path.origAbsNetwork !== before && from && to) {
+    const [x, y] = [to.x - from.x, to.y - from.y]
+    path.vertices = path.vertices.map(point => ({ ...point, x: point.x + x, y: point.y + y }))
+  }
   if (hasOpenPath(editor)) throw new Error('The path was not kept')
 }
 

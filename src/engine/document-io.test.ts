@@ -176,6 +176,25 @@ test('a changed path that its frame’s layout then moves is kept, and stays ope
   expect(graph.getNode(id)).toMatchObject({ y: 130, height: 40 })
 })
 
+// OpenPencil 0.18.0 keeps a path without the colours of its parts. A file made then would lack what the canvas still shows.
+test('a path whose parts lose their colours as it is kept doesn’t count as kept, also where its frame’s layout moves it', () => {
+  const editor = createEditor()
+  const { graph } = editor
+  const page = editor.state.currentPageId
+  const frame = graph.createNode('FRAME', page, { width: 300, height: 300, layoutMode: 'VERTICAL', primaryAxisAlign: 'CENTER' })
+  const corners = [[0, 0], [40, 40], [80, 0]].map(([x, y]) => ({ x: x!, y: y! }))
+  const segments = corners.map((_, start) => ({ start, end: (start + 1) % 3, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }))
+  const red = { type: 'SOLID', visible: true, opacity: 1, color: { r: 1, g: 0, b: 0, a: 1 } } as const
+  const { id } = graph.createNode('VECTOR', frame.id, {
+    width: 80, height: 40, vectorNetwork: { vertices: corners, segments, regions: [{ windingRule: 'NONZERO', loops: [[0, 1, 2]], fills: [red] }] },
+  })
+  computeAllLayouts(graph, page)
+  editor.enterNodeEditMode(id)
+  editor.state.nodeEditState!.vertices[1]!.y += 60
+  expect(() => keepOpenPath(editor)).toThrow()
+  expect(editor.state.nodeEditState!.regions[0]!.fills).toEqual([red])
+})
+
 test.each([
   { edit: 'a run of nudges', make: (editor: Editor, id: string) => { editor.select([id]); editor.nudgeSelected(5, 0) }, kept: { x: 15, layers: 1 } },
   { edit: 'a path being drawn', make: (editor: Editor) => {
