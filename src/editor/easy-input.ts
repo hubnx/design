@@ -5,12 +5,12 @@ import { isPhoneViewport } from './viewport.ts'
 // OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
 const DRAG_THRESHOLD = 3
 
-type Pending =
-  | { kind: 'mouse'; x: number; y: number; prior: string | null }
-  | { kind: 'touch'; id: number; x: number; y: number; prior: string | null }
+type Pending = { x: number; y: number; prior: string | null; adds: boolean } & ({ kind: 'mouse' } | { kind: 'touch'; id: number })
 
 export interface EasyInputOptions {
   editText: (id: string) => void
+  /** Adds words at a point of the page: on top of the design, where the engine's Text tool would move its layers to make room. */
+  addText?: (point: { x: number; y: number }) => void
   enabled?: () => boolean
   isPhone?: () => boolean
   getCanvas?: () => Pick<Element, 'getBoundingClientRect'> | null
@@ -47,13 +47,20 @@ export function installEasyInput(
   const getCanvas = options.getCanvas ?? (() => stage.querySelector?.('canvas') ?? (stage.getBoundingClientRect ? stage as Element : null))
   let pending: Pending | null = null
   const cancel = () => { pending = null }
+  const picksPlace = () => enabled() && editor.state.activeTool === 'TEXT'
+  /** Keeps a press from the engine's own Text tool. */
+  function take(event: Event) {
+    event.stopPropagation()
+    event.preventDefault()
+  }
 
-  function complete(clientX: number, clientY: number, prior: string | null) {
-    if (!canInspect(editor, enabled)) return
+  function complete(clientX: number, clientY: number, { prior, adds }: Pending) {
+    if (!(adds ? picksPlace() : canInspect(editor, enabled))) return
     const canvas = getCanvas()
     if (!canvas) return
     const rect = canvas.getBoundingClientRect()
     const { x, y } = editor.screenToCanvas(clientX - rect.left, clientY - rect.top)
+    if (adds) return options.addText?.({ x, y })
     const hit = editor.hitTestAtPoint(x, y, true)
     if (!hit || (hit.type !== 'TEXT' && !picturePaint(editor.graph, hit))) return
     if (isLocked(editor, hit.id)) return
@@ -64,24 +71,32 @@ export function installEasyInput(
   const onMouseDown = (event: Event) => {
     const e = event as MouseEvent
     if (pending?.kind === 'touch') return
-    if (e.button !== 0 || modified(e) || !canInspect(editor, enabled)) { pending = null; return }
-    pending = { kind: 'mouse', x: e.clientX, y: e.clientY, prior: soleSelectedId(editor) }
+    pending = null
+    const adds = picksPlace()
+    // The middle button pans. The engine's Text tool would take any other for a click.
+    if (adds && e.button !== 1) take(e)
+    if (e.button !== 0 || !adds && (modified(e) || !canInspect(editor, enabled))) return
+    pending = { kind: 'mouse', x: e.clientX, y: e.clientY, prior: soleSelectedId(editor), adds }
   }
   const onMouseMove = (event: Event) => {
     const e = event as MouseEvent
-    if (pending?.kind === 'mouse' && isDrag(pending.x, pending.y, e.clientX, e.clientY)) pending = null
+    if (pending?.kind === 'mouse' && !pending.adds && isDrag(pending.x, pending.y, e.clientX, e.clientY)) pending = null
   }
   const onMouseUp = (event: Event) => {
     if (pending?.kind !== 'mouse') return
     const g = pending; pending = null
     const e = event as MouseEvent
-    if (e.button === 0 && !modified(e) && !isDrag(g.x, g.y, e.clientX, e.clientY)) complete(e.clientX, e.clientY, g.prior)
+    // A box drawn with the Text tool puts its words where it began.
+    if (e.button === 0 && g.adds) complete(g.x, g.y, g)
+    else if (e.button === 0 && !modified(e) && !isDrag(g.x, g.y, e.clientX, e.clientY)) complete(e.clientX, e.clientY, g)
   }
   const onTouchStart = (event: Event) => {
     const e = event as TouchEvent
-    if (e.touches.length !== 1 || modified(e) || !canInspect(editor, enabled)) { pending = null; return }
+    const adds = e.touches.length === 1 && picksPlace()
+    if (adds) take(e)
+    else if (e.touches.length !== 1 || modified(e) || !canInspect(editor, enabled)) { pending = null; return }
     const t = e.touches[0]!
-    pending = { kind: 'touch', id: t.identifier, x: t.clientX, y: t.clientY, prior: soleSelectedId(editor) }
+    pending = { kind: 'touch', id: t.identifier, x: t.clientX, y: t.clientY, prior: soleSelectedId(editor), adds }
   }
   const onTouchMove = (event: Event) => {
     if (pending?.kind !== 'touch') return
@@ -95,7 +110,7 @@ export function installEasyInput(
     const e = event as TouchEvent
     if (e.touches.length !== 0 || modified(e)) return
     const t = findTouch(e.changedTouches, g.id)
-    if (t && !isDrag(g.x, g.y, t.clientX, t.clientY)) complete(t.clientX, t.clientY, g.prior)
+    if (t && !isDrag(g.x, g.y, t.clientX, t.clientY)) complete(t.clientX, t.clientY, g)
   }
 
   // Capture on start so prior selection is read before the engine mutates it; bubble on end to run after.

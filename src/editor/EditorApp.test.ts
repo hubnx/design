@@ -586,6 +586,31 @@ test('keyboard Add text starts typing at the centre of the panned and zoomed vie
   expect(editor.graph.getChildren(editor.state.currentPageId)).toHaveLength(0)
 })
 
+test('words added in Easy view land on top of the design where they are clicked, readable there, and move nothing', async () => {
+  const { editor, page, root, button, key } = await mountWithText()
+  const design = editor.graph.createNode('FRAME', page.id, { width: 1080, height: 1080, layoutMode: 'VERTICAL', primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED',
+    fills: [{ type: 'SOLID', color: { r: 0.05, g: 0.05, b: 0.2, a: 1 }, opacity: 1, visible: true }] })
+  const title = editor.graph.createNode('TEXT', design.id, { text: 'Bake sale', width: 300, height: 40 })
+  const { x, y } = title
+  expect(key('hidden-tools')).toBeUndefined()
+  click(button('Text'))
+  await nextTick()
+  click(button('Add text'), 1)
+  const stage = findAll(root, n => n.class === 'canvas-stage')[0]!
+  const event = { button: 0, clientX: 500, clientY: 400, stopPropagation() {}, preventDefault() {} }
+  for (const type of ['mousedown', 'mouseup']) (stage[type] as (press: Partial<MouseEvent>) => void)(event)
+  expect(editor.getSelectedNode()).toMatchObject({ type: 'TEXT', text: '', parentId: design.id, x: 500, y: 364, fontSize: 60, layoutPositioning: 'ABSOLUTE' })
+  expect(editor.textEditor!.isActive).toBe(true)
+  expect(editor.state.activeTool).toBe('SELECT')
+  expect(title).toMatchObject({ x, y })
+  await nextTick()
+  expect(button('Undo').disabled).toBe(false)
+  click(button('Done'))
+  await nextTick()
+  expect(editor.graph.getChildren(design.id)).toEqual([title])
+  expect(button('Undo').disabled).toBe(true)
+})
+
 test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {
   const { editor, page, key } = await mountWithText()
   const group = editor.graph.createNode('GROUP', page.id, { locked: true })

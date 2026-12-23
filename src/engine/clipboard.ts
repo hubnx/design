@@ -4,10 +4,9 @@ import { prefetchFigmaSchema } from '@open-pencil/core/clipboard'
 import { createSVGNodesFromImport, isSVGMarkup, loadSVGStyles, prepareSVGImport, svgImportFonts } from '@open-pencil/core/io/formats/svg'
 import { layoutAuthoredNodes } from '@open-pencil/core/layout'
 import { fontManager, prepareGraphFonts } from '@open-pencil/core/text'
-import { SceneGraph } from '@open-pencil/scene-graph'
-import { colorToFill } from '@open-pencil/scene-graph/color'
+import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { classifyOpenFile } from '../open-formats.ts'
-import { addOnTop, destination, placeAt, putOnTop, readPicture, skipLocked, viewportCentre, type Arrival } from './easy.ts'
+import { addArrivals, addOnTop, destination, placeAt, putOnTop, readPicture, skipLocked, startingSize, startingStyle, viewportCentre, type Arrival } from './easy.ts'
 
 type Point = { x: number; y: number }
 /** What another program put on the clipboard. */
@@ -79,8 +78,9 @@ export function createLayerClipboard(editor: Editor) {
     editor.requestRender()
   }
 
-  /** Nothing selected or entered, as the engine puts what it pastes in there, and no nudge still open, which would come between the paste and its step. */
+  /** Nothing selected or entered, as the engine puts what it pastes in there, and nothing typed or nudged still open, which would come between the paste and its step. */
   function letGo() {
+    editor.commitTextEdit()
     editor.flushNudge()
     editor.select([])
     editor.exitContainers()
@@ -155,34 +155,28 @@ export function createLayerClipboard(editor: Editor) {
     } }
   }
 
-  /** Words become a text round a point: large enough to be read with the whole design in view, and not wider than it. */
+  /** Words become a text round a point, starting as added ones do, and no wider than the design. */
   async function addWords(text: string, point: Point, stays: () => Promise<boolean>) {
     const { graph, state } = editor
-    // Their letters first: some scripts have a font of their own, and how wide the words are depends on it.
+    // Set on a sheet of their own first: how wide they are says where they begin, and that what colour can be read there.
     const trial = new SceneGraph()
     const sheet = trial.getPages()[0]!.id
-    trial.createNode('TEXT', sheet, { text })
+    const set = trial.createNode('TEXT', sheet, { text, textAutoResize: 'WIDTH_AND_HEIGHT' })
+    // Some scripts have a font of their own.
     await prepareGraphFonts(trial, [sheet]).catch(error => console.error('design.paste_fonts_failed', error))
     if (!(await stays())) return
-    editor.flushNudge()
-    editor.recordEdit({ label: 'Paste text', selection: 'restore' }, () => {
-      const { parentId, x, y, layoutPositioning } = placeAt(editor, point)
-      const design = parentId === state.currentPageId ? null : graph.getNode(parentId)!
-      const words = graph.createNode('TEXT', parentId, {
-        text, textAutoResize: 'WIDTH_AND_HEIGHT', layoutPositioning, fills: [colorToFill('#000000')],
-        ...design && { fontSize: Math.max(12, Math.round(Math.min(design.width, design.height) / 18)) },
-      })
-      layoutAuthoredNodes(graph, [words.id])
-      const wide = design && words.width > design.width * 0.9
-      if (wide) {
-        graph.updateNode(words.id, { textAutoResize: 'HEIGHT', width: Math.round(design.width * 0.8) })
-        layoutAuthoredNodes(graph, [words.id])
-      }
-      graph.updateNode(words.id, { x: Math.round((wide ? design.width / 2 : x) - words.width / 2), y: Math.round(y - words.height / 2) })
-      putOnTop(editor, [words.id])
-      editor.select([words.id])
-    })
-    editor.requestRender()
+    const { parentId, x, y, layoutPositioning } = placeAt(editor, point)
+    const design = parentId === state.currentPageId ? null : graph.getNode(parentId)!
+    const fit = (changes: Partial<SceneNode>) => { trial.updateNode(set.id, changes); layoutAuthoredNodes(trial, [set.id]) }
+    fit(startingSize(design))
+    const wide = design && set.width > design.width * 0.9
+    if (wide) fit({ textAutoResize: 'HEIGHT', width: Math.round(design.width * 0.8) })
+    const { fontSize, textAutoResize, width, height } = set
+    const [left, top] = [Math.round((wide ? design.width / 2 : x) - width / 2), Math.round(y - height / 2)]
+    const begin = { x: point.x + left - x, y: point.y + top - y + 0.6 * fontSize }
+    addArrivals(editor, 'Paste text', () => [graph.createNode('TEXT', parentId, {
+      text, x: left, y: top, width, height, textAutoResize, layoutPositioning, ...startingStyle(editor, parentId, begin),
+    }).id])
   }
 
   /** False when there is nothing on the clipboard a design can hold. */
@@ -196,6 +190,7 @@ export function createLayerClipboard(editor: Editor) {
     if (!(await stays())) return true
     if (snapshot && own!.graph === graph) {
       // In the design it was copied from it goes back where it came from, or into the frame that is selected, as in Figma.
+      editor.commitTextEdit()
       editor.flushNudge()
       await editor.pasteSnapshot(snapshot)
       return true

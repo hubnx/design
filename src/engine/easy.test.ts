@@ -1,9 +1,13 @@
+import { withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { computeAllLayouts } from '@open-pencil/core/layout'
 import { fontManager } from '@open-pencil/core/text'
+import { SceneGraph } from '@open-pencil/scene-graph'
 import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor, openFigBytes, serializeDocument } from './index.ts'
-import { addPicture, easySelection, layerKeys, layersOf, localFonts, placeAt, skipLocked } from './easy.ts'
+import { createDesignEditor, openFigBytes, serializeDocument, type SceneNode } from './index.ts'
+import { addOnTop, addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText, viewportCentre } from './easy.ts'
+import { createLayerClipboard } from './clipboard.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -279,6 +283,178 @@ test('a picture goes on top of a design that draws its first layer on top, and U
   editor.redoAction()
   expect(layersOf(editor, design.id).map(layer => layer.id)).toEqual(order)
   expect(cards.map(id => graph.getNode(id)!.y)).toEqual([0, 300])
+})
+
+test('words start large enough to read, black or white by what the canvas shows where they go', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const design = graph.createNode('FRAME', page.id, { width: 1080, height: 1920, fills: [colorToFill('#101820')] })
+  const [dark, light] = [colorToFill('#101820'), colorToFill('#ffffff')]
+  const card = (y: number, fills: SceneNode['fills'], type: 'RECTANGLE' | 'ELLIPSE' = 'RECTANGLE') =>
+    graph.createNode(type, design.id, { y, width: 400, height: 200, fills })
+  card(200, [light])
+  graph.createNode('TEXT', design.id, { y: 200, text: 'Bake sale', width: 400, height: 200, fontSize: 60, fills: [dark] })
+  graph.updateNode(card(400, [{ ...gradient, opacity: 1, gradientTransform: { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 },
+    gradientStops: [{ position: 0, color: dark.color }, { position: 1, color: light.color }] }]).id, { width: 1080 })
+  card(600, [light], 'ELLIPSE')
+  card(800, [light])
+  card(800, [dark, { ...light, opacity: 0.2 }])
+  const picture = card(1000, [])
+  const ink = (x: number, y: number) => {
+    const { fontSize, fills } = startingStyle(editor, design.id, { x, y })
+    return [fontSize, fills?.[0]?.color.r]
+  }
+  expect(ink(50, 100)).toEqual([60, undefined])
+  await withHeadlessExport(async (renderer, kit) => {
+    const paper = kit.MakeSurface(2, 2)!
+    paper.getCanvas().clear(kit.WHITE)
+    graph.updateNode(picture.id, { fills: [stillFramePaint(editor.storeImage(paper.makeImageSnapshot().encodeToBytes()!))] })
+    await renderer.prepareForExport(graph, page.id, [design.id])
+    editor.setCanvasKit(kit, renderer)
+    const [black, white] = [[60, 0], [60, 1]]
+    expect({ design: ink(50, 100), card: ink(50, 300), gradient: [ink(50, 500), ink(850, 500)], besideAnEllipse: ink(380, 620),
+      overlay: ink(50, 900), picture: ink(50, 1100) })
+      .toEqual({ design: white, card: black, gradient: [white, black], besideAnEllipse: white, overlay: white, picture: black })
+    expect(startingStyle(editor, page.id, { x: 3000, y: 0 })).toEqual({ fills: [colorToFill('#000000')] })
+    graph.updateNode(design.id, { width: 90, height: 90 })
+    expect(startingStyle(editor, design.id, { x: 0, y: 0 }).fontSize).toBe(12)
+    editor.removeCanvasRenderer(renderer)
+  })
+})
+
+test('pasted words are black or white by what is behind the first of them', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const { x, y } = viewportCentre(editor)
+  const design = graph.createNode('FRAME', page.id, { x: x - 540, y: y - 540, width: 1080, height: 1080, fills: [colorToFill('#ffffff')] })
+  graph.createNode('RECTANGLE', design.id, { width: 500, height: 1080, fills: [colorToFill('#101820')] })
+  await withHeadlessExport(async (renderer, kit) => {
+    await renderer.prepareForExport(graph, page.id, [design.id])
+    editor.setCanvasKit(kit, renderer)
+    await createLayerClipboard(editor).paste({ html: '', text: 'Every Saturday morning until May', files: [] })
+    editor.removeCanvasRenderer(renderer)
+  })
+  const words = editor.getSelectedNode()!
+  expect([words.type, words.parentId, words.fontSize, words.fills[0]!.color.r]).toEqual(['TEXT', design.id, 60, 1])
+  expect(words.x).toBeLessThan(300)
+  expect(Math.abs(words.x + words.width / 2 - 540)).toBeLessThanOrEqual(1)
+})
+
+/** An editor that takes typing without a canvas, and a design whose first layer is drawn on top. */
+function typist() {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  const design = graph.createNode('FRAME', page.id, { width: 1080, height: 1080, layoutMode: 'VERTICAL', itemReverseZIndex: true,
+    primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
+  const cards = [1, 2].map(() => graph.createNode('RECTANGLE', design.id, { width: 1080, height: 540 }))
+  computeAllLayouts(graph, page.id)
+  function type(words: string) {
+    const node = graph.getNode(editor.state.editingTextId!)!
+    editor.textEditor!.insert(words, node)
+    editor.updateTextEditNode(node.id, { text: editor.textEditor!.state!.text })
+  }
+  const steps = () => editor.undo.stacks.undo.map(step => step.label)
+  return { editor, graph, design, cards, type, steps }
+}
+
+test('a new text and the words typed into it are one Undo step, on top of the design, and move nothing', () => {
+  const { editor, design, cards, type, steps } = typist()
+  editor.select([cards[0]!.id])
+  startText(editor, { x: 100, y: 200 })
+  const id = editor.state.editingTextId!
+  expect(editor.graph.getNode(id)).toMatchObject({ parentId: design.id, x: 100, y: 164, fontSize: 60, layoutPositioning: 'ABSOLUTE' })
+  expect(layersOf(editor, design.id).at(-1)!.id).toBe(id)
+  type('Open ')
+  type('late')
+  easySelection(editor, id)!.setSize(80)
+  expect(steps()).toEqual(['Add text', 'Font size 80 px'])
+  expect(cards.map(({ y }) => y)).toEqual([0, 540])
+  editor.undoAction()
+  editor.undoAction()
+  expect(design.childIds).toEqual(cards.map(({ id }) => id))
+  expect([...editor.state.selectedIds]).toEqual([cards[0]!.id])
+  editor.redoAction()
+  expect(editor.graph.getNode(id)).toMatchObject({ text: 'Open late', fontSize: 60 })
+  editor.undoAction()
+  startText(editor, { x: 100, y: 200 })
+  type('Closed')
+  editor.undoAction()
+  expect([design.childIds.length, editor.state.editingTextId, steps().length]).toEqual([2, null, 0])
+})
+
+test('a text left empty goes again without a step, and what is typed as another design opens stays out of its history', () => {
+  const { editor, design, cards, type, steps } = typist()
+  editor.updateNodeWithUndo(cards[0]!.id, { opacity: 0.5 }, 'Opacity')
+  editor.select([cards[0]!.id])
+  for (const words of ['', ' ']) {
+    startText(editor)
+    if (words) type(words)
+    editor.commitTextEdit()
+    expect(design.childIds).toHaveLength(2)
+    expect(steps()).toEqual(['Opacity'])
+    expect([...editor.state.selectedIds]).toEqual([cards[0]!.id])
+  }
+  startText(editor)
+  type('Open late')
+  editor.replaceGraph(new SceneGraph())
+  editor.commitTextEdit()
+  editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  expect(steps()).toEqual(['Create rectangle'])
+})
+
+test('what is added or redone while a text is typed is no part of it, and Undo takes back an empty one alone', () => {
+  const { editor, graph, design, cards, type, steps } = typist()
+  const add = () => addOnTop(editor, 'Add logo.png', [{ width: 90, height: 60, make: (parentId, place) => graph.createNode('RECTANGLE', parentId, place) }], { x: 500, y: 500 })
+  const inside = () => design.childIds.filter(id => !cards.some(card => card.id === id)).map(id => graph.getNode(id)!.text || graph.getNode(id)!.type)
+  startText(editor)
+  add()
+  expect(editor.state.editingTextId).toBeTruthy()
+  editor.commitTextEdit()
+  expect([inside(), steps()]).toEqual([['RECTANGLE'], ['Add logo.png']])
+  editor.undoAction()
+  startText(editor)
+  type('Open')
+  add()
+  type(' late')
+  editor.commitTextEdit()
+  expect(steps()).toEqual(['Add text', 'Add logo.png', 'Edit text'])
+  editor.undoAction()
+  editor.undoAction()
+  expect(inside()).toEqual(['Open'])
+  editor.undoAction()
+  expect(inside()).toEqual([])
+  editor.redoAction()
+  startText(editor)
+  editor.undoAction()
+  expect([editor.state.editingTextId, inside(), editor.undo.canRedo]).toEqual([null, ['Open'], true])
+  editor.undoAction()
+  startText(editor)
+  editor.redoAction()
+  editor.commitTextEdit()
+  expect([inside(), steps()]).toEqual([['Open'], ['Add text']])
+})
+
+test('a font, size and colour chosen before the first letter are those of the words then typed', async () => {
+  const { editor, type, steps } = typist()
+  vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
+  startText(editor)
+  const id = editor.state.editingTextId!
+  await easySelection(editor, id)!.setFont('Poppins')
+  easySelection(editor, id)!.setSize(80)
+  easySelection(editor, id)!.setColour('#ff0000')
+  expect(editor.state.editingTextId).toBe(id)
+  type('Open late')
+  editor.commitTextEdit()
+  expect(editor.graph.getNode(id)).toMatchObject({ text: 'Open late', fontFamily: 'Poppins', fontSize: 80, fills: [{ color: { r: 1, g: 0, b: 0 } }] })
+  expect(steps()).toEqual(['Add text'])
+})
+
+test('the keys Easy view holds back are those of tools it does not show', () => {
+  expect(hiddenToolKeys).toEqual(expect.arrayContaining(['R', 'O', 'F', 'P', 'Shift+P', 'C', 'I', 'S', 'X']))
+  for (const key of ['V', 'H', 'T']) expect(hiddenToolKeys).not.toContain(key)
 })
 
 test.each(['picture', 'replacement', 'font'])('a %s chosen while the design is being saved goes in once that is done', async (what) => {
