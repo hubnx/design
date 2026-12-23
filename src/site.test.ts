@@ -7,6 +7,7 @@ import { createServer } from 'vite'
 import { beforeAll, expect, test } from 'vitest'
 import config, { noticesAtSource } from '../vite.config.ts'
 import { JOBS } from './jobs.ts'
+import { listTemplates, thumbnailUrl } from './templates/catalogue.ts'
 
 const pages: Record<string, string> = {}
 const information = ['about', 'privacy', 'terms', 'licenses']
@@ -28,26 +29,41 @@ beforeAll(async () => {
   }
 })
 
-test('every plain page links home once before main and to all information pages after it', () => {
+test('every page carries the icon, and every plain page links home once before main and to all information pages after it', () => {
   for (const [name, html] of Object.entries(pages)) {
+    expect(html, name).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">')
+    expect(html, name).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png">')
     if (name === 'editor') {
       expect(html).not.toMatch(/<header|<footer|site\.css|href="\/"/)
       continue
     }
     expect(html).toContain('/src/pages/site.css')
     expect(html.match(/href="\/"/g), name).toHaveLength(1)
-    expect(html).toMatch(/<header>\s*<a href="\/">hubnx Design<\/a>\s*<\/header>\s*<main/)
+    expect(html).toMatch(/<header>\s*<a href="\/"><img src="\/favicon.svg" alt="" width="28" height="28">hubnx Design<\/a>\s*<\/header>\s*<main/)
     const footer = html.slice(html.indexOf('<footer>'))
     expect(html.indexOf('<footer>')).toBeGreaterThan(html.indexOf('</main>'))
     expect(footer).toContain('<nav')
     expect([...footer.matchAll(/href="([^"]+)"/g)].map(match => match[1]))
       .toEqual(information.map(slug => `/${slug}/`))
-    if (name !== 'about') expect(html).not.toContain('class="more-from-hub-nexus"')
+    expect(html.split('class="more-from-hub-nexus"').length - 1, name).toBe(['about', 'start'].includes(name) ? 1 : 0)
   }
 })
 
-test('the first nav still takes the jobs and each job keeps its first main link for the editor', () => {
-  expect(pages.start.match(/<nav[^>]*>/)?.[0]).toMatch(/^<nav\b[^>]*aria-label="Design jobs"/)
+test('the start page shows every job without a script: the picture its gallery opens with, its name and its size', () => {
+  const html = pages.start!
+  expect(html).not.toContain('<!--')
+  expect(html).toMatch(/<h1>What are you making\?<\/h1>\s*<p class="lede">[^<]+<\/p>\s*<nav class="card-grid" aria-label="Design jobs">/)
+  const cards = html.match(/<nav class="card-grid"[^>]*>(.*?)<\/nav>/s)![1]!.match(/<a .*?<\/a>/gs)!
+  expect(cards).toHaveLength(JOBS.length)
+  for (const [index, { slug, path, title, defaultWidth, defaultHeight }] of JOBS.entries()) {
+    const { id, width, height } = listTemplates(slug)[0]!
+    expect(cards[index]!.replace(/\s+/g, ' ')).toBe(`<a class="design-card" href="${path}"> `
+      + `<img src="${thumbnailUrl(id)}" alt="" width="${width}" height="${height}" /> `
+      + `<span>${title}</span> <small>${defaultWidth} × ${defaultHeight} px</small> </a>`)
+  }
+})
+
+test('each job keeps its first main link for the editor', () => {
   for (const { slug } of JOBS) {
     const firstLink = pages[slug].match(/<main\b.*?(<a\b[^>]*>)/s)?.[1]
     expect(firstLink, slug).toContain(`href="/editor/?job=${slug}"`)
@@ -76,15 +92,16 @@ test('About asks what is missing and shows the complete shared list once, exclud
   expect(html).toContain('<h2>More from Hub Nexus</h2>')
   expect(html).toContain('the next-generation productivity suite, free, with AI built in. Design is next.')
   const siblings = otherApps('design' as AppSlug)
-  const links = [...html.matchAll(/href="(https:[^"]+)"/g)].map(match => match[1])
-  expect(links).toEqual(siblings.map(app => app.address))
-  expect(html.match(/class="more-from-hub-nexus"/g)).toHaveLength(1)
+  for (const page of [html, pages.start!.slice(pages.start!.indexOf('<main'))]) {
+    const links = [...page.matchAll(/href="(https:[^"]+)" target="_blank" rel="noopener">/g)].map(match => match[1])
+    expect(links).toEqual(siblings.map(app => app.address))
+  }
   expect(html).not.toContain('<strong>hubnx Design</strong>')
   expect(html).not.toContain('https://design.hubnx.com')
 })
 
 test('Licenses keeps a separate AGPL source link and the collector marker until build', () => {
-  expect(pages.licenses).toContain('<a href="https://github.com/hubnx/design">hubnx Design source code</a> · AGPL-3.0')
+  expect(pages.licenses).toMatch(/<a href="https:\/\/github.com\/hubnx\/design" target="_blank" rel="noopener">hubnx Design source code<span [^>]+> \(opens in a new tab\)<\/span><\/a> · AGPL-3.0/)
   expect(pages.licenses).toContain(LicensesPlaceholder)
   expect(pages.terms).toMatch(/<main[^>]*>.*href="\/licenses\/".*<\/main>/s)
 })

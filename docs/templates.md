@@ -23,6 +23,9 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
 - **Checked at every size before it ships**: one render per platform size from hubnx Photo's `platform-sizes.ts`
   in `hubnx/web-parts`, and no text may spill out of its frame (Gate 0's spill check).
 
+**A gallery's order** is `src/templates/gallery.ts`: six templates unlike one another first (the first of them stands for its
+job on the start page and in shared links), the rest by file name. It also names the two that stay out of the lists.
+
 ## The fonts (all OFL, from Google Fonts' repository, self-hosted as woff2)
 
 | Family | For | Why |

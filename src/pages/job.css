@@ -1,7 +1,5 @@
 @import './shell.css';
 
-body:has(.job) :is(header, footer) { max-width: var(--width-page-max); }
-
 .job .blank {
   width: fit-content;
   flex-flow: row wrap;
@@ -13,14 +11,6 @@ body:has(.job) :is(header, footer) { max-width: var(--width-page-max); }
   border-radius: var(--radius);
 }
 .job .blank small { margin-top: 0; }
-.job .card-grid .design-card { padding: var(--space-3); }
-.job .design-card img {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  object-fit: contain;
-  background: var(--surface-2);
-}
 
 .job .how-to {
   margin-top: var(--space-12);

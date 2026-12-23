@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { parseEditorLaunch } from './editor/route.ts'
-import { JOBS } from './jobs.ts'
 import { CANNOT_OPEN_FILE, OPEN_FILE_ACCEPT } from './open-formats.ts'
 import { createPendingFileStore } from './pending-file.ts'
 import { createBrowserStore } from './storage/browser-store.ts'
@@ -19,7 +18,6 @@ function createElement(tag: string) {
     },
   }
 }
-const links: ReturnType<typeof createElement>[] = []
 const errors = { 'width-error': { innerHTML: '' }, 'height-error': { innerHTML: '' }, 'open-error': { innerHTML: '' } }
 function numberField(error: keyof typeof errors) {
   return Object.assign(new EventTarget(), {
@@ -45,10 +43,9 @@ vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign },
 
 vi.stubGlobal('document', {
   querySelector(selector: string) {
-    if (selector === 'main.start nav[aria-label="Design jobs"]') return { append: (link: typeof links[number]) => links.push(link) }
     if (selector === 'main.start form') return form
     if (selector === 'main.start .drop-zone') return dropZone
-    if (selector === 'main.start') return main
+    if (selector === 'main.start .open-section') return { after: main.append }
     throw new Error('Unexpected selector ' + selector)
   },
   getElementById: (id: keyof typeof errors | 'open-status') => id === 'open-status' ? status : errors[id],
@@ -94,23 +91,6 @@ afterAll(() => { vi.unstubAllGlobals() })
 // First, while what was stored before the page opened is still there.
 test('a file left for a day goes when the start page is opened, before any other file', async () => {
   await vi.waitFor(async () => expect(await stored()).toEqual(['Today.fig']), { timeout: 10_000 })
-})
-
-test('the main job navigation has one focusable link per job in catalogue order', () => {
-  expect(html.match(/<h1>.*?<\/h1>/g)).toEqual(['<h1>What are you making?</h1>'])
-  expect(html).toMatch(/<main class="start">\s*<h1>.*<\/h1>\s*<nav [^>]*aria-label="Design jobs"/)
-  expect(links).toHaveLength(8)
-  expect(links.map(link => link.href)).toEqual(JOBS.map(job => job.path))
-  for (const [index, job] of JOBS.entries()) {
-    const link = links[index]!
-    expect(link).toMatchObject({ tag: 'a' })
-    expect(link.innerHTML).toMatch(/^<svg aria-hidden="true".*stroke="currentColor".*<\/svg>$/)
-    expect(link.children).toMatchObject([
-      { textContent: job.title },
-      { textContent: `${job.defaultWidth} × ${job.defaultHeight} px` },
-    ])
-  }
-  expect(new Set(links.map(link => link.innerHTML)).size).toBe(8)
 })
 
 test('invalid dimensions block submission and report both errors until corrected', () => {

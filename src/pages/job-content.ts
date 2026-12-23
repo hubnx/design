@@ -1,10 +1,10 @@
 import { escapeHtml } from '@hubnx/web-parts/html'
-import type { Job } from '../jobs.ts'
+import { makerName, type Job } from '../jobs.ts'
 import type { listTemplates } from '../templates/catalogue.ts'
 import { thumbnailUrl } from '../templates/paths.ts'
-import { shareTags, sizesSection } from './seo.ts'
+import { pageHead, sizesSection } from './seo.ts'
 
-type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadTree'>
+export type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadTree'>
 
 const steps: Record<Job['slug'], [string, string, string]> = {
   'instagram-post': [
@@ -49,32 +49,31 @@ const steps: Record<Job['slug'], [string, string, string]> = {
   ],
 }
 
-function templateCard({ id, title, width, height }: Template, index: number) {
-  const loading = index >= 6 ? ' loading="lazy"' : ''
-  return `<a class="design-card" href="/editor/?${new URLSearchParams({ template: id })}">
-    <img src="${escapeHtml(thumbnailUrl(id))}" alt="" width="${width}" height="${height}"${loading} />
+/** A link under a template's picture: to the template itself, or to the job that opens with it. */
+export function pictureCard(href: string, picture: Template, { title, width, height }: Pick<Template, 'title' | 'width' | 'height'>, lazy = false) {
+  return `<a class="design-card" href="${escapeHtml(href)}">
+    <img src="${escapeHtml(thumbnailUrl(picture.id))}" alt="" width="${picture.width}" height="${picture.height}"${lazy ? ' loading="lazy"' : ''} />
     <span>${escapeHtml(title)}</span>
     <small>${width} × ${height} px</small>
   </a>`
 }
 
+const templateCard = (template: Template, index: number) =>
+  pictureCard(`/editor/?${new URLSearchParams({ template: template.id })}`, template, template, index >= 6)
+
 export function jobContent(html: string, job: Job, templates: Template[]) {
-  const intentText = `${job.title} maker`
-  const title = `${intentText} · hubnx Design`
-  const description = `${intentText} with editable templates and a blank canvas. ${steps[job.slug][2]}`
-  const intent = escapeHtml(intentText)
+  const maker = makerName(job)
+  const description = `${maker}: ${templates.length} templates you can edit in your browser, with no account and no watermark. ${steps[job.slug][2]}`
   const [tip, edit, finish] = steps[job.slug].map(escapeHtml)
-  return html.replace('<!--job-head-->', () => `<title>${escapeHtml(title)}</title>
-    <meta name="description" content="${escapeHtml(description)}" />
-    ${shareTags(job, title, description)}`)
+  return html.replace('<!--job-head-->', () => pageHead(job.path, `${maker} and templates · hubnx Design`, description))
     .replace('<!--job-content-->', () => `
-      <h1>${intent}</h1>
+      <h1>${escapeHtml(maker)}</h1>
       <a class="design-card blank" href="/editor/?${new URLSearchParams({ job: job.slug })}">
         <span>Start blank</span>
         <small>${job.defaultWidth} × ${job.defaultHeight} px</small>
       </a>
       <section class="card-grid">
-        <h2>Templates</h2>
+        <h2>${escapeHtml(job.title)} templates</h2>
         ${templates.map(templateCard).join('\n')}
       </section>
       <section class="how-to">
