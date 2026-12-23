@@ -1,5 +1,5 @@
 <Frame name="Book fair poster ⇄" w={1056} h={1632} flex="col" p={64} gap={40} bg="#521D35">
-  <Frame name="Open book" flex="row" w="fill" h="fill" gap={10}>
+  <Frame name="Open book?" flex="row" w="fill" h="fill" gap={10}>
     <Rectangle name="Bookstall photo?" w="fill" h="fill" roundedTR={160} roundedBL={160} fills={[linearGradient([['#FFE4BB', 0], ['#F3AAA5', 0.6], ['#C67483', 1]])]} />
     <Rectangle name="Reader photo?" w="fill" h="fill" roundedTL={160} roundedBR={160} fills={[linearGradient([['#C67483', 0], ['#F3AAA5', 0.4], ['#FFE4BB', 1]])]} />
   </Frame>

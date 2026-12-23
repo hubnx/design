@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
+import { templateTree, type TemplateTree } from '../src/engine/template-tree.ts'
+import { renderRoots } from '../src/engine/templates.ts'
 import { createDesignEditor } from '../src/engine/index.ts'
 import { useLocalFonts } from '../src/engine/node-fonts.ts'
 
@@ -14,6 +16,7 @@ const facts = {
   'trivia-night': ['Event', 'Start time', 'Location', 'Cost', 'Sign up'],
 }
 
+const decoration = /\bdecoration\b/i
 const rules = readFileSync(new URL('../docs/templates.md', import.meta.url), 'utf8')
 const fontTable = rules.split('## The fonts')[1]!.split('\n## ')[0]!
 const allowedFonts = new Set([...fontTable.matchAll(/^\| ([^|]+) \|/gm)].map(match => match[1]).filter(name => name !== 'Family'))
@@ -35,15 +38,22 @@ function contrast(a: RGB, b: RGB) {
 
 test.each(Object.entries(facts))('poster-%s.jsx follows template rules and keeps every fact', async (name, required) => {
   const source = readFileSync(new URL(`./poster-${name}.jsx`, import.meta.url), 'utf8')
-  expect(source).not.toMatch(/\b(lorem|ipsum|placeholder|tbd)\b/i)
-  // The rendered graph can't distinguish x={0} from a default position.
-  for (const [tag] of source.matchAll(/<[A-Z][^>]*\s[xy]\s*=[^>]*>/g)) {
-    expect(tag).toMatch(/\bname=["'][^"']*\bdecoration\b/i)
-  }
+  await checkPoster(source, required)
+})
 
-  const { graph, render } = createDesignEditor()
+async function checkPoster(source: string, required: string[]) {
+  expect(source).not.toMatch(/\b(lorem|ipsum|placeholder|tbd)\b/i)
+  const tree = templateTree(source)
+  // Auto layout can overwrite authored coordinates, including zero.
+  function checkPosition({ props, children }: TemplateTree) {
+    if ('x' in props || 'y' in props) expect(props.name, String(props.name)).toMatch(decoration)
+    for (const child of children) if (typeof child !== 'string') checkPosition(child)
+  }
+  checkPosition(tree)
+
+  const { graph, page } = createDesignEditor()
   useLocalFonts()
-  const roots = await render(source)
+  const roots = await renderRoots(graph, tree, { parentId: page.id })
   expect(roots).toHaveLength(1)
   expect(roots[0]!.warnings ?? []).toEqual([])
   const root = graph.getNode(roots[0]!.id)!
@@ -51,28 +61,48 @@ test.each(Object.entries(facts))('poster-%s.jsx follows template rules and keeps
 
   const kept = new Set<string>()
   let hasResizeMark = false
-  function visit(id: string, background?: RGB, optional = false) {
+  function visit(id: string, background: RGB, composite: (color: RGB) => RGB, optional = false) {
     const node = graph.getNode(id)!
     optional ||= node.name.endsWith('?')
     hasResizeMark ||= optional || node.name.endsWith('⇄')
-    const fill = node.fills.find(fill => fill.visible && fill.type === 'SOLID')
-    const color = fill && background ? blend(fill.color, background, fill.opacity * node.opacity) : fill?.color
+    if (!decoration.test(node.name)) expect(node.layoutPositioning, node.name).not.toBe('ABSOLUTE')
+    expect(node.fills.some(fill => fill.type === 'IMAGE'), node.name).toBe(false)
+
+    // Paint from bottom to top, then apply each frame's opacity to its contents as a group.
+    let color = background
+    for (const fill of node.fills) {
+      if (fill.visible && fill.type === 'SOLID') color = blend(fill.color, color, fill.color.a * fill.opacity)
+    }
+    const onPage = (ink: RGB) => composite(blend(ink, background, node.opacity))
     if (node.type === 'FRAME') {
       expect(node.layoutMode, node.name).not.toBe('NONE')
-      background = color ?? background
     } else if (node.type === 'TEXT') {
       if (!optional) kept.add(node.name)
       expect(allowedFonts, node.name).toContain(node.fontFamily)
-      expect(color, node.name).toBeDefined()
-      expect(background, node.name).toBeDefined()
-      expect(contrast(color!, background!), node.name).toBeGreaterThanOrEqual(node.fontSize >= 24 ? 3 : 4.5)
+      expect(contrast(onPage(color), composite(background)), node.name).toBeGreaterThanOrEqual(node.fontSize >= 24 ? 3 : 4.5)
     } else if (/photo/i.test(node.name)) {
       expect(node.fills.some(fill => fill.visible && fill.type.startsWith('GRADIENT_')), node.name).toBe(true)
     }
-    for (const child of node.childIds) visit(child, background, optional)
+    for (const child of node.childIds) visit(child, color, onPage, optional)
   }
 
-  visit(root.id)
+  expect(root.fills.some(fill => fill.visible && fill.type === 'SOLID')).toBe(true)
+  visit(root.id, { r: 1, g: 1, b: 1 }, color => color)
   expect(hasResizeMark).toBe(true)
   for (const fact of required) expect(kept, `${fact} missing or optional`).toContain(fact)
+}
+
+test.each([
+  ['x after a quoted >', '<Text name="Headline >" x={0} color="#000000">Show</Text>'],
+  ['y after a quoted >', '<Text name="Headline >" y={0} color="#000000">Show</Text>'],
+  ['absolute positioning', '<Text name="Headline" position="absolute" color="#000000">Show</Text>'],
+  ['stacked fills', '<Text name="Headline" fills={["#000000", "#FFFFFF"]}>Show</Text>'],
+  ['text alpha', '<Text name="Headline" size={32} color="#00000080">Show</Text>'],
+  ['ancestor opacity', '<Frame flex="col" opacity={0.1}><Text name="Headline" color="#000000">Show</Text></Frame>'],
+  ['an image on a non-photo layer', `<Rectangle name="Artwork" fills={[
+    { type: "IMAGE", imageHash: "stock", visible: true, opacity: 1, color: { r: 0, g: 0, b: 0, a: 1 } }
+  ]} />`],
+])('poster checks reject %s', async (_, child) => {
+  const source = `<Frame name="Poster ⇄" flex="col" w={1056} h={1632} bg="#FFFFFF">${child}</Frame>`
+  await expect(checkPoster(source, [])).rejects.toThrow(/Headline|Artwork/)
 })
