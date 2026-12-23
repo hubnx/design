@@ -1,7 +1,8 @@
 // Rule: serializeDocument and openFigBytes round-trip .fig files and leave the open editor untouched on empty or corrupt bytes.
 import { createEditor, type Editor } from '@open-pencil/core'
+import { computeAllLayouts } from '@open-pencil/core/layout'
 import { afterEach, expect, test, vi } from 'vitest'
-import { endEdits, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
+import { endEdits, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -145,6 +146,34 @@ test('an edited path ends in one Undo step, and stays open while it can’t be k
   expect(editor.graph.getNode(path.id)?.vectorNetwork?.vertices).toHaveLength(4)
   const steps = Array.from({ length: 3 }, () => { const step = editor.undo.peekUndo()?.label; editor.undoAction(); return step })
   expect(steps).toEqual(['Leave path', 'Edit vector', 'Enter path'])
+})
+
+// Every template lays its layers out, so a logo's mark moves as soon as one of its points does.
+test('a changed path that its frame’s layout then moves is kept, and stays open where its layer is', () => {
+  const editor = createEditor()
+  const { graph } = editor
+  const page = editor.state.currentPageId
+  const frame = graph.createNode('FRAME', page, {
+    x: 0, y: 0, width: 300, height: 300, layoutMode: 'VERTICAL', primaryAxisAlign: 'CENTER', counterAxisAlign: 'CENTER',
+  })
+  editor.setTool('PEN')
+  for (const [x, y] of [[0, 0], [40, 40], [80, 0]] as const) editor.penAddVertex(x, y)
+  editor.penCommit(false)
+  const { id } = editor.getSelectedNode()!
+  graph.reparentNode(id, frame.id)
+  computeAllLayouts(graph, page)
+  expect(graph.getNode(id)).toMatchObject({ x: 110, y: 130 })
+  editor.enterNodeEditMode(id)
+  editor.state.nodeEditState!.vertices[1]!.y += 60
+
+  keepOpenPath(editor)
+  expect(graph.getNode(id)).toMatchObject({ y: 100, height: 100 })
+  expect(editor.state.nodeEditState!.vertices.map(({ x, y }) => [x, y])).toEqual([[110, 100], [150, 200], [190, 100]])
+  endEdits(editor)
+  expect(editor.state.nodeEditState).toBeNull()
+  expect(graph.getNode(id)).toMatchObject({ x: 110, y: 100, height: 100 })
+  editor.undoAction(); editor.undoAction()
+  expect(graph.getNode(id)).toMatchObject({ y: 130, height: 40 })
 })
 
 test.each([
