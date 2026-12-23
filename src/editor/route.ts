@@ -6,6 +6,7 @@ export type EditorLaunch =
   | { kind: 'job'; job: Job }
   | { kind: 'template'; template: string }
   | { kind: 'document'; id: string }
+  | { kind: 'import'; key: string }
 
 export function parseEditorLaunch(search = window.location.search): EditorLaunch {
   const params = new URLSearchParams(search)
@@ -15,6 +16,9 @@ export function parseEditorLaunch(search = window.location.search): EditorLaunch
   const template = params.get('template')?.trim()
   // Let the catalogue reject unknown ids so a broken template link shows an error.
   if (template) return { kind: 'template', template }
+
+  const importKey = params.get('import')?.trim()
+  if (importKey) return { kind: 'import', key: importKey }
 
   const job = getJob(params.get('job') ?? '')
   if (job) return { kind: 'job', job }

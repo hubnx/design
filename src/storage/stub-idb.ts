@@ -5,6 +5,9 @@ export interface StubIdbControls {
   transactions: Array<{ stores: string[]; mode: IDBTransactionMode }>
   failNextOpen?: Error
   failNextWrite?: Error
+  failNextRead?: Error
+  /** A store whose lists never come. */
+  silentStore?: string
 }
 
 interface StoreRecord {
@@ -85,11 +88,29 @@ export function createStubIndexedDB(): StubIdbControls {
                 })
                 return req
               },
+              delete(key: IDBValidKey) {
+                if (mode !== 'readwrite') throw new Error('Readonly transaction')
+                const req: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                  result: undefined, onsuccess: null, onerror: null,
+                }
+                pendingOps.push(() => {
+                  store.data.delete(key)
+                  req.onsuccess?.()
+                })
+                return req
+              },
               getAll() {
                 const req: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
                   result: undefined, onsuccess: null, onerror: null,
                 }
                 pendingOps.push(() => {
+                  if (controls.silentStore === name) return false
+                  if (controls.failNextRead) {
+                    tx.error = controls.failNextRead
+                    controls.failNextRead = undefined
+                    tx.onerror?.()
+                    return false
+                  }
                   req.result = [...store.data.values()].map((val) => structuredClone(val))
                   req.onsuccess?.()
                 })

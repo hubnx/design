@@ -174,5 +174,6 @@ test.each([
   const { app, root } = mountControls({ state } as AutosaveController, canvasReady)
   const controls = findAll(root, (n) => n.tag === 'button' || n.tag === 'input').filter((n) => !n.disabled)
   expect(controls.map((n) => n.type === 'file' ? 'file' : n['aria-label'] ?? textContent(n))).toEqual(enabled)
+  expect(textContent(root).includes('Opening…')).toBe(phase === 'loading')
   app.unmount()
 })

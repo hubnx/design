@@ -1,9 +1,10 @@
 // @vitest-environment vue-client
 import { createRenderer, nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { createPendingFileStore } from '../pending-file.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { createDesignEditor, exportDesign, keepOpenPath, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import { createDesignEditor, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
 import EditorApp from './EditorApp.vue'
 
@@ -81,6 +82,9 @@ vi.mock('../engine/index.ts', () => ({
   keepOpenText: vi.fn(),
   endEdits: vi.fn(),
   openFigBytes,
+  readAsFig: async (_: unknown, file: File) => new Uint8Array(await file.arrayBuffer()),
+  blankPageNotice: () => null,
+  UnreadableFileError: class extends Error {},
   serializeDocument,
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
@@ -113,7 +117,9 @@ function click(button: Node, detail = 0) {
 }
 
 function mount(search: string) {
-  vi.stubGlobal('window', { location: { search } })
+  let url = '/editor/' + search
+  const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
+  vi.stubGlobal('window', { location: { search, pathname: '/editor/' }, history })
   const root: Node = { tag: 'root', children: [] }
   let canvas: Node | undefined
   const noop = () => {}
@@ -163,6 +169,7 @@ function mount(search: string) {
     root,
     ready: () => ((canvas?.onReady ?? canvas?.onReadyOnce) as () => void)?.(),
     error: () => textContent(findAll(root, (node) => node.role === 'alert')[0]),
+    url: () => url,
   }
 }
 
@@ -271,6 +278,71 @@ test('opening a file after a template failed puts its alert away', async () => {
   const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
   await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
   expect(error()).toBe('')
+})
+
+test.each([
+  { waiting: 'Poster.fig', opens: true, error: '' },
+  { waiting: 'a file that isn’t a design', opens: false, error: 'Design can’t open this file' },
+  { waiting: 'nothing', opens: null, error: 'no longer waiting' },
+])('?import=<key> with $waiting uses the key once and leaves Open working', async ({ opens, error }) => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { idb } = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', idb)
+  const files = createPendingFileStore(idb)
+  if (opens !== null) await files.put('key', new File(['fig'], 'Poster.fig'))
+  if (opens) openFigBytes.mockResolvedValueOnce(true)
+  else openFigBytes.mockRejectedValueOnce(new UnreadableFileError())
+  const { app, ready, root, error: message, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); openFigBytes.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  await vi.waitFor(() => expect(url()).toMatch(opens ? /^\/editor\/\?doc=./ : /^\/editor\/$/), { timeout: 10_000 })
+  await nextTick()
+  expect(message()).toContain(error)
+  expect(await files.take('key')).toBeNull()
+  const control = (label: string) => findAll(root, node => node['aria-label'] === label || (node.tag === 'button' && textContent(node) === label)).at(-1)!
+  expect(control('Design title')).toMatchObject({ value: opens ? 'Poster' : 'Untitled', disabled: !opens })
+  expect(control('Open').disabled).toBe(false)
+  expect(editor.setReadOnly.mock.lastCall).toEqual([!opens])
+})
+
+test('a file handed over while storage can’t be read says so, and Retry opens it', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
+  await createPendingFileStore(stub.idb).put('key', new File(['fig'], 'Poster.fig'))
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); openFigBytes.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  stub.failNextOpen = new Error('Storage is off')
+  ready()
+  await vi.waitFor(() => expect(error()).toContain('storage couldn’t be read'), { timeout: 10_000 })
+  // A reload asks for it again.
+  expect(url()).toBe('/editor/?import=key')
+  const button = (label: string) => findAll(root, node => node.tag === 'button' && textContent(node) === label)[0]!
+  expect(button('Open').disabled).toBe(false)
+  openFigBytes.mockResolvedValueOnce(true)
+  click(button('Retry'))
+  await vi.waitFor(() => expect(url()).toMatch(/^\/editor\/\?doc=./), { timeout: 10_000 })
+  await nextTick()
+  expect(error()).toBe('')
+  expect(findAll(root, node => node['aria-label'] === 'Design title')[0]).toMatchObject({ value: 'Poster', disabled: false })
+})
+
+test('a file that storage never hands over stops loading after half a minute, with Open ready', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('indexedDB', { open: () => ({}) })
+  const { app, ready, root, error, url } = mount('?import=key')
+  onTestFinished(() => { app.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  ready()
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(error()).toBe('')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(error()).toContain('storage couldn’t be read')
+  expect(url()).toBe('/editor/?import=key')
+  expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]!.disabled).toBe(false)
 })
 
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {

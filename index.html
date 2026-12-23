@@ -27,6 +27,20 @@
         </div>
         <button type="submit">Create design</button>
       </form>
+      <section class="open-section" aria-labelledby="open-file">
+        <h2 id="open-file">Open a file</h2>
+        <div class="drop-zone">
+          <div class="open-row">
+            <input type="file" hidden />
+            <button type="button" class="button-secondary">Open</button>
+            <p>Drop or paste a file here</p>
+            <p id="open-status" role="status"></p>
+          </div>
+          <p class="muted">.fig, SVG, PNG, JPG, WebP</p>
+          <p class="muted">Your designs stay in this browser.</p>
+          <div id="open-error" role="alert"></div>
+        </div>
+      </section>
     </main>
     <script type="module" src="/src/pages/start-shell.ts"></script>
   </body>

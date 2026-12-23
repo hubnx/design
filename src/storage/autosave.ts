@@ -1,7 +1,11 @@
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
-import { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError, type Editor } from '../engine/index.ts'
+import {
+  blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
+  type Editor, type OpenableFile,
+} from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
+import { CANNOT_OPEN_FILE, titleFromOpenFile } from '../open-formats.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
@@ -16,7 +20,6 @@ export interface AutosaveState {
   id: string | null; title: string; job: Job['slug'] | null
   status: SaveStatus; notice: string | null
 }
-interface OpenedFile { name: string; arrayBuffer(): Promise<ArrayBuffer> }
 export interface AutosaveOptions {
   store?: BrowserStore; initialTitle?: string; initialJob?: Job['slug'] | null; createId?: () => string
 }
@@ -25,7 +28,6 @@ export interface AutosaveOptions {
 interface FileExport { graph: Editor['graph']; state: { documentName: string } }
 
 const cleanTitle = (name: string) => name.trim() || 'Untitled'
-const titleFromFileName = (name: string) => cleanTitle(name.replace(/\.fig$/i, ''))
 
 function updateDocumentUrl(id: string) {
   if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
@@ -228,6 +230,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!await openFigBytes(editor, stored.bytes, { wanted })) return false
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
+        state.notice = blankPageNotice(editor, stored.meta.name, true)
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
         state.status = 'saved'; holdsDesign = true
         // The canvas can fail as a design is put on it. The design has its own id all the same, and takes no edits.
@@ -244,7 +247,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     })
   }
 
-  async function openFile(file: OpenedFile): Promise<boolean> {
+  async function openFile(file: OpenableFile): Promise<boolean> {
     const from = state.phase
     if (disposed || from === 'loading') return false
     state.openError = null
@@ -270,8 +273,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       if (!bytes && wanted()) state.phase = from
       if (!bytes || disposed) return false
       clearTimers()
-      const nextTitle = titleFromFileName(file.name)
-      state.id = null; state.title = nextTitle; state.job = null; state.notice = null; state.loadError = null
+      const nextTitle = titleFromOpenFile(file.name)
+      state.id = null; state.title = nextTitle; state.job = null; state.loadError = null
+      state.notice = blankPageNotice(editor, nextTitle)
       editor.state.documentName = nextTitle
       revision = 0
       holdsDesign = true
@@ -283,15 +287,17 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
 
   /** Puts a file in place of the open design. Without its bytes the open design stays, and the reason shows. */
-  async function swapIn(file: OpenedFile, wanted: () => boolean): Promise<Uint8Array | null> {
+  async function swapIn(file: OpenableFile, wanted: () => boolean): Promise<Uint8Array | null> {
     const refuse = (event: string, error: unknown, reason: string) => {
       console.error(event, error)
       if (wanted()) state.openError = reason
       return null
     }
     let bytes: Uint8Array
-    try { bytes = new Uint8Array(await file.arrayBuffer()) }
-    catch (error) { return refuse('design.open.read_failed', error, 'Couldn’t read that file. Try choosing it again.') }
+    try { bytes = await readAsFig(editor, file) } catch (error) {
+      return refuse('design.open.read_failed', error, error instanceof UnreadableFileError
+        ? CANNOT_OPEN_FILE : 'Couldn’t read that file. Try choosing it again.')
+    }
     if (!wanted()) return null
     try {
       const opened = await openFigBytes(editor, bytes, {
@@ -305,8 +311,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       })
       return opened ? bytes : null
     } catch (error) {
-      return refuse('design.open.failed', error, error instanceof UnreadableFileError
-        ? 'Design can’t open this file. Try a valid .fig file.' : 'Couldn’t open this file. Try again.')
+      return refuse('design.open.failed', error, error instanceof UnreadableFileError ? CANNOT_OPEN_FILE : 'Couldn’t open this file. Try again.')
     }
   }
 
@@ -355,7 +360,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       try {
         if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
-        const bytes = disposed ? null : await serializeDocument(item)
+        const bytes = disposed ? null : await serializeDocument(item, true)
         if (!bytes || disposed) return false
         if (handle) {
           const writable = await handle.createWritable()
