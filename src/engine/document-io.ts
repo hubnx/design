@@ -1,4 +1,4 @@
-import type { Editor } from '@open-pencil/core'
+import type { Editor, EditorUndoStep } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
@@ -73,10 +73,23 @@ function strokeParent(editor: Editor, points: readonly { x: number; y: number }[
   return currentPageId
 }
 
-/** Leaves a path that Undo opened again, and nobody has changed since, by Redo: a step of its own would cost all that Redo still holds. True when no path is left open. */
+/** Whether the step that ends a path closes it too, which its label doesn't say. One drawn on from a layer may have had closed parts before. */
+function closesPath({ changes }: EditorUndoStep, { resumedPath }: NonNullable<Editor['state']['penState']>) {
+  const before = resumedPath?.network.regions.length ?? 0
+  return changes.some(step => step.kind === 'document' && (
+    step.change.created.some(({ vectorNetwork }) => vectorNetwork?.regions.length) ||
+    step.change.updated.some(({ fields }) => (fields?.after.vectorNetwork?.regions.length ?? 0) > before)))
+}
+
+/**
+ * Leaves a path that Undo opened again, and nobody has changed since, by Redo: a step of its own would cost all that Redo
+ * still holds. Never by the Redo that closes it, for it shows open now. True when no path is left open.
+ */
 function leaveByRedo(editor: Editor) {
-  const leaving = editor.state.penState ? 'Draw path' : editor.state.nodeEditState && !hasOpenPath(editor) ? 'Leave path' : null
-  if (leaving && editor.undo.redoLabel === leaving) editor.undo.redo()
+  const { penState, nodeEditState } = editor.state
+  const leaving = penState ? 'Draw path' : nodeEditState && !hasOpenPath(editor) ? 'Leave path' : null
+  const next = editor.undo.peekRedo()
+  if (leaving && next?.label === leaving && !(penState && closesPath(next, penState))) editor.undo.redo()
   return !editor.state.penState && !editor.state.nodeEditState
 }
 

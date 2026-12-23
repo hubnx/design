@@ -1139,6 +1139,43 @@ test.each([
   expect(graph.getChildren(page.id).map((node) => node.type)).toEqual(['VECTOR'])
 })
 
+test.each([
+  ['a tool’s key', 'new'], ['Enter', 'new'], ['another page', 'new'],
+  ['a tool’s key', 'continued'], ['Enter', 'continued'], ['another page', 'continued'],
+])('%s leaves a %s path open whose closing edge Undo took back', async (how, kind) => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  const page2 = graph.addPage('Page 2')
+  await nextTick()
+  const click = (x: number, y: number) => { editor.penPress({ x, y }); editor.penRelease() }
+  const parts = () => graph.getChildren(page.id).map(({ vectorNetwork }) => [vectorNetwork!.segments.length, vectorNetwork!.regions.length])
+  editor.setTool('PEN')
+  click(0, 0); click(40, 40); click(80, 0)
+  if (kind === 'continued') { editor.penCommit(false); editor.penResumeFromEndpoint(editor.getSelectedNode()!.id, 2) }
+  click(0, 0)
+  expect(parts()).toEqual([[3, 1]])
+  editor.undoAction()
+  expect(editor.state.penState).toBeTruthy()
+  if (how === 'Enter') editor.penCommit(false)
+  else if (how === 'a tool’s key') editor.setTool('RECTANGLE')
+  else { key('page-after'); await shows(editor, page2.id) }
+  expect(editor.state.penState).toBeNull()
+  expect(parts()).toEqual([[2, 0]])
+})
+
+test('a path drawn on from a closed one is left by Redo as well: its closed part was there before', async () => {
+  const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
+  await nextTick()
+  editor.setTool('PEN')
+  editor.penAddVertex(0, 0); editor.penAddVertex(40, 40); editor.penAddVertex(80, 0); editor.penCommit(true)
+  editor.penResumeOnPath(editor.getSelectedNode()!.id); editor.penAddVertex(120, 0); editor.penCommit(false)
+  const made = editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  editor.undoAction(); editor.undoAction()
+  expect(editor.state.penState).toBeTruthy()
+  editor.penCommit(false)
+  editor.redoAction()
+  expect(graph.getNode(made)?.parentId).toBe(page.id)
+})
+
 test('Undo that shows another page drops what is still being dragged on this one', async () => {
   const { editor, graph, page } = mountEditor(1280, 900, DESIGNER)
   const page2 = graph.addPage('Page 2')
