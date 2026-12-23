@@ -3,8 +3,11 @@
 // engine's one font manager as a host's installed fonts are. That reaches every path that loads a font (the editor,
 // the JSX renderer, the canvas), where the editor's own loadFont option reached only the editor (Gate 0, check 7).
 // Anything else falls back to the engine's bundled fonts (Inter, Caveat), and Inter stands in for what's left.
+import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS, fontManager, standardFace, type HostFontFamily, type HostFontLoader } from '@open-pencil/core/text'
 import { fontCatalogue, type FontFace } from './font-catalogue.ts'
+
+export const siteFonts = [DEFAULT_FONT_FAMILY, ...Object.keys(fontCatalogue).sort()]
 
 const styleWeights: ReadonlyArray<readonly [RegExp, number]> = [
   [/thin|hairline/i, 100], [/extra ?light|ultra ?light/i, 200], [/light/i, 300], [/medium/i, 500],
@@ -30,7 +33,7 @@ export function pickFace(faces: readonly FontFace[], style: string): FontFace | 
 const allWeights = [100, 200, 300, 400, 500, 600, 700, 800, 900]
 
 /** The faces each of our families offers, as the engine's font menus and matching read them. */
-export function familyFaces(faces: readonly FontFace[]) {
+export function familyFaces(faces: readonly Pick<FontFace, 'weight' | 'italic'>[]) {
   return faces.flatMap(({ weight, italic }) => (typeof weight === 'number' ? [weight] :
     allWeights.filter((each) => each >= weight[0] && each <= weight[1])).map((each) => standardFace(each, italic)))
 }
@@ -67,7 +70,7 @@ export async function loadOurFont(family: string, style: string, read = download
 export function setFontFamilies(device: HostFontFamily[]): void {
   const catalogue = new Map(Object.entries(fontCatalogue).map(([family, faces]) => [family, familyFaces(faces)]))
   for (const { family, faces } of device) {
-    const other = (catalogue.get(family) ?? []).filter(face => !faces.some(item => item.style === face.style))
+    const other = (catalogue.get(family) ?? []).filter(face => !faces.some(item => item.style === face.style && item.italic === face.italic))
     catalogue.set(family, [...faces, ...other])
   }
   fontManager.setHostFontCatalog(Array.from(catalogue, ([family, faces]) => ({ family, faces })))

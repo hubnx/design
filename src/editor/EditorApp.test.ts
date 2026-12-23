@@ -474,9 +474,8 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
 // Loaded with the file, outside any test's time limit: on a busy Mac the engine alone takes most of a minute.
 const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
 
-async function mountWithText(search = '') {
+async function mountWithText(search = '', design = engine.createDesignEditor()) {
   resetFixture()
-  const design = engine.createDesignEditor()
   const { editor, page } = design
   // Initialise the engine's text editor without a drawing surface in Node.
   const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
@@ -860,7 +859,6 @@ test('a missing face names the font, offers Open font file and clears when the f
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
   const { graph, page } = engine.createDesignEditor()
   graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Titillium Web', fontWeight: 900 })
   editor.replaceGraph(graph)
@@ -868,9 +866,14 @@ test('a missing face names the font, offers Open font file and clears when the f
   expect(button('Open font file')).toBeDefined()
   expect(button('Use fonts on this computer')).toBeUndefined()
   const input = findAll(root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
-  input.files = [new File([readFileSync('public/fonts/titilliumweb/TitilliumWeb-Black.ttf')], 'renamed.ttf')]
+  const canvas = { focus: vi.fn() }
+  vi.stubGlobal('document', { activeElement: button('Open font file'), querySelector: () => canvas })
+  const banner = input.parent as Node
+  banner.contains = (node: Node) => banner.children.includes(node)
+  markRaw(input).files = [new File([readFileSync('public/fonts/titilliumweb/TitilliumWeb-Black.ttf')], 'renamed.ttf')]
   await (input.onChange as () => Promise<void>)()
   await vi.waitFor(() => expect(textContent(root)).not.toContain('Font missing.'), { timeout: 10_000 })
+  expect(canvas.focus).toHaveBeenCalledOnce()
 })
 
 test('the Text panel asks for computer fonts only on a press and lists the result', async () => {
@@ -888,4 +891,73 @@ test('the Text panel asks for computer fonts only on a press and lists the resul
   await nextTick()
   expect(request).toHaveBeenCalledOnce()
   expect(textContent(root)).toContain('Example Sans')
+})
+
+test('opening a template reports its unavailable font without an edit', async () => {
+  const { templateTree } = await import('../engine/template-tree.ts')
+  const { getTemplate } = await import('../templates/catalogue.ts')
+  const id = 'flyer/bake-sale-flyer'
+  vi.spyOn(getTemplate(id)!, 'loadTree').mockResolvedValue(templateTree('<Text font="Missing Template">Title</Text>'))
+  load.mockImplementationOnce(engine.loadTemplateIntoGraph)
+  const { root } = await mountWithText('?template=' + id)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Missing Template Regular. Font missing.'), { timeout: 10_000 })
+})
+
+test('mounting an existing design checks its fonts immediately', async () => {
+  const design = engine.createDesignEditor()
+  design.graph.createNode('TEXT', design.page.id, { text: 'Title', fontFamily: 'Missing Title' })
+  const { root } = await mountWithText('', design)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Missing Title Regular. Font missing.'), { timeout: 10_000 })
+})
+
+test('a history event before the page is set does not try to check the graph', async () => {
+  resetFixture()
+  const { app, ready } = mount('')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  ready()
+  await nextTick()
+  for (const listener of state.listeners.get('history:changed') ?? []) listener()
+  await nextTick()
+  await nextTick()
+  expect(log).not.toHaveBeenCalledWith('design.font.check_failed', expect.anything())
+})
+
+test('the missing font banner keeps the file picker and leaves the computer list in Text', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const { computerFontFamilies } = await import('../engine/user-fonts.ts')
+  onTestFinished(() => { computerFontFamilies.value = [] })
+  editor.graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Missing Heading' })
+  computerFontFamilies.value = ['Installed Example']
+  await vi.waitFor(() => expect(button('Open font file')).toBeDefined(), { timeout: 10_000 })
+  expect(textContent(root)).not.toContain('Installed Example')
+  click(button('Text'))
+  await nextTick()
+  expect(textContent(root)).toContain('Installed Example')
+})
+
+test('an edit during a font check still repaints when the latest check finishes', async () => {
+  const { editor } = await mountWithText()
+  const fonts = await import('../engine/user-fonts.ts')
+  const check = fonts.missingFonts
+  const pending = Promise.withResolvers<void>()
+  onTestFinished(() => { pending.resolve(); fonts.computerFontFamilies.value = [] })
+  const checks = vi.spyOn(fonts, 'missingFonts').mockImplementationOnce(async (...args) => {
+    await pending.promise
+    return check(...args)
+  })
+  const invalidateAllPictures = vi.fn()
+  vi.spyOn(editor, 'renderer', 'get').mockReturnValue({ invalidateAllPictures } as typeof editor.renderer)
+  const repaint = vi.spyOn(editor, 'requestRepaint')
+  fonts.computerFontFamilies.value = ['Installed Example']
+  await nextTick()
+  expect(checks).toHaveBeenCalledOnce()
+  editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  await nextTick()
+  expect(checks).toHaveBeenCalledTimes(2)
+  pending.resolve()
+  await Promise.all(checks.mock.results.map(result => result.value))
+  await nextTick()
+  expect(invalidateAllPictures).toHaveBeenCalledOnce()
+  expect(repaint).toHaveBeenCalledOnce()
 })

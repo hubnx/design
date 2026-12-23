@@ -2,6 +2,7 @@
 import { ref, useTemplateRef } from 'vue'
 import { addUserFont, computerFontFamilies, FontStorageError, useComputerFonts, userFontFamilies } from '../engine/user-fonts.ts'
 
+defineProps<{ compact?: boolean }>()
 const emit = defineEmits<{ added: [family: string] }>()
 const input = useTemplateRef<HTMLInputElement>('input')
 const canList = 'queryLocalFonts' in window && typeof window.queryLocalFonts === 'function'
@@ -40,12 +41,12 @@ async function listFonts() {
 <template>
   <input ref="input" type="file" accept=".ttf,.otf,.woff,.woff2" hidden @change="openFile">
   <button type="button" class="button-secondary" @click="input?.click()">Open font file</button>
-  <details v-if="userFontFamilies.length">
+  <details v-if="!compact && userFontFamilies.length">
     <summary class="button-secondary">Fonts saved in this browser ({{ userFontFamilies.length }})</summary>
     <ul tabindex="0"><li v-for="family in userFontFamilies" :key="family">{{ family }}</li></ul>
   </details>
   <button v-if="canList && !computerFontFamilies.length" type="button" class="button-secondary" @click="listFonts">Use fonts on this computer</button>
-  <details v-if="computerFontFamilies.length" open>
+  <details v-if="!compact && computerFontFamilies.length" open>
     <summary class="button-secondary">Fonts on this computer ({{ computerFontFamilies.length }})</summary>
     <ul tabindex="0"><li v-for="family in computerFontFamilies" :key="family">{{ family }}</li></ul>
   </details>

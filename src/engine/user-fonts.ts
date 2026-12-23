@@ -1,13 +1,13 @@
-import { shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import {
   collectGraphFontKeys, describeInstalledFace, documentFontStatus, fontManager, installedFaceStyles,
   sfntFont, standardFace, type FamilyFace, type HostFontFamily,
 } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
-import { faceStyleKey } from '@open-pencil/scene-graph/font-style'
+import { faceStyleKey, parseFontStyle } from '@open-pencil/scene-graph/font-style'
 import { finish } from '../storage/browser-store.ts'
-import { keepFontsOnOurSite, setFontFamilies } from './fonts.ts'
+import { familyFaces, keepFontsOnOurSite, setFontFamilies, siteFonts } from './fonts.ts'
 
 interface StoredFont extends HostFontFamily { style: string; file: Blob }
 export class FontStorageError extends Error {}
@@ -34,6 +34,7 @@ const files = new Map<string, StoredFont>()
 const byStyle = new Map<string, Blob>()
 export const userFontFamilies = shallowRef<string[]>([])
 export const computerFontFamilies = shallowRef<string[]>([])
+const computerOnly = computed(() => new Set(computerFontFamilies.value.filter(family => !siteFonts.includes(family))))
 let restoring: Promise<void> | undefined
 
 function remember(fonts: StoredFont[]) {
@@ -43,7 +44,7 @@ function remember(fonts: StoredFont[]) {
   byStyle.clear()
   for (const { family, faces, file } of all) {
     for (const face of faces) {
-      byStyle.set(fontKey(family, face.style), file)
+      if (parseFontStyle(face.style).italic === face.italic) byStyle.set(fontKey(family, face.style), file)
       byStyle.set(fontKey(family, loadKey(face)), file)
     }
   }
@@ -77,13 +78,25 @@ export function restoreUserFonts() {
 
 async function describe(data: ArrayBuffer) {
   const face = describeInstalledFace(data)
-  if (face) return { family: face.family, style: loadKey(face), faces: installedFaceStyles(face) }
+  if (face) {
+    const faces = installedFaceStyles(face)
+    // A first request after reload cannot borrow the axis from an already loaded instance.
+    if (face.weightAxis) {
+      const named = new Set(faces.map(loadKey))
+      for (const candidate of familyFaces([{ weight: face.weightAxis, italic: face.italic }])) {
+        if (!named.has(loadKey(candidate))) faces.push(candidate)
+      }
+    }
+    return { family: face.family, style: loadKey(face), faces }
+  }
 
   // WOFF 1 keeps its tables compressed. CanvasKit reads the family but exposes no style.
   const typeface = (await getCanvasKit()).Typeface.MakeFreeTypeFaceFromData(data)
   if (!typeface) throw new Error('Unreadable font')
   try {
-    return { family: typeface.getFamilyName(), style: 'Regular', faces: [standardFace(400, false)] }
+    const family = typeface.getFamilyName().trim()
+    if (!family) throw new Error('Unnamed font')
+    return { family, style: 'Regular', faces: [standardFace(400, false)] }
   } finally {
     typeface.delete()
   }
@@ -123,10 +136,10 @@ export async function missingFonts(graph: SceneGraph, page: string) {
 }
 
 export function figFontNotice(graph: SceneGraph) {
-  if (!files.size && !computerFontFamilies.value.length) return
+  if (!files.size && !computerOnly.value.size) return
   const names = new Set<string>()
   for (const [family, style] of collectGraphFontKeys(graph, [graph.rootId])) {
-    if (fileFor(family, style) || computerFontFamilies.value.includes(family)) names.add(family)
+    if (fileFor(family, style) || computerOnly.value.has(family)) names.add(family)
   }
   if (names.size) return `The .fig names ${[...names].join(', ')}. Font files stay on this device because licences vary.`
 }

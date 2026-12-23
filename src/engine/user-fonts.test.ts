@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createEditor } from '@open-pencil/core'
-import { fontManager, FontManager } from '@open-pencil/core/text'
+import { fontManager, FontManager, fontTableView, sfntFont } from '@open-pencil/core/text'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { openFigBytes, serializeDocument } from './document-io.ts'
@@ -19,6 +19,18 @@ afterEach(() => {
   vi.doUnmock('@open-pencil/core/text')
 })
 
+async function reloadFonts() {
+  // A different manager has no cached bytes, even though this family is also in our catalogue.
+  vi.resetModules()
+  const manager = new FontManager()
+  vi.doMock('@open-pencil/core/text', async importOriginal => ({
+    ...await importOriginal<typeof import('@open-pencil/core/text')>(), fontManager: manager,
+  }))
+  const reloaded = await import('./user-fonts.ts')
+  await reloaded.restoreUserFonts()
+  return { manager, reloaded }
+}
+
 test('the file names its own family, draws in CanvasKit and reloads from storage with no network', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
@@ -31,14 +43,7 @@ test('the file names its own family, draws in CanvasKit and reloads from storage
   expect(typeface.getGlyphIDs('Design').every(id => id > 0)).toBe(true)
   typeface.delete()
 
-  // A different manager has no cached bytes, even though this family is also in our catalogue.
-  vi.resetModules()
-  const manager = new FontManager()
-  vi.doMock('@open-pencil/core/text', async importOriginal => ({
-    ...await importOriginal<typeof import('@open-pencil/core/text')>(), fontManager: manager,
-  }))
-  const reloaded = await import('./user-fonts.ts')
-  await reloaded.restoreUserFonts()
+  const { manager, reloaded } = await reloadFonts()
   expect(reloaded.userFontFamilies.value).toEqual(['Bebas Neue'])
   expect(await manager.listFamilies()).toContain('Bebas Neue')
   expect(await manager.listFamilies()).toContain('Poppins')
@@ -110,4 +115,89 @@ test('restoring files never asks for computer fonts, and only granted families a
   })))
   await useComputerFonts()
   expect(computerFontFamilies.value).toEqual(['Example'])
+})
+
+test.each([
+  ['public/fonts/spacegrotesk/SpaceGrotesk[wght].ttf', 600, 'SemiBold'],
+  ['node_modules/@open-pencil/core/assets/CaveatVariable.woff2', 500, 'Medium'],
+  ['node_modules/@open-pencil/core/assets/CaveatVariable.woff2', 600, 'SemiBold'],
+] as const)('the saved axis in %s draws weight %i offline on first use after reload', async (path, fontWeight, style) => {
+  const { addUserFont } = await import('./user-fonts.ts')
+  const font = new File([readFileSync(path)], path)
+  const family = await addUserFont(font)
+  const fetch = vi.fn(async () => new Response(null, { status: 404 }))
+  vi.stubGlobal('fetch', fetch)
+  const { manager, reloaded } = await reloadFonts()
+  const editor = createEditor()
+  const page = editor.state.currentPageId
+  editor.graph.createNode('TEXT', page, { text: 'Title', fontFamily: family, fontWeight })
+  expect(await reloaded.missingFonts(editor.graph, page)).toEqual([])
+  expect(manager.loadedData(family, style)).toEqual(await sfntFont(await font.arrayBuffer()))
+  expect(reloaded.figFontNotice(editor.graph)).toContain(family)
+  expect(fetch).not.toHaveBeenCalled()
+  editor.dispose()
+})
+
+test('an italic instance named Bold leaves both slants in the catalogue and loads the right files', async () => {
+  const { addUserFont } = await import('./user-fonts.ts')
+  const upright = readFileSync('public/fonts/lora/Lora[wght].ttf')
+  const italic = readFileSync('public/fonts/lora/Lora-Italic[wght].ttf')
+  // Keep the italic bits but omit the slant in the instance name.
+  const at = italic.lastIndexOf(Buffer.from('Bold Italic', 'utf16le').swap16())
+  Buffer.from('Bold       ', 'utf16le').swap16().copy(italic, at)
+  await addUserFont(new File([upright], 'upright.ttf'))
+  await addUserFont(new File([italic], 'italic.ttf'))
+  const { manager } = await reloadFonts()
+  const faces = await manager.familyFaces('Lora')
+  expect.soft(faces?.filter(face => face.style === 'Bold').map(face => face.italic).sort()).toEqual([false, true])
+  expect(Buffer.from((await manager.loadFont('Lora', 'Bold'))!).equals(upright)).toBe(true)
+  expect(Buffer.from((await manager.loadFont('Lora', 'Bold Italic'))!).equals(italic)).toBe(true)
+})
+
+test('the CanvasKit fallback imports WOFF 1 but never saves a blank family', async () => {
+  const { addUserFont, userFontFamilies } = await import('./user-fonts.ts')
+  // WOFF 1 compression of public/fonts/bebasneue/BebasNeue-Regular.ttf, licensed there under OFL.txt.
+  const woff = readFileSync('src/engine/fixtures/BebasNeue-Regular.woff')
+  expect(await addUserFont(new File([woff], 'renamed.woff'))).toBe('Bebas Neue')
+  const nameless = await file.arrayBuffer()
+  const name = fontTableView(nameless, 'name')!
+  new Uint8Array(nameless, name.byteOffset, name.byteLength).fill(0)
+  await expect(addUserFont(new File([nameless], 'empty.ttf'))).rejects.toThrow()
+  expect(userFontFamilies.value).toEqual(['Bebas Neue'])
+})
+
+test('granting computer fonts does not make bundled or catalogue families device-only in a .fig', async () => {
+  const { computerFontFamilies, figFontNotice } = await import('./user-fonts.ts')
+  const editor = createEditor()
+  computerFontFamilies.value = ['Inter', 'Poppins', 'My Local Font']
+  for (const fontFamily of ['Inter', 'Poppins']) {
+    editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Title', fontFamily })
+  }
+  expect(figFontNotice(editor.graph)).toBeUndefined()
+  editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Title', fontFamily: 'My Local Font' })
+  expect(figFontNotice(editor.graph)).toMatch(/^The \.fig names My Local Font\./)
+  editor.dispose()
+})
+
+test('Save as file updates the undismissed notice as fonts are added and removed', async () => {
+  const { addUserFont } = await import('./user-fonts.ts')
+  const { createAutosaveController } = await import('../storage/autosave.ts')
+  vi.stubGlobal('window', { showSaveFilePicker: async () => ({ createWritable: async () => ({ write: vi.fn(), close: vi.fn() }) }) })
+  const editor = createEditor()
+  const controller = createAutosaveController(editor)
+  const text = async (font: File) => editor.graph.createNode('TEXT', editor.state.currentPageId, {
+    text: 'Title', fontFamily: await addUserFont(font),
+  })
+  const first = await text(file)
+  expect(await controller.saveAsFile()).toBe(true)
+  expect(controller.state.notice).toContain('Bebas Neue')
+  const second = await text(new File([readFileSync('public/fonts/poppins/Poppins-Regular.ttf')], 'second.ttf'))
+  expect(await controller.saveAsFile()).toBe(true)
+  expect(controller.state.notice).toContain('Poppins')
+  editor.graph.deleteNode(first.id)
+  editor.graph.deleteNode(second.id)
+  expect(await controller.saveAsFile()).toBe(true)
+  expect(controller.state.notice).toBeNull()
+  controller.dispose()
+  editor.dispose()
 })

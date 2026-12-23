@@ -1,5 +1,4 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
-import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToFill, colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
@@ -11,10 +10,9 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
-import { fontCatalogue } from './font-catalogue.ts'
 import { pictureCovers } from './picture-cover.ts'
 
-export const localFonts = [DEFAULT_FONT_FAMILY, ...Object.keys(fontCatalogue).sort()]
+export { siteFonts as localFonts } from './fonts.ts'
 export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
 export function isLocked(editor: Editor, id: string) {

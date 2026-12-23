@@ -235,7 +235,7 @@ async function openTemplate(id: string) {
     <span>{{ cannotAdd }}</span>
     <button type="button" class="button-quiet" @click="cannotAdd = ''">Dismiss</button>
   </div>
-  <MissingFonts />
+  <MissingFonts v-if="editable" />
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
