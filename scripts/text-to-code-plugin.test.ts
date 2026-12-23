@@ -59,3 +59,98 @@ test('a known place is excused once, in its own module', () => {
   expect(newPlaces([[zip, 'new Function("" + other)']])).toEqual([`${zip}: new Function("" + other)`])
   expect(newPlaces([['/app/src/run.ts', place]])).toEqual(['/app/src/run.ts: new Function("" + e)'])
 })
+
+test.each([
+  'const { eval: run } = window; run(body)',
+  'const { Function: make } = self; make(body)',
+  'window.parent.eval(body)',
+  'const { top: { [`Function`]: make } } = globalThis',
+  '({ "eval": run } = frames.parent)',
+  'const { parent: frame } = window; frame.Function(body)',
+  'window[`eval`](body)',
+  String.raw`window["\x65val"](body)`,
+  String.raw`self["\u0046unction"](body)`,
+  String.raw`\u0065val(body)`,
+  'top?.frames["self"].Function(body)',
+  'const o = { type: eval }; o.type(body)',
+  'const o = { type: window.Function }',
+  'const o = { Function }',
+  'function run(x = Function(body)) { var Function = local }',
+  'switch (Function(body)) { case 1: let Function }',
+  'let frame; if (worker) frame = self; else frame = window; frame.eval(body)',
+])('finds one global read in %s', (code) => {
+  expect(textToCode(code)).toHaveLength(1)
+})
+
+test.each([
+  'setTimeout(flag ? "a()" : "b()", 0)',
+  'const task = "tick()"; setInterval(task, 1000)',
+  'setInterval(flag ? run : `tick(${n})`, 5)',
+  'setTimeout("tick()" || run)',
+  'setTimeout(flag && "tick()")',
+  'setTimeout(run ?? "tick()")',
+  'const suffix = ")"; const task = prefix + suffix; function f(suffix) { window.top.setTimeout(task) }',
+  String.raw`window["\x73etInterval"]("tick()")`,
+  'function schedule() { setTimeout(task) } const task = "tick()"',
+])('finds a possible text timer in %s', (code) => {
+  expect(textToCode(code)).toHaveLength(1)
+})
+
+test.each([
+  'const props = { "type": Function }',
+  'Function["prototype"].call.bind(f)',
+  'function run(Function, body) { return Function(body) }',
+  'function run(window) { return window.eval(body) }',
+  'function run() { Function(body); if (flag) { var Function = fn } }',
+  '{ const window = other; window.Function(body) }',
+  'let Function = fn; Function(body)',
+  'function Function() {} Function(body)',
+  'const f = function Function() { return Function(body) }',
+  'class Function {} new Function()',
+  'const C = class Function { static f() { return Function } }',
+  'import { other as Function } from "pkg"; Function(body)',
+  'import window from "pkg"; window.eval(body)',
+  'try {} catch ({err: Function}) { Function(body) }',
+  'const { Function } = local; Function(body)',
+  'const f = ([Function], ...args) => Function(...args)',
+  'function f(setTimeout) { setTimeout("tick()") }',
+  'function f($wnd) { $wnd.Function(body) }',
+  'const f = (window) => window["eval"](body)',
+])('leaves a harmless or local name alone in %s', (code) => {
+  expect(textToCode(code)).toEqual([])
+})
+
+test('only the complete Undici binding is excused, once', () => {
+  const id = '/app/node_modules/undici/lib/web/webidl/index.js'
+  const binding = 'Function.call.bind(Function.prototype[Symbol.hasInstance])'
+  expect(newPlaces([[id, binding]])).toEqual([])
+  expect(newPlaces([[id, `${binding}; ${binding}`]])).toEqual([`${id}: ${binding}`])
+  for (const change of ['Function.call(null, body)', 'Function.call.bind(null, body)', `${binding}(body)`]) {
+    expect(newPlaces([[id, change]])).toEqual([`${id}: ${change}`])
+  }
+})
+
+test('a computed name must be fixed and a prop type must be a bare Function', () => {
+  expect(textToCode('window["ev" + "al"](body); self[`eval${suffix}`](body)')).toEqual([])
+  expect(textToCode('const props = { type: Function(body), other: { type: eval } }')).toEqual(['Function(body)', 'eval'])
+})
+
+test('only the timer with text in its own scope is flagged', () => {
+  expect(textToCode(`
+    const task = "tick()"
+    function run(task) { setTimeout(task) }
+    { const task = flag ? run : () => "tick()"; setTimeout(task || run) }
+    const cycle = cycle; setTimeout(cycle)
+    setTimeout(task, 1)
+  `)).toEqual(['setTimeout(task, 1)'])
+})
+
+test('a local binding ends at the boundary of its scope', () => {
+  expect(textToCode(`
+    for (const window of frames) window.eval(body)
+    try {} catch (Function) { Function(body) }
+    { class Function {} }
+    window.eval(body)
+    Function(body)
+  `)).toEqual(['window.eval(body)', 'Function(body)'])
+})
