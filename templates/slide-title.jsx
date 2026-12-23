@@ -11,7 +11,7 @@
       <Frame name="Admission" w="fill" h="hug" flex="col" gap={10}>
         <Text name="Date and time" w="fill" size={40} font="DM Sans" weight={700} color="#FFFAE8">May 14, 2027 · 7 pm</Text>
         <Text name="Venue" w="fill" size={36} font="DM Sans" color="#FFFAE8">Fernhill Nursery, Portland</Text>
-        <Text name="Price and booking" w="fill" size={36} font="DM Sans" color="#FFFAE8">$18 · Book at fernhill.garden</Text>
+        <Text name="Price and booking" w="fill" size={36} font="DM Sans" color="#FFFAE8">$18 · Tickets at the door</Text>
       </Frame>
     </Frame>
   </Frame>

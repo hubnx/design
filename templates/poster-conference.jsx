@@ -14,12 +14,12 @@
     <Frame name="Details" w="fill" h="fill" flex="col" gap={22} justify="center">
       <Frame name="When card" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">
         <Text name="When label?" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing="8%" color="#38BDF8">DATE &amp; HOURS</Text>
-        <Text name="Dates" w="fill" size={34} font="Space Grotesk" weight={700} color="#F8FAFC">Oct 15–16, 2026</Text>
+        <Text name="Dates" w="fill" size={34} font="Space Grotesk" weight={700} color="#F8FAFC">Oct 14–15, 2027</Text>
         <Text name="Hours" w="fill" size={22} font="Titillium Web" weight={400} color="#CBD5E1">9:00 am – 5:30 pm</Text>
       </Frame>
       <Frame name="Where card" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">
         <Text name="Where label?" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing="8%" color="#38BDF8">VENUE</Text>
-        <Text name="Venue" w="fill" size={32} font="Space Grotesk" weight={700} color="#F8FAFC">Bell Harbor, Pier 66</Text>
+        <Text name="Venue" w="fill" size={32} font="Space Grotesk" weight={700} color="#F8FAFC">Tansy Hall, Level 2</Text>
         <Text name="City" w="fill" size={22} font="Titillium Web" weight={400} color="#CBD5E1">2211 Tansy Way, Seattle</Text>
       </Frame>
       <Frame name="Tracks?" w="fill" h="fill" flex="col" p={28} gap={8} rounded={20} bg="#131F36" justify="center">
@@ -29,7 +29,7 @@
     </Frame>
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" py={24} px={32} rounded={20} bg="#38BDF8">
-    <Text name="Website" size={28} font="Space Grotesk" weight={700} color="#0B1220">northstarsummit.org</Text>
+    <Text name="Website" size={28} font="Space Grotesk" weight={700} color="#0B1220">northstarsummit.example</Text>
     <Text name="Price" size={26} font="Titillium Web" weight={700} color="#0B1220">Early pass $190</Text>
   </Frame>
 </Frame>

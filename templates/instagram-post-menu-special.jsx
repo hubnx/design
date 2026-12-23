@@ -1,6 +1,6 @@
 <Frame name="Menu special" w={1080} h={1080} flex="col" p={48} gap={30} bg="#FFF4BD">
   <Frame name="Lunch ⇄" w="fill" h="fill" flex="col" gap={30}>
-    <Ellipse name="Dish photo?" w="fill" h="fill" fills={[radialGradient([['#FFE9AC', 0], ['#F8BB81', 0.55], ['#E48E6A', 1]])]} />
+    <Rectangle name="Dish photo?" w="fill" h="fill" rounded={32} fills={[radialGradient([['#FFE9AC', 0], ['#F8BB81', 0.55], ['#E48E6A', 1]])]} />
     <Frame name="Menu" w="fill" h="hug" flex="col" items="center" justify="center" gap={16}>
       <Text name="Kicker?" w="fill" textAlign="center" size={56} font="Caveat" weight={700} color="#A03115">Lunch special</Text>
       <Text name="Dish" w="fill" textAlign="center" size={112} font="Playfair Display" weight={800} lineHeight="115%" letterSpacing="-4%" color="#752010">Tagliatelle</Text>

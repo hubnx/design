@@ -13,7 +13,7 @@
   </Frame>
   <Rectangle name="Rule" w="fill" h={2} bg="#AE926F" />
   <Frame name="Sale" w="fill" h="hug" flex="row" items="center" gap={24}>
-    <Text name="Asking price" w="fill" size={46} font="Playfair Display" weight={600} color="#795335">$485,000</Text>
+    <Text name="Asking price" w="fill" size={46} font="DM Sans" weight={700} color="#795335">$485,000</Text>
     <Frame name="Agent" w="fill" h="hug" flex="col" gap={2}>
       <Text name="Name" w="fill" textAlign="right" size={24} font="DM Sans" weight={700} color="#1A4037">Elena Park Realty</Text>
       <Text name="Phone" w="fill" textAlign="right" size={24} font="DM Sans" weight={500} color="#1A4037">(503) 555-0172</Text>

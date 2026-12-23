@@ -6,7 +6,7 @@
     <Frame name="Walking tour" w="hug" h="hug" flex="col" gap={4} items="center" px={24} py={10} bg="#FFBD86">
       <Text name="Guide" font="Titillium Web" size={36} weight={900} letterSpacing="5%" color="#073F50">WALKING GUIDE</Text>
     </Frame>
-    <Text name="Trip date" w="fill" textAlign="center" font="Titillium Web" size={36} weight={600} color="#FFF6DB">May 2026</Text>
+    <Text name="Trip date" w="fill" textAlign="center" font="Titillium Web" size={36} weight={600} color="#FFF6DB">May 2027</Text>
   </Frame>
   <Rectangle name="Rooftops photo?" w="fill" h="fill" rounded={999} fills={[linearGradient([['#ABE1DF', 0], ['#FFD69C', 0.4], ['#E78060', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
 </Frame>

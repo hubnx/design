@@ -6,10 +6,10 @@
     <Text name="Destination" w="fill" size={104} font="Lora" weight={700} letterSpacing="-4%" lineHeight="110%" color="#FFF9EA">Lisbon cafés</Text>
   </Frame>
   <Rectangle name="Café photo" w="fill" h="fill" rounded={12} fills={[linearGradient([['#6EC1E7', 0], ['#BCECEB', 0.44], ['#62C4CE', 0.62], ['#279CAA', 1]], { transform: [[0, 1, 0], [-1, 0, 1]] })]} />
-  <Frame name="Trip details?" w="fill" h="hug" flex="row" items="center" gap={24}>
+  <Frame name="Trip details?" pr={160} w="fill" h="hug" flex="row" items="center" gap={24}>
     <Text name="Budget" size={32} font="Montserrat" weight={700} color="#FFF9EA">Breakfast under €8</Text>
     <Rectangle name="Rule decoration" w="fill" h={4} bg="#6698B8" />
     <Ellipse name="Sun decoration" w={32} h={32} bg="#FFCD65" />
-    <Text name="Edition" size={32} font="Montserrat" weight={700} color="#FFCD65">June 2026</Text>
+    <Text name="Edition" size={32} font="Montserrat" weight={700} color="#FFCD65">June 2027</Text>
   </Frame>
 </Frame>

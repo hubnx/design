@@ -27,7 +27,7 @@
     <Rectangle name="Team photo?" w="fill" h="fill" rounded={24} bg={linearGradient([['#33549E', 0], ['#4A80B8', 0.55], ['#7BB3B0', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })} />
   </Frame>
   <Frame name="Apply bar" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={22} rounded={18} bg="#FFFFFF">
-    <Text name="Apply URL" size={26} font="Poppins" weight={700} color="#0B1F4B">clearwatertools.co/jobs</Text>
-    <Text name="Deadline?" size={24} font="Titillium Web" weight={600} color="#1E3A8A">Closes 28 June</Text>
+    <Text name="Apply URL" size={26} font="Poppins" weight={700} color="#0B1F4B">clearwatertools.example/jobs</Text>
+    <Text name="Deadline" size={24} font="Titillium Web" weight={600} color="#1E3A8A">Closes 28 June</Text>
   </Frame>
 </Frame>

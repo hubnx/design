@@ -9,7 +9,7 @@
     </Frame>
   </Frame>
   <Text name="Concert" w="fill" font="Poppins" weight={800} size={164} lineHeight="112%" letterSpacing="-2%" color="#FFFFFF">Rooftop Jazz</Text>
-  <Text name="Artist and venue" w="fill" font="Poppins" weight={600} size={60} lineHeight="115%" letterSpacing="-1%" color="#68F4ED">Maya Ellis at Brooklyn Grange</Text>
+  <Text name="Artist and venue" w="fill" font="Poppins" weight={600} size={60} lineHeight="115%" letterSpacing="-1%" color="#68F4ED">Maya Ellis at the Larkspur Loft</Text>
   <Frame name="Schedule" w="fill" h="hug" flex="row" py={14} px={28} bg="#DFFBFF">
     <Text name="Date and time" w="fill" font="Titillium Web" weight={700} size={52} lineHeight="118%" color="#1628AA">Sat, Jan 9, 2027 · 8 PM ET</Text>
   </Frame>
