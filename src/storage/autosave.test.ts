@@ -33,6 +33,7 @@ function makeFakeEditor(name = 'Untitled') {
     setReadOnly: vi.fn(),
     flushNudge: vi.fn(),
     zoomToFit: vi.fn(),
+    undo: { peekRedo: () => undefined },
   }
   return editor as unknown as ReturnType<typeof makeEditor>
 }
