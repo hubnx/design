@@ -4,13 +4,14 @@ import { downloadDimensions, useEditor, useSelectionState } from '../engine/inde
 import { easySelection, isLocked, placeAt, putOnTop, viewportCentre } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import { focusCanvas } from './focus.ts'
+import type { ViewController } from './view.ts'
 
-defineProps<{ canvasReady: boolean }>()
+const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
 const tools = ['Text', 'Uploads', 'Colours'] as const
 type Tool = typeof tools[number]
-const openPanel = ref<Tool | null>(null)
+const openPanel = computed(() => props.view.isFolded('left') ? null : tools.find(tool => tool === props.view.panel) ?? null)
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 type ToolAction = 'place' | 'toggle'
@@ -29,12 +30,13 @@ const pageSize = computed(() => { void editor.state.sceneVersion; return downloa
 
 function togglePanel(tool: Tool) {
   if (tool !== 'Text' && textToolActive.value) editor.setTool('SELECT')
-  openPanel.value = openPanel.value === tool ? null : tool
+  if (openPanel.value === tool) props.view.setFolded('left', true)
+  else props.view.showPanel(tool)
   panelError.value = null
 }
 function closePanel() {
   buttons.value?.find(button => button.title === openPanel.value)?.focus()
-  openPanel.value = null
+  props.view.setFolded('left', true)
   panelError.value = null
 }
 
@@ -63,13 +65,19 @@ function addText(action: ToolAction) {
 }
 
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
+defineExpose({ editText })
 
 function runBarAction(request: BarAction) {
   const { action } = request
   barError.value = null
   try {
     if (action === 'commit') editor.commitTextEdit()
-    else if (!isLocked(editor, request.id)) editor.startTextEditing(request.id)
+    else if (!isLocked(editor, request.id)) {
+      editor.setTool('SELECT') // with the Text tool, the next click in the text would add another
+      editor.startTextEditing(request.id)
+      // The engine can decline without an error, as for lettering on a path whose font is missing.
+      if (editor.state.editingTextId !== request.id) throw new Error('The text did not open')
+    }
   } catch (error) {
     console.error('design.easy.text_edit_failed', action, error)
     barError.value = { request, message: action === 'commit' ? 'Couldn’t finish text editing.' : 'Couldn’t open text for editing.' }
@@ -140,5 +148,4 @@ function runBarAction(request: BarAction) {
       <button type="button" class="button-quiet" :disabled="!canvasReady" @click="runBarAction(barError.request)">Retry</button>
     </div>
   </div>
-  <slot :editText="editText" />
 </template>

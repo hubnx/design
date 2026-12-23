@@ -1,0 +1,363 @@
+<script setup lang="ts">
+import { computed, nextTick, onUnmounted, ref, toRaw, useTemplateRef, watch } from 'vue'
+import {
+  BLEND_MODES, CONSTRAINT_OPTIONS, DESIGNER_TOOLS, LayerThumbnails, LayerTreeRoot, canEditNodeSize, canRegroup, combineAsVariants, leaveVariables,
+  useAppearance, useComponentProperties, useConstraints, useEditorCommands, useLayout, usePageList, useVariantAuthoring,
+  type BlendMode, type ConstraintType, type EditorCommandId, type Tool,
+} from '../engine/designer.ts'
+import { endEdits } from '../engine/document-io.ts'
+import { isLocked } from '../engine/easy.ts'
+import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
+import { focusCanvas } from './focus.ts'
+import LayerThumb from './LayerThumb.vue'
+import { vRove } from './rove.ts'
+import type { ViewController } from './view.ts'
+import './designer.css'
+
+const props = defineProps<{ leftHost: HTMLElement; toolbarHost: HTMLElement; rightHost: HTMLElement; canvasReady: boolean; view: ViewController }>()
+const emit = defineEmits<{ page: [id: string] }>()
+const editor = useEditor()
+const { selectedIds, selectedNode, selectedCount } = useSelectionState()
+const { pages, currentPageId, addPage } = usePageList()
+const { commands, runCommand } = useEditorCommands()
+const constraints = useConstraints()
+const layout = useLayout()
+const appearance = useAppearance()
+const thumbnails = new LayerThumbnails(editor)
+onUnmounted(() => thumbnails.dispose())
+const componentProps = useComponentProperties()
+const variantAuthoring = useVariantAuthoring()
+const propertiesButton = useTemplateRef<HTMLButtonElement>('propertiesButton')
+const closePropertiesButton = useTemplateRef<HTMLButtonElement>('closePropertiesButton')
+const sizeErrors = ref({ width: '', height: '' })
+type ErrorPlace = 'pages' | 'layers' | 'properties' | 'tools'
+const actionError = ref<{ at: ErrorPlace; message: string } | null>(null)
+watch(() => selectedNode.value?.id, () => { sizeErrors.value = { width: '', height: '' }; actionError.value = null })
+
+// Lucide 24x24 stroke-2 paths (ISC), kept inline so the editor never pulls the full icon JSON.
+const ICONS: Partial<Record<Tool, string>> = {
+  SELECT: 'M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z',
+  HAND: 'M18 11V6a2 2 0 0 0-4 0m0 4V4a2 2 0 0 0-4 0v2m0 4.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
+  SCALE: 'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M14 15H9v-5m7-7h5v5m0-5L9 15',
+  FRAME: 'M22 6H2m20 12H2M6 2v20M18 2v20',
+  RECTANGLE: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
+  PEN: 'm18 13-.654-4.736a4 4 0 0 0-2.756-3.266l-9.163-2.9a2 2 0 0 0-2.017.493l-.82.819a2 2 0 0 0-.492 2.017l2.9 9.163a4 4 0 0 0 3.266 2.756L13 18M3 3l6.586 6.586M11 9a2 2 0 1 0 0 4a2 2 0 1 0 0-4Z',
+  TEXT: 'M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6',
+  ELLIPSE: 'M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20Z',
+  LINE: 'M5 12h14',
+  POLYGON: 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16',
+  STAR: 'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z',
+  SECTION: 'M5 3a2 2 0 0 0-2 2m16-2a2 2 0 0 1 2 2m0 14a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1m4-18h1m-1 18h1M3 9v1m18-1v1M3 14v1m18-1v1',
+  PENCIL: 'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4',
+  SPEC: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M10 9H8m8 4H8m8 4H8',
+  STICKY: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8ZM15 3v4a2 2 0 0 0 2 2h4',
+  SHAPE_WITH_TEXT: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 9V8h8v1m-4-1v8m-2 0h4',
+  CONNECTOR: 'M6 16a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM18 2a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM9 19h4a2 2 0 0 0 2-2V7a2 2 0 0 1 0-2',
+  EYEDROPPER: 'm12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12M18 9l.4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4l3.4-3.4a1 1 0 1 1 3 3z',
+}
+const BOOLEANS: ReadonlyArray<readonly [EditorCommandId, string]> = [
+  ['selection.booleanUnion', 'Union'], ['selection.booleanSubtract', 'Subtract'],
+  ['selection.booleanIntersect', 'Intersect'], ['selection.booleanExclude', 'Exclude'],
+]
+const SVG = { 'aria-hidden': 'true', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const
+
+const currentPage = computed(() => pages.value.find((p) => p.id === currentPageId.value) ?? null)
+const pageSize = computed(() => { void editor.state.sceneVersion; return downloadDimensions(editor, 'page', 1) })
+const editingText = computed(() => Boolean(editor.state.editingTextId))
+const selectedText = computed(() => (selectedCount.value === 1 && selectedNode.value?.type === 'TEXT' ? selectedNode.value : null))
+const sizeEditable = computed(() => selectedCount.value === 1 && canEditNodeSize(selectedNode.value))
+const nodeSize = computed(() => { void editor.state.sceneVersion; return selectedNode.value ? { width: Math.round(selectedNode.value.width), height: Math.round(selectedNode.value.height) } : null })
+const variantControls = computed(() => componentProps.controls.value.filter((c) => c.type === 'VARIANT'))
+const regroups = computed(() => { void editor.state.sceneVersion; return selectedIds.value.size > 0 && canRegroup(editor) })
+const canComponent = computed(() => commands['selection.createComponent'].enabled.value && regroups.value &&
+  !(selectedCount.value === 1 && selectedNode.value?.type === 'COMPONENT'))
+const selectionLocked = computed(() => { void editor.state.sceneVersion; return [...selectedIds.value].some((id) => isLocked(editor, id)) })
+const canCombine = computed(() => commands['selection.createComponentSet'].enabled.value && regroups.value)
+const hasComponentSection = computed(() => canComponent.value || canCombine.value ||
+  commands['selection.createInstance'].enabled.value || variantAuthoring.active.value || variantControls.value.length > 0)
+const showProperties = computed(() => !props.view.isFolded('right'))
+const isOverlay = computed(() => props.view.band === 'medium')
+
+function runSafe(fn: () => unknown, message: string, at: ErrorPlace = 'properties') {
+  actionError.value = null
+  const fail = (error: unknown) => { console.error('design.designer.action_failed', error); actionError.value = { at, message } }
+  try {
+    const out = fn()
+    if (out instanceof Promise) out.catch(fail)
+  } catch (error) { fail(error) }
+}
+/**
+ * What a field, a button or a row changes comes after what is being typed or drawn, which would go on beside it unseen and
+ * write over it as it ends. A path kept that way is selected by the engine: the change stays with the layers shown here.
+ */
+const change = (act: () => unknown, message: string, at: ErrorPlace = 'properties') => runSafe(() => {
+  const shown = (editor.state.penState || editor.state.pencilState) && [...selectedIds.value]
+  endEdits(editor)
+  if (shown) editor.select(shown.filter((id) => editor.graph.getNode(id)))
+  return act()
+}, message, at)
+const invoke = (id: EditorCommandId, label: string) => change(() => runCommand(id), `Couldn’t run ${label}.`)
+const kindLabel = (type: string) => type.toLowerCase().replaceAll('_', ' ')
+const sentence = (value: string) => value.charAt(0) + kindLabel(value).slice(1)
+const constraintVal = (v: unknown) => (typeof v === 'string' ? v : '')
+function closeProperties() { props.view.setFolded('right', true); if (isOverlay.value) propertiesButton.value?.focus() }
+function toggleProperties() {
+  const opening = !showProperties.value
+  props.view.toggleFold('right')
+  if (opening && isOverlay.value) void nextTick(() => closePropertiesButton.value?.focus())
+}
+
+/** What is being typed, drawn or moved ends before another tool is taken up; the pen picked again lets its path go on. */
+const pickTool = (tool: Tool) => runSafe(() => {
+  if (!(tool === 'PEN' && editor.state.penState)) endEdits(editor)
+  editor.setTool(tool)
+}, 'Couldn’t switch tools.', 'tools')
+function editText(id: string) {
+  change(() => {
+    editor.setTool('SELECT') // with a tool that draws, the next click in the text would draw
+    editor.select([id])
+    editor.startTextEditing(id)
+    // The engine can decline without an error, as for lettering on a path whose font is missing.
+    if (editor.state.editingTextId !== id) throw new Error('The text did not open')
+  }, 'Couldn’t open text for editing.')
+}
+const variantChoices = new Map<string, symbol>()
+/** A variant the file holds unbuilt is loaded here, where a failure can be said: the engine's control loads it and tells no one. */
+function setVariant(propertyId: string, value: string) {
+  const choice = Symbol(value)
+  variantChoices.set(propertyId, choice)
+  const tried = new Set<string>()
+  change(async () => {
+    const selection = editor.state.selectedIds
+    for (;;) {
+      // Asked again after each load: another property changed meanwhile, and the variant that fits both may be unbuilt too.
+      const unbuilt = [...new Set([...selection].flatMap((id) => editor.variantsToLoad(id, propertyId, value)))].filter((id) => !tried.has(id))
+      if (!unbuilt.length) return componentProps.setValue(propertyId, value)
+      for (const id of unbuilt) tried.add(id)
+      const loaded = await editor.loadSavedVariants(unbuilt)
+      // Another choice for this property, or another selection, since then leaves this one.
+      if (choice !== variantChoices.get(propertyId) || selection !== editor.state.selectedIds) return
+      if (!loaded) throw new Error('The variant did not load')
+    }
+  }, 'Couldn’t change that variant.')
+}
+function newPage() {
+  change(() => emit('page', editor.recordEdit({ label: 'Add page', selection: 'keep' }, () => addPage())), 'Couldn’t add a page. Try again.', 'pages')
+}
+const onLayer = (act: () => void, message: string) => change(act, message, 'layers')
+function setOpacity(raw: string) {
+  const percent = Number(raw)
+  if (raw === '' || !Number.isFinite(percent)) return
+  const value = Math.min(Math.max(percent, 0), 100) / 100
+  change(() => editor.undo.runBatch('Change opacity', () => {
+    leaveVariables(editor, selectedIds.value, (path) => path === 'opacity')
+    for (const id of selectedIds.value) editor.updateNodeWithUndo(id, { opacity: value }, 'Change opacity')
+  }), 'Couldn’t change the opacity.', 'layers')
+}
+const setBlendMode = (mode: string) => change(() => appearance.setBlendMode(mode as BlendMode), 'Couldn’t change the blend mode.', 'layers')
+function addText() {
+  change(() => {
+    const { width, height } = editor.getViewportSize()
+    const { x, y } = editor.screenToCanvas(width / 2, height / 2)
+    editor.setTool('SELECT')
+    const id = editor.recordEdit({ label: 'Create text', selection: 'restore' }, () => {
+      const created = editor.createShape('TEXT', x, y, 0, 0)
+      editor.updateNodeWithUndo(created, { textAutoResize: 'WIDTH_AND_HEIGHT' }); editor.select([created]); return created
+    })
+    editor.startTextEditing(id)
+  }, 'Couldn’t add text. Try again.', 'layers')
+}
+function commitSize(axis: 'width' | 'height', raw: string) {
+  sizeErrors.value[axis] = ''
+  if (!sizeEditable.value) return
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 1) { sizeErrors.value[axis] = 'Enter a size of at least 1 px.'; return }
+  const value = Math.round(parsed)
+  change(() => {
+    // Read only now: a path or words just ended can have given the layer another size, or taken it away.
+    const node = selectedNode.value
+    if (!node || value === Math.round(node[axis])) return
+    // The engine's size field: children follow their constraints, paths scale and auto-layout sizing turns fixed.
+    editor.undo.runBatch(`Resize ${axis}`, () => {
+      leaveVariables(editor, [node.id], (path) => path === axis)
+      layout.updateAxisSize(axis, value)
+      layout.commitAxisSize(axis, value, node[axis])
+    })
+  }, 'Couldn’t resize the selection.')
+}
+</script>
+
+<template>
+  <Teleport :to="toRaw(leftHost)">
+    <div v-if="view.isFolded('left')" class="dock-collapsed">
+      <button type="button" class="icon-button" aria-label="Show Pages and Layers" aria-expanded="false" title="Show Pages and Layers" @click="view.setFolded('left', false)">
+        <svg class="icon-row" v-bind="SVG"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></svg>
+      </button>
+    </div>
+    <aside v-else class="designer-dock left-dock" aria-label="Pages and Layers">
+      <section class="dock-section pages-section" aria-labelledby="designer-pages-title">
+        <div class="panel-header">
+          <h2 id="designer-pages-title">Pages</h2>
+          <div class="header-actions">
+            <button type="button" class="icon-button compact" aria-label="Add page" title="Add page" @click="newPage"><svg class="icon-row" v-bind="SVG"><path d="M5 12h14m-7-7v14" /></svg></button>
+            <button type="button" class="icon-button compact" aria-label="Hide Pages and Layers" aria-expanded="true" title="Hide Pages and Layers" @click="view.setFolded('left', true)"><svg class="icon-row" v-bind="SVG"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></svg></button>
+          </div>
+        </div>
+        <div v-if="actionError?.at === 'pages'" class="inline-error" role="alert">{{ actionError.message }}</div>
+        <ul v-rove class="page-list" role="list">
+          <li v-for="p in pages" :key="p.id" data-rove-row>
+            <button data-rove="name" type="button" class="page-row" :class="{ selected: p.id === currentPageId }" :aria-current="p.id === currentPageId ? 'page' : undefined" @click="emit('page', p.id)">
+              <svg v-if="p.id === currentPageId" class="icon-row" v-bind="SVG"><path d="M20 6L9 17l-5-5" /></svg>
+              <span class="truncate">{{ p.name }}</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+      <section class="dock-section layers-section" aria-labelledby="designer-layers-title">
+        <div class="panel-header"><h2 id="designer-layers-title">Layers</h2></div>
+        <div v-if="actionError?.at === 'layers'" class="inline-error" role="alert">{{ actionError.message }}</div>
+        <div v-if="selectedCount > 0" class="layer-blend">
+          <select class="prop-select blend-select" aria-label="Blend mode" :disabled="selectionLocked" :aria-description="selectionLocked ? 'Layer is locked.' : undefined"
+            :value="constraintVal(appearance.blendModeValue.value)" @change="setBlendMode(($event.target as HTMLSelectElement).value)">
+            <option v-if="!constraintVal(appearance.blendModeValue.value)" value="" disabled>Mixed</option>
+            <option v-for="mode in BLEND_MODES" :key="mode" :value="mode">{{ sentence(mode) }}</option>
+          </select>
+          <span class="field-box"><input class="number-input opacity-input" type="number" min="0" max="100" aria-label="Opacity" :disabled="selectionLocked"
+            :value="typeof appearance.opacityPercent.value === 'number' ? appearance.opacityPercent.value : ''" placeholder="Mixed"
+            @change="setOpacity(($event.target as HTMLInputElement).value)"><span class="field-unit">%</span></span>
+        </div>
+        <LayerTreeRoot v-slot="{ visibleRows, expanded, selectedIds, actions }">
+          <div v-if="visibleRows.length === 0" class="empty-layers">
+            <h3>No layers yet</h3><p>Add text or a picture.</p>
+            <button type="button" class="button-secondary" :disabled="!canvasReady" :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'" @click="addText">Add text</button>
+          </div>
+          <ul v-else v-rove class="layer-list" role="list">
+            <li v-for="row in visibleRows" :key="row.node.id" data-rove-row class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
+              :style="{ paddingInlineStart: `calc(var(--space-2) + ${row.level - 1} * var(--space-3))` }">
+              <button v-if="row.hasChildren" data-rove="expand" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
+                :aria-expanded="expanded.includes(row.node.id)" @click="actions.toggleExpand(row.node.id)">
+                <svg class="icon-row" v-bind="SVG"><path :d="expanded.includes(row.node.id) ? 'm6 9 6 6 6-6' : 'm9 18 6-6-6-6'" /></svg>
+              </button>
+              <button data-rove="eye" type="button" class="icon-button compact" :aria-label="row.node.visible ? `Hide ${row.node.name}` : `Show ${row.node.name}`" :aria-pressed="!row.node.visible"
+                @click="onLayer(() => editor.toggleNodeVisibility(row.node.id), 'Couldn’t show or hide that layer.')">
+                <svg class="icon-row" v-bind="SVG"><path :d="row.node.visible ? 'M2.062 12.348a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 19.876 0a1 1 0 0 1 0 .696a10.75 10.75 0 0 1-19.876 0M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z' : 'M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 4.446-5.143M2 2l20 20'" /></svg>
+              </button>
+              <LayerThumb :node-id="row.node.id" :thumbnails="thumbnails" />
+              <button data-rove="name" type="button" class="layer-select" :title="row.node.name" :aria-current="selectedIds.has(row.node.id) ? 'true' : undefined"
+                @click="onLayer(() => actions.select(row.node.id, { additive: $event.metaKey || $event.ctrlKey, range: $event.shiftKey }), 'Couldn’t select that layer.')">
+                <span class="layer-name truncate">{{ row.node.name }}</span><span class="layer-kind">{{ kindLabel(row.node.type) }}</span>
+              </button>
+              <svg v-if="row.node.mask" class="icon-row" v-bind="SVG" aria-hidden="false" role="img" aria-label="Mask"><circle cx="9" cy="9" r="7" /><circle cx="15" cy="15" r="7" /></svg>
+              <button data-rove="lock" type="button" class="icon-button compact" :aria-label="row.node.locked ? `Unlock ${row.node.name}` : `Lock ${row.node.name}`" :aria-pressed="row.node.locked"
+                @click="onLayer(() => editor.toggleNodeLock(row.node.id), 'Couldn’t lock or unlock that layer.')">
+                <svg class="icon-row" v-bind="SVG"><rect width="18" height="11" x="3" y="11" rx="2" /><path :d="row.node.locked ? 'M7 11V7a5 5 0 0 1 10 0v4' : 'M7 11V7a5 5 0 0 1 9.9-1'" /></svg>
+              </button>
+            </li>
+          </ul>
+        </LayerTreeRoot>
+      </section>
+    </aside>
+  </Teleport>
+
+  <Teleport :to="toRaw(rightHost)">
+    <div v-if="!showProperties && !isOverlay" class="dock-collapsed right-collapsed">
+      <button type="button" class="icon-button" aria-label="Show Properties" aria-expanded="false" title="Show Properties" @click="view.setFolded('right', false)">
+        <svg class="icon-row" v-bind="SVG"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18" /></svg>
+      </button>
+    </div>
+    <aside v-if="showProperties" id="designer-properties" class="designer-dock right-dock" :class="{ overlay: isOverlay }" aria-labelledby="designer-properties-title" @keydown.esc.stop="isOverlay ? closeProperties() : focusCanvas(editor)">
+      <div class="panel-header">
+        <h2 id="designer-properties-title">Properties</h2>
+        <button ref="closePropertiesButton" type="button" class="icon-button compact" :aria-label="isOverlay ? 'Close Properties' : 'Hide Properties'" :title="isOverlay ? 'Close' : 'Hide Properties'" @click="closeProperties">
+          <svg class="icon-row" v-bind="SVG"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="panel-body">
+        <div v-if="actionError?.at === 'properties'" class="inline-error" role="alert">{{ actionError.message }}</div>
+        <div v-if="selectedCount === 0" class="prop-group">
+          <h3 class="prop-heading">Page</h3>
+          <div class="prop-summary">{{ currentPage?.name || 'Page' }}</div>
+          <div class="selection-dimensions">{{ pageSize ? `${pageSize.width} × ${pageSize.height} px` : 'Empty page' }}</div>
+        </div>
+        <template v-else>
+          <div class="prop-group">
+            <h3 class="prop-heading">Selection</h3>
+            <div class="prop-summary">{{ selectedCount === 1 ? (selectedNode?.name || 'Layer') : `${selectedCount} layers selected` }}</div>
+            <div v-if="selectedCount === 1 && selectedNode" class="layer-kind">{{ kindLabel(selectedNode.type) }}</div>
+            <p v-if="selectionLocked" class="prop-locked">{{ selectedCount === 1 ? 'Locked. Unlock it in Layers to change it.' : 'Some of these are locked. Unlock them in Layers to change them.' }}</p>
+          </div>
+          <fieldset class="prop-fields" :disabled="selectionLocked">
+          <div v-if="sizeEditable && nodeSize" class="prop-group">
+            <h3 class="prop-heading">Size</h3>
+            <div class="size-grid">
+              <label v-for="axis in (['width', 'height'] as const)" :key="axis" class="field-label">{{ axis === 'width' ? 'Width' : 'Height' }}
+                <span class="field-box"><input :key="`${selectedNode?.id}:${axis}`" class="number-input" type="number" min="1" :value="nodeSize[axis]"
+                  :aria-invalid="Boolean(sizeErrors[axis])" :aria-describedby="sizeErrors[axis] ? `${axis}-error` : undefined"
+                  @keydown.esc="($event.target as HTMLInputElement).value = String(nodeSize[axis])"
+                  @change="commitSize(axis, ($event.target as HTMLInputElement).value)"><span class="field-unit">px</span></span>
+              </label>
+            </div>
+            <template v-for="axis in (['width', 'height'] as const)" :key="axis">
+              <p v-if="sizeErrors[axis]" :id="`${axis}-error`" class="inline-error" role="alert">{{ axis === 'width' ? 'Width' : 'Height' }}: {{ sizeErrors[axis] }}</p>
+            </template>
+          </div>
+          <div v-if="editingText || selectedText" class="prop-group">
+            <h3 class="prop-heading">Text</h3>
+            <button v-if="editingText" type="button" class="button-secondary panel-action" @click="runSafe(() => editor.commitTextEdit(), 'Couldn’t finish text editing.')">Done</button>
+            <button v-else-if="selectedText" type="button" class="button-secondary panel-action" @click="editText(selectedText!.id)">Edit text</button>
+          </div>
+          <div class="prop-group">
+            <h3 class="prop-heading">Auto layout</h3>
+            <button type="button" class="button-secondary panel-action" :disabled="!commands['selection.wrapInAutoLayout'].enabled.value || !regroups"
+              :aria-description="regroups ? undefined : 'Select layers side by side, outside an instance.'"
+              @click="invoke('selection.wrapInAutoLayout', 'Wrap in auto layout')">Wrap in auto layout</button>
+          </div>
+          <div v-if="constraints.active.value" class="prop-group">
+            <h3 class="prop-heading">Constraints</h3>
+            <label v-for="axis in (['horizontal', 'vertical'] as const)" :key="axis" class="field-label">{{ axis === 'horizontal' ? 'Horizontal' : 'Vertical' }}
+              <select class="prop-select" :value="constraintVal(constraints[axis].value)" @change="change(() => constraints.setAxis(axis, ($event.target as HTMLSelectElement).value as ConstraintType), 'Couldn’t change that constraint.')">
+                <option v-if="!constraintVal(constraints[axis].value)" value="" disabled>Mixed</option>
+                <option v-for="o in CONSTRAINT_OPTIONS[axis]" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+            </label>
+          </div>
+          <div v-if="hasComponentSection" class="prop-group">
+            <h3 class="prop-heading">Components</h3>
+            <button v-if="canComponent" type="button" class="button-secondary panel-action" @click="invoke('selection.createComponent', 'Create component')">Create component</button>
+            <button v-if="canCombine" type="button" class="button-secondary panel-action" @click="change(() => combineAsVariants(editor), 'Couldn’t combine these as variants.')">Combine as variants</button>
+            <button v-if="commands['selection.createInstance'].enabled.value" type="button" class="button-secondary panel-action" @click="invoke('selection.createInstance', 'Create instance')">Create instance</button>
+            <button v-if="variantAuthoring.active.value" type="button" class="button-secondary panel-action" @click="change(() => variantAuthoring.addVariant(), 'Couldn’t add a variant.')">Add variant</button>
+            <label v-for="control in variantControls" :key="control.id" class="field-label">{{ control.name }}
+              <select class="prop-select" :value="typeof control.value === 'string' ? control.value : ''" @change="setVariant(control.id, ($event.target as HTMLSelectElement).value)">
+                <option v-if="typeof control.value !== 'string'" value="" disabled>Mixed</option>
+                <option v-for="opt in control.options" :key="opt.value" :value="opt.value" :disabled="opt.disabled">{{ opt.label }}</option>
+              </select>
+            </label>
+          </div>
+          <div v-if="commands['selection.booleanUnion'].enabled.value && regroups" class="prop-group">
+            <h3 class="prop-heading">Boolean operations</h3>
+            <div class="boolean-grid">
+              <button v-for="[id, label] in BOOLEANS" :key="id" type="button" class="button-secondary" @click="invoke(id, label)">{{ label }}</button>
+            </div>
+          </div>
+          </fieldset>
+        </template>
+      </div>
+    </aside>
+  </Teleport>
+
+  <Teleport :to="toRaw(toolbarHost)">
+    <div v-rove class="designer-toolbar" role="toolbar" aria-label="Designer tools">
+      <div class="designer-tools-scroll">
+        <button v-for="tool in DESIGNER_TOOLS" :key="tool.key" data-rove="tool" type="button" class="designer-tool" :class="{ active: editor.state.activeTool === tool.key }"
+          :aria-pressed="editor.state.activeTool === tool.key" :title="tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label" @click="pickTool(tool.key)">
+          <svg class="icon-toolbar" v-bind="SVG"><path :d="ICONS[tool.key]" /></svg>
+          <span class="rail-caption">{{ tool.label }}</span>
+        </button>
+      </div>
+      <div v-if="actionError?.at === 'tools'" class="inline-error" role="alert">{{ actionError.message }}</div>
+      <button v-if="isOverlay" ref="propertiesButton" data-rove="tool" type="button" class="button-secondary properties-pin" :class="{ selected: showProperties }"
+        :aria-expanded="showProperties" aria-controls="designer-properties" @click="toggleProperties">Properties</button>
+    </div>
+  </Teleport>
+</template>

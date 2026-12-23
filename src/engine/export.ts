@@ -28,8 +28,9 @@ export function isRaster(format: DownloadFormat) {
 
 function exportLayers(editor: Editor, scope: DesignExportOptions['scope']) {
   const { currentPageId, selectedIds } = editor.state
+  // Undoing Add page removes the page on screen a moment before the engine opens another.
   const page = editor.graph.getNode(currentPageId)!
-  if (scope !== 'selection' || !selectedIds.size) return [...page.childIds]
+  if (scope !== 'selection' || !selectedIds.size) return [...page?.childIds ?? []]
 
   // Stop at each selected root so its descendants are painted only once.
   function selectedRoots(id: string): string[] {
