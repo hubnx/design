@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { createDesignEditor, listLayers, loadTemplateIntoGraph } from './index.ts'
 import { useLocalFonts } from './node-fonts.ts'
+import { templateTree } from './template-tree.ts'
 
 test('an empty page has no rows', () => {
   expect(listLayers(createDesignEditor().editor)).toEqual([])
@@ -33,7 +34,7 @@ test('the quote slide lists Quotation above the earlier Speaker portrait', async
   const { editor, graph, page } = createDesignEditor()
   useLocalFonts()
   const source = readFileSync('templates/slide-quote.jsx', 'utf8')
-  await loadTemplateIntoGraph(graph, page.id, source)
+  await loadTemplateIntoGraph(graph, page.id, templateTree(source))
   expect(listLayers(editor).map(row => row.name)).toEqual([
     'Quote slide', 'Attribution', 'Role', 'Speaker', 'Quotation', 'Speaker portrait',
   ])

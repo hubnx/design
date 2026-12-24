@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
-import { listLayers, useEditor } from '../engine/index.ts'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { endEdits, listLayers, useEditor } from '../engine/index.ts'
 
 const emit = defineEmits<{ close: [] }>()
 const editor = useEditor()
@@ -33,22 +33,20 @@ function selectLayer(id: string, { shiftKey }: MouseEvent | KeyboardEvent) {
 
 type Action = 'visibility' | 'lock'
 const failure = ref<{ id: string; action: Action } | null>(null)
+onUnmounted(editor.onEditorEvent('graph:replaced', () => { failure.value = null }))
 
-function toggle(id: string, action: Action) {
+function toggle(id: string, action: Action, focusNameAfter?: number) {
   failure.value = null
   try {
+    endEdits(editor)
     if (action === 'visibility') editor.toggleNodeVisibility(id)
     else editor.toggleNodeLock(id)
   } catch (error) {
     console.error('design.layers.toggle_failed', error)
     failure.value = { id, action }
+    return
   }
-}
-
-function retry(index: number) {
-  const { id, action } = failure.value!
-  toggle(id, action)
-  if (!failure.value) focusName(index)
+  if (focusNameAfter !== undefined) focusName(focusNameAfter)
 }
 </script>
 
@@ -89,7 +87,7 @@ function retry(index: number) {
             <button type="button" class="icon-button" :aria-label="row.lockLabel" :title="row.lockLabel"
               :aria-pressed="row.lockPressed" :disabled="row.inheritedOnly"
               :aria-description="row.inheritedOnly ? 'Locked by its group' : undefined"
-              @click="toggle(row.id, 'lock')">
+              @click="toggle(row.id, 'lock', row.lockedByAncestor ? index : undefined)">
               <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
                 <path v-if="row.lockPressed" d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -101,7 +99,7 @@ function retry(index: number) {
             <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
             <span>Couldn’t change that layer.</span>
             <button type="button" class="button-quiet" :aria-label="`Retry changing ${row.name}`"
-              @click="retry(index)">Retry</button>
+              @click="toggle(row.id, failure.action, index)">Retry</button>
           </div>
         </li>
       </ul>
