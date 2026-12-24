@@ -34,6 +34,7 @@ const files = new Map<string, StoredFont>()
 const byStyle = new Map<string, Blob>()
 export const userFontFamilies = shallowRef<string[]>([])
 export const computerFontFamilies = shallowRef<string[]>([])
+export const localFonts = computed(() => [...new Set(siteFonts.concat(userFontFamilies.value, computerFontFamilies.value))])
 const computerOnly = computed(() => new Set(computerFontFamilies.value.filter(family => !siteFonts.includes(family))))
 let restoring: Promise<void> | undefined
 

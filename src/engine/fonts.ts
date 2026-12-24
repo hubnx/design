@@ -2,12 +2,12 @@
 // Bunny, Fontsource, Fontshare); those calls are turned off, and our OFL families answer instead, offered to the
 // engine's one font manager as a host's installed fonts are. That reaches every path that loads a font (the editor,
 // the JSX renderer, the canvas), where the editor's own loadFont option reached only the editor (Gate 0, check 7).
-// Anything else falls back to the engine's bundled fonts (Inter, Caveat), and Inter stands in for what's left.
+// Anything else falls back to the engine's bundled fonts, and Inter stands in for what's left.
 import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS, fontManager, standardFace, type HostFontFamily, type HostFontLoader } from '@open-pencil/core/text'
-import { fontCatalogue, type FontFace } from './font-catalogue.ts'
+import { catalogueFaces, fontCatalogue, type FontFace } from './font-catalogue.ts'
 
-export const siteFonts = [DEFAULT_FONT_FAMILY, ...Object.keys(fontCatalogue).sort()]
+export const siteFonts = [DEFAULT_FONT_FAMILY, ...Object.keys(fontCatalogue).concat('Noto Naskh Arabic').sort()]
 
 const styleWeights: ReadonlyArray<readonly [RegExp, number]> = [
   [/thin|hairline/i, 100], [/extra ?light|ultra ?light/i, 200], [/light/i, 300], [/medium/i, 500],
@@ -60,8 +60,7 @@ function download(file: string): Promise<ArrayBuffer | null> {
 }
 
 export async function loadOurFont(family: string, style: string, read = download): Promise<ArrayBuffer | null> {
-  const faces = fontCatalogue[family]
-  const face = faces && pickFace(faces, style)
+  const face = pickFace(catalogueFaces(family), style)
   if (!face) return null
   // Each caller gets its own copy, since the engine may hand the buffer on and detach it.
   return (await read(face.file))?.slice(0) ?? null

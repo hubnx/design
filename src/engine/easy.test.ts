@@ -47,7 +47,7 @@ test('family, size and colour are separate named steps that reach every characte
   const { editor, text, select } = fixture()
   const before = structuredClone(text)
   const load = vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
-  expect(localFonts).toEqual(expect.arrayContaining(['Inter', ...Object.keys(fontCatalogue)]))
+  expect(localFonts.value).toEqual(expect.arrayContaining(['Inter', 'Noto Naskh Arabic', ...Object.keys(fontCatalogue)]))
   const controls = select(text.id)
   expect(controls.colour).toBe('#112233')
   const pending = controls.setFont('Poppins')

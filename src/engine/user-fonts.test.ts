@@ -166,11 +166,23 @@ test('the CanvasKit fallback imports WOFF 1 but never saves a blank family', asy
   expect(userFontFamilies.value).toEqual(['Bebas Neue'])
 })
 
+test('a computer family named constructor can be searched and left to the local font loader', async () => {
+  const { computerFontFamilies } = await import('./user-fonts.ts')
+  const { listFontFamilies } = await import('./font-pairings.ts')
+  const { loadOurFont } = await import('./fonts.ts')
+  const editor = createEditor()
+  computerFontFamilies.value = ['constructor']
+  expect(listFontFamilies(editor.graph, { filter: 'all', query: 'constructor' })).toMatchObject([{ family: 'constructor' }])
+  expect(await loadOurFont('constructor', 'Regular')).toBeNull()
+  editor.dispose()
+})
+
 test('granting computer fonts does not make bundled or catalogue families device-only in a .fig', async () => {
   const { computerFontFamilies, figFontNotice } = await import('./user-fonts.ts')
   const editor = createEditor()
-  computerFontFamilies.value = ['Inter', 'Poppins', 'My Local Font']
-  for (const fontFamily of ['Inter', 'Poppins']) {
+  const available = ['Inter', 'Poppins', 'Noto Naskh Arabic']
+  computerFontFamilies.value = [...available, 'My Local Font']
+  for (const fontFamily of available) {
     editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Title', fontFamily })
   }
   expect(figFontNotice(editor.graph)).toBeUndefined()

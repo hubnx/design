@@ -12,7 +12,7 @@ import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId }
 import { watch } from 'vue'
 import { pictureCovers } from './picture-cover.ts'
 
-export { siteFonts as localFonts } from './fonts.ts'
+export { localFonts } from './user-fonts.ts'
 export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
 export function isLocked(editor: Editor, id: string) {

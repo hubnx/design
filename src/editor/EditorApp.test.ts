@@ -876,14 +876,52 @@ test('a missing face names the font, offers Open font file and clears when the f
   expect(canvas.focus).toHaveBeenCalledOnce()
 })
 
-test('the Text panel asks for computer fonts only on a press and lists the result', async () => {
-  const { button, root } = await mountWithText()
+async function chooseFamily({ editor, page, root, button }: Awaited<ReturnType<typeof mountWithText>>, family: string) {
+  const text = editor.graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Inter' })
+  editor.select([text.id])
+  selectedNode.value = text
+  selectedCount.value = 1
+  await nextTick()
+  const font = findAll(root, node => node.tag === 'select')[0]!
+  const options = findAll(font, node => node.tag === 'option' && !node.disabled).map(textContent)
+  expect(options).toContain(family)
+  expect(new Set(options).size).toBe(options.length)
+  const change = font.onChange as (event: object) => void
+  change({ target: { value: family } })
+  await vi.waitFor(() => expect(text.fontFamily).toBe(family), { timeout: 10_000 })
+  expect(button(family).disabled).toBe(false)
+}
+
+test('a file outside the catalogue can be applied from Font after opening it in Text', async () => {
+  const { readFileSync } = await import('node:fs')
+  const design = await mountWithText()
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  click(design.button('Text'))
+  await nextTick()
+  const input = findAll(design.root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
+  // Give the fixture a family name outside the catalogue, keeping its length.
+  const bytes = readFileSync('public/fonts/bebasneue/BebasNeue-Regular.ttf')
+  const name = Buffer.from('Bebas Neue', 'utf16le').swap16()
+  while (bytes.includes(name)) Buffer.from('Local Sans', 'utf16le').swap16().copy(bytes, bytes.indexOf(name))
+  markRaw(input).files = [new File([bytes], 'renamed.ttf')]
+  await (input.onChange as () => Promise<void>)()
+  expect(textContent(design.root)).toContain('Local Sans is saved in this browser.')
+  await chooseFamily(design, 'Local Sans')
+})
+
+test('the Text panel asks only on a press and Font applies a granted computer family', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { keepFontsOnOurSite } = await import('../engine/fonts.ts')
+  const design = await mountWithText()
+  const { button, root } = design
   const fonts = await import('../engine/user-fonts.ts')
   Object.assign(window, { queryLocalFonts: vi.fn() })
   const request = vi.spyOn(fonts, 'useComputerFonts').mockImplementation(async () => {
-    fonts.computerFontFamilies.value = ['Example Sans']
+    keepFontsOnOurSite(undefined, async family => family === 'Example Sans'
+      ? new Blob([readFileSync('public/fonts/poppins/Poppins-Regular.ttf')]).arrayBuffer() : null)
+    fonts.computerFontFamilies.value = ['Example Sans', 'Inter']
   })
-  onTestFinished(() => { fonts.computerFontFamilies.value = [] })
+  onTestFinished(() => { fonts.computerFontFamilies.value = []; keepFontsOnOurSite() })
   click(button('Text'))
   await nextTick()
   expect(request).not.toHaveBeenCalled()
@@ -891,6 +929,7 @@ test('the Text panel asks for computer fonts only on a press and lists the resul
   await nextTick()
   expect(request).toHaveBeenCalledOnce()
   expect(textContent(root)).toContain('Example Sans')
+  await chooseFamily(design, 'Example Sans')
 })
 
 test('opening a template reports its unavailable font without an edit', async () => {

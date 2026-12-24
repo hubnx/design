@@ -103,6 +103,7 @@ async function edit(action: (signal: AbortSignal) => unknown) {
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
 .chip { min-height: var(--height-compact); border-radius: var(--radius-pill); }
 .family, .chip { padding-inline: var(--space-1); font-size: var(--text-dense); }
+.family { overflow-wrap: anywhere; }
 .family[aria-pressed="true"]:enabled { color: var(--accent); background: var(--selected);
   box-shadow: inset 0 0 0 var(--selected-outline-width) var(--accent); }
 h3 { margin: 0; padding-top: var(--space-3); border-top: var(--stroke-width) solid var(--line);

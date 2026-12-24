@@ -66,3 +66,7 @@ export const fontCatalogue: Readonly<Record<string, readonly FontFace[]>> = {
     { file: 'titilliumweb/TitilliumWeb-SemiBoldItalic.ttf', weight: 600, italic: true },
   ],
 }
+
+export function catalogueFaces(family: string) {
+  return Object.hasOwn(fontCatalogue, family) ? fontCatalogue[family]! : []
+}

@@ -3,17 +3,18 @@ import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import { fontManager, prepareTextFonts } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { lineStepPixels, percentLength } from '@open-pencil/scene-graph/text'
-import { fontCatalogue } from './font-catalogue.ts'
+import { computed } from 'vue'
+import { catalogueFaces } from './font-catalogue.ts'
 import { destination, isLocked, localFonts } from './easy.ts'
 
 export type FontFilter = 'all' | 'in-file' | 'popular' | 'variable'
 
 const popular = new Set(['Inter', 'Poppins', 'Montserrat', 'DM Sans', 'Playfair Display', 'Bebas Neue'])
-const families = localFonts.toSorted().map(family => ({
+const families = computed(() => localFonts.value.toSorted().map(family => ({
   family,
   popular: popular.has(family),
-  isVariable: family === 'Inter' || fontCatalogue[family]!.some(face => typeof face.weight !== 'number'),
-}))
+  isVariable: family === 'Inter' || catalogueFaces(family).some(face => typeof face.weight !== 'number'),
+})))
 
 function familiesInFile(graph: SceneGraph) {
   populateAllFigPages(graph)
@@ -26,7 +27,7 @@ function familiesInFile(graph: SceneGraph) {
   return used
 }
 
-type FontFamily = typeof families[number] & { inFile: boolean }
+type FontFamily = typeof families.value[number] & { inFile: boolean }
 
 export function searchFontFamilies(fonts: FontFamily[], query = '') {
   const term = query.trim().toLowerCase()
@@ -37,7 +38,7 @@ export function searchFontFamilies(fonts: FontFamily[], query = '') {
 export function listFontFamilies(graph: SceneGraph, { filter, query }: { filter: FontFilter; query?: string }) {
   // The picker only needs file usage for one chip. Scan once on the first read of inFile.
   let used: Set<string> | undefined
-  const fonts = families.map(font => ({
+  const fonts = families.value.map(font => ({
     ...font,
     get inFile() { return (used ??= familiesInFile(graph)).has(font.family) },
   }))
