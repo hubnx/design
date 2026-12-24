@@ -13,7 +13,7 @@
       </Frame>
       <Text name="Deadline" w="fill" font="Poppins" weight={500} size={24} color="#103D33">Donate by May 1, 2027 to fix the roof.</Text>
       <Frame name="Donation link" w="fill" h="hug" flex="col" px={20} py={14} bg="#103D33" rounded={12}>
-        <Text name="Pledge" w="fill" textAlign="center" font="Poppins" weight={700} size={26} color="#F4FFCA">Give at bijoucinema.org/roof</Text>
+        <Text name="Pledge" w="fill" textAlign="center" font="Poppins" weight={700} size={26} color="#F4FFCA">Give at bijou.example/roof</Text>
       </Frame>
     </Frame>
   </Frame>

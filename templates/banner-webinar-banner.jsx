@@ -11,7 +11,7 @@
       <Text name="Role?" w="fill" font="Titillium Web" weight={600} size={24} color="#324683">Transit cartographer</Text>
     </Frame>
     <Frame name="Registration" w="fill" h="hug" flex="col" px={16} py={12} justify="center" rounded={12} bg="#C9F578">
-      <Text name="Sign up" w="fill" textAlign="center" font="Space Grotesk" weight={700} size={26} color="#0F2364">Register at civicatlas.co/map</Text>
+      <Text name="Sign up" w="fill" textAlign="center" font="Space Grotesk" weight={700} size={26} color="#0F2364">Register at atlas.example/map</Text>
     </Frame>
   </Frame>
 </Frame>
