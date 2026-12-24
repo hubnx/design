@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   applyFontPairingToFrame, FONT_PAIRINGS, insertFontPairing, listFontFamilies, searchFontFamilies,
-  type FontFilter,
+  unlockedFrameTexts, type FontFilter,
 } from '../engine/font-pairings.ts'
 import { useEditor, useSelectionState } from '../engine/index.ts'
-import { isLocked } from '../engine/easy.ts'
+import { easySelection, isLocked } from '../engine/easy.ts'
 
 defineProps<{ canvasReady: boolean }>()
 const editor = useEditor()
@@ -28,19 +28,31 @@ const unlocked = computed(() => {
 const text = computed(() => unlocked.value?.type === 'TEXT' ? unlocked.value : null)
 const frame = computed(() => unlocked.value?.type === 'FRAME' ? unlocked.value : null)
 
-function changeFont(family: string) {
-  const id = text.value!.id
-  editor.commitTextEdit()
-  editor.updateNodeWithUndo(id, editor.layerChanges(id, { fontFamily: family }), 'Change font')
-}
-
-function edit(action: () => void) {
+const canApply = computed(() => {
+  void editor.state.sceneVersion
+  return frame.value && unlockedFrameTexts(editor, frame.value.id).length > 0
+})
+const pending = shallowRef<AbortController>()
+function cancel() {
+  pending.value?.abort()
+  pending.value = undefined
   error.value = ''
+}
+watch([() => selectedNode.value?.id, () => editor.state.currentPageId], cancel, { flush: 'sync' })
+onBeforeUnmount(cancel)
+
+async function edit(action: (signal: AbortSignal) => unknown) {
+  cancel()
+  const request = new AbortController()
+  pending.value = request
   try {
-    action()
-  } catch (cause) {
-    console.error('design.easy.font_edit_failed', cause)
+    await action(request.signal)
+  } catch {
+    if (request.signal.aborted) return
+    console.error('design.easy.font_edit_failed')
     error.value = 'Couldn’t change the design. Try choosing the font again.'
+  } finally {
+    if (pending.value === request) pending.value = undefined
   }
 }
 </script>
@@ -66,9 +78,10 @@ function edit(action: () => void) {
     <div class="grid" role="group" aria-label="Font families">
       <button v-for="{ family } in fonts" :key="family" type="button" class="button-quiet family"
         :aria-pressed="text?.fontFamily === family" :disabled="!canvasReady || !text"
-        @click="edit(() => changeFont(family))">{{ family }}</button>
+        @click="edit(signal => easySelection(editor, text!.id)?.setFont(family, signal))">{{ family }}</button>
     </div>
   </template>
+  <p v-if="pending" class="panel-hint" role="status">Loading fonts…</p>
   <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
   <h3>Font combinations</h3>
   <div v-for="pair in FONT_PAIRINGS" :key="pair.id" class="pair">
@@ -78,9 +91,9 @@ function edit(action: () => void) {
       <span>{{ pair.name }}</span>
       <span class="panel-hint">{{ pair.heading.family }} + {{ pair.body.family }}</span>
     </button>
-    <button v-if="frame" type="button" class="button-secondary apply" :disabled="!canvasReady"
+    <button v-if="frame" type="button" class="button-secondary apply" :disabled="!canvasReady || !canApply"
       :aria-label="`Apply ${pair.name} to frame`"
-      @click="edit(() => applyFontPairingToFrame(editor, frame!.id, pair.id))">Apply to frame</button>
+      @click="edit(signal => applyFontPairingToFrame(editor, frame!.id, pair.id, signal))">Apply to frame</button>
   </div>
 </template>
 

@@ -109,7 +109,7 @@ function runBarAction(request: BarAction) {
           <span>{{ panelError.message }}</span>
           <button type="button" class="button-quiet" :disabled="!canvasReady" @click="addText(panelError.action, panelError.point)">Retry</button>
         </div>
-        <FontPairingsSection :canvas-ready="canvasReady" />
+        <FontPairingsSection :key="design" :canvas-ready="canvasReady" />
       </div>
       <div v-else class="panel-body">
         <EasySettings :key="[design, openPanel, openPanel === 'Uploads' ? editor.state.currentPageId : selectedNode?.id].join()" :mode="openPanel" :settings="settings" :canvas-ready="canvasReady" />

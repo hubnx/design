@@ -1,19 +1,22 @@
 import type { Editor } from '@open-pencil/core'
+import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
+import { fontManager, prepareTextFonts } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { lineStepPixels, percentLength } from '@open-pencil/scene-graph/text'
 import { fontCatalogue } from './font-catalogue.ts'
-import { isLocked } from './easy.ts'
+import { destination, isLocked, localFonts } from './easy.ts'
 
 export type FontFilter = 'all' | 'in-file' | 'popular' | 'variable'
 
 const popular = new Set(['Inter', 'Poppins', 'Montserrat', 'DM Sans', 'Playfair Display', 'Bebas Neue'])
-const families = ['Inter', ...Object.keys(fontCatalogue)].sort().map(family => ({
+const families = localFonts.toSorted().map(family => ({
   family,
   popular: popular.has(family),
-  isVariable: family === 'Inter' || fontCatalogue[family]!.some(face => face.weight === 'variable'),
+  isVariable: family === 'Inter' || fontCatalogue[family]!.some(face => typeof face.weight !== 'number'),
 }))
 
 function familiesInFile(graph: SceneGraph) {
+  populateAllFigPages(graph)
   const used = new Set<string>()
   for (const node of graph.getAllNodes()) {
     if (node.type !== 'TEXT') continue
@@ -95,18 +98,39 @@ export function insertFontPairing(editor: Editor, pairingId: PairingId) {
   })
 }
 
-export function applyFontPairingToFrame(editor: Editor, frameId: string, pairingId: PairingId) {
+export function unlockedFrameTexts(editor: Editor, frameId: string) {
+  return editor.graph.flattenTree(frameId).map(({ node }) => node)
+    .filter(node => node.type === 'TEXT' && !isLocked(editor, node.id))
+}
+
+export async function applyFontPairingToFrame(editor: Editor, frameId: string, pairingId: PairingId, signal?: AbortSignal) {
   const pairing = findPairing(pairingId)
   editor.commitTextEdit()
-  const texts = editor.graph.flattenTree(frameId).map(({ node }) => node)
-    .filter(node => node.type === 'TEXT' && !isLocked(editor, node.id))
+  const stays = destination(editor)
+  const texts = unlockedFrameTexts(editor, frameId)
+  if (!texts.length) return
   // Layer names vary across templates and user designs. Group near-equal headline sizes together.
   const threshold = texts.reduce((max, node) => Math.max(max, node.fontSize), 0) * 0.75
+  const edits = texts.map(node => {
+    const { fontSize, fontWeight, italic, fontFamily, styleRuns, text } = node
+    const family = fontSize >= threshold ? pairing.heading.family : pairing.body.family
+    const changes = editor.layerChanges(node.id, { fontFamily: family, fontStyle: null, fontVariations: [] })
+    const unchanged = () => node.fontSize === fontSize && node.fontWeight === fontWeight && node.italic === italic &&
+      node.fontFamily === fontFamily && node.styleRuns === styleRuns && node.text === text
+    return { node, changes, unchanged }
+  })
+
+  // OpenPencil rebuilds path glyphs and records auto-sized bounds synchronously during updateNode.
+  await prepareTextFonts(edits.map(({ node, changes }) => ({ ...node, ...changes })), {
+    async loadFont(family, style) {
+      if (!await fontManager.loadFont(family, style)) throw new Error('Font unavailable')
+    },
+  })
+  if (!await stays() || signal?.aborted) return
+  const current = unlockedFrameTexts(editor, frameId)
+  if (current.length !== edits.length || edits.some(({ node, unchanged }, i) => current[i] !== node || !unchanged())) return
   editor.recordEdit({ label: 'Apply font pairing', selection: 'keep' }, () => {
-    for (const node of texts) {
-      const fontFamily = node.fontSize >= threshold ? pairing.heading.family : pairing.body.family
-      editor.updateNode(node.id, editor.layerChanges(node.id, { fontFamily }))
-    }
+    for (const { node, changes } of edits) editor.updateNode(node.id, changes)
   })
   editor.requestRender()
 }

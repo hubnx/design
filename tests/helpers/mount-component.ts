@@ -20,8 +20,8 @@ export function findAll(root: Node, predicate: (node: Node) => boolean): Node[] 
 }
 
 export function click(button: Node, detail = 0) {
-  const activate = button.onClick as (event: { detail: number }) => void
-  activate({ detail })
+  const activate = button.onClick as (event: { detail: number }) => void | Promise<void>
+  return activate({ detail })
 }
 
 export function mountComponent(component: Component) {
