@@ -1,14 +1,15 @@
 import type { Editor } from '@open-pencil/core'
 import { keepOpenPath, keepOpenText } from './document-io.ts'
 import { BUILTIN_IO_FORMATS, extractExportGraph, IORegistry, type ExportRequest } from '@open-pencil/core/io'
-import { computeContentBounds, exportBounds, MAX_RASTER_PIXELS, rasterSize, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { documentThumbnailSubject, populateAllFigPages } from '@open-pencil/core/io/formats/fig'
+import { computeContentBounds, exportBounds, MAX_RASTER_PIXELS, rasterSize, renderThumbnail, thumbnailFrame, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { computeAllLayouts } from '@open-pencil/core/layout'
 import { prepareGraphFonts } from '@open-pencil/core/text'
 import { WHITE } from '@open-pencil/scene-graph/constants'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paintShows } from '@open-pencil/scene-graph/paints'
 import { sizePDFsForPaper } from './pdf-paper.ts'
-import { withoutUnusedPictures } from './prune-images.ts'
+import { readArchiveEntry, replaceArchiveEntries, withoutUnusedPictures } from './prune-images.ts'
 import { drawAlikeEverywhere } from './svg-shapes.ts'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
@@ -114,22 +115,35 @@ function paperSpan(min: number, pixels: number, scale: number) {
 }
 
 function hideLayoutGrids(graph: Editor['graph']) {
-  const hidden: Array<{ visible: boolean }> = []
+  const hidden: Array<{ grid: { visible?: boolean }; hadVisible: boolean; visible: boolean | undefined }> = []
   for (const node of graph.getAllNodes()) {
     // Empty lists fall back to the original grids on imported layers.
     for (const grid of node.layoutGrids) {
-      if (grid.visible) {
+      if (grid.visible !== false) {
+        hidden.push({ grid, hadVisible: 'visible' in grid, visible: grid.visible })
         grid.visible = false
-        hidden.push(grid)
       }
     }
   }
-  return hidden
+  return () => {
+    for (const { grid, hadVisible, visible } of hidden) {
+      if (hadVisible) grid.visible = visible
+      else delete grid.visible
+    }
+  }
+}
+
+function hasVisibleLayoutGrids(graph: Editor['graph']) {
+  for (const node of graph.getAllNodes()) {
+    if (node.layoutGrids.some(grid => grid.visible !== false)) return true
+  }
+  return false
 }
 
 function exportRequest(editor: Editor, options: DesignExportOptions): ExportRequest {
   const { format, scope, fileName, scale = 1 } = options
   if (format === 'fig') {
+    populateAllFigPages(editor.graph)
     checkPictures(editor.graph, editor.graph.rootId, { includeHidden: true })
     return { graph: editor.graph, target: { scope: 'document' }, fileName }
   }
@@ -172,6 +186,32 @@ function cutTo(svg: string, viewBox: number[]) {
   return svg.replace(/ width="[^"]+" height="[^"]+" viewBox="[^"]+"/, ` width="${width}" height="${height}" viewBox="${viewBox.join(' ')}"`)
 }
 
+async function replaceReusedThumbnail(
+  zip: Uint8Array,
+  graph: Editor['graph'],
+  renderer: Parameters<typeof renderThumbnail>[1],
+  canvasKit: Parameters<typeof renderThumbnail>[0],
+) {
+  const subject = documentThumbnailSubject(graph)
+  const frame = subject && thumbnailFrame(graph, subject.pageId, 512, 512, 'contain', subject.nodeIds)
+  const png = subject && frame && renderThumbnail(canvasKit, renderer, graph, subject.pageId, 512, 512, 'contain', subject.nodeIds)
+  if (!png || !frame) return zip
+  const replacements: Record<string, Uint8Array> = { 'thumbnail.png': png }
+  const metaBytes = await readArchiveEntry(zip, 'meta.json').catch(() => null)
+  if (metaBytes) {
+    try {
+      const meta = JSON.parse(new TextDecoder().decode(metaBytes))
+      if (meta?.client_meta && typeof meta.client_meta === 'object') {
+        const { minX, minY, maxX, maxY } = frame.bounds
+        meta.client_meta.thumbnail_size = { width: frame.width, height: frame.height }
+        meta.client_meta.render_coordinates = { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+        replacements['meta.json'] = new TextEncoder().encode(JSON.stringify(meta))
+      }
+    } catch { /* keep meta.json unchanged if unreadable */ }
+  }
+  return replaceArchiveEntries(zip, replacements)
+}
+
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality, maxBytes } = options
   // A path or words in progress show on the canvas, so a file without them isn't the design.
@@ -194,16 +234,26 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     function write(quality?: number) {
       const args = raster ? { ...raster, quality } : settings
       return raster || format === 'fig'
-        ? withHeadlessExport((renderer, canvasKit) => {
+        ? withHeadlessExport(async (renderer, canvasKit) => {
             if (format !== 'fig') return io.exportContent(format, request, args, { renderer, canvasKit })
+            let rendered = false
             const renderScene = renderer.renderSceneToCanvas
             renderer.renderSceneToCanvas = function (canvas, graph, pageId, overlays) {
-              const hidden = hideLayoutGrids(graph)
+              rendered = true
+              const restore = hideLayoutGrids(graph)
               try { return renderScene.call(this, canvas, graph, pageId, overlays) }
-              finally { for (const grid of hidden) grid.visible = true }
+              finally { restore() }
             }
-            return io.exportContent(format, request, args, { renderer, canvasKit })
-              .finally(() => { renderer.renderSceneToCanvas = renderScene })
+            try {
+              const result = await io.exportContent(format, request, args, { renderer, canvasKit })
+              // Unchanged imported archives are reused verbatim, keeping any grids in their original thumbnail.
+              if (!rendered && hasVisibleLayoutGrids(request.graph) && result.data instanceof Uint8Array) {
+                return { ...result, data: await replaceReusedThumbnail(result.data, request.graph, renderer, canvasKit) }
+              }
+              return result
+            } finally {
+              renderer.renderSceneToCanvas = renderScene
+            }
           })
         : io.exportContent(format, request, args)
     }

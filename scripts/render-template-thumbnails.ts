@@ -17,7 +17,7 @@ function writeFileAtomically(target: string, data: Uint8Array | string) {
 
 const cacheInputs = [
   'public/fonts/**/*.{ttf,otf,woff,woff2}',
-  'src/engine/{node-thumbnails,node-fonts,fonts,font-catalogue,templates,template-source,icons}.ts',
+  'src/engine/{node-thumbnails,node-fonts,fonts,font-catalogue,templates,template-source,template-tree,icons}.ts',
   'scripts/render-template-thumbnails.ts',
   'package.json',
 ]
@@ -41,21 +41,33 @@ export async function renderThumbnails(root = process.cwd(), draw = render) {
   const keep = new Set<string>()
   let rendered = 0
   for (const file of globSync('**/*.jsx', { cwd: inputs })) {
-    const { id } = templatePath(file)
+    let id: string
+    try {
+      id = templatePath(file).id
+    } catch (error) {
+      console.warn('design.thumbnail.skipped', file, error instanceof Error ? error.message : String(error))
+      continue
+    }
     if (hashes[id]) throw new Error(`Duplicate template id: ${id}`)
     const source = readFileSync(join(inputs, file), 'utf8')
-    hashes[id] = createHash('sha256').update(envHash).update('\0').update(source).digest('hex')
+    const digest = createHash('sha256').update(envHash).update('\0').update(source).digest('hex')
     const target = join(root, 'public', thumbnailUrl(id))
-    keep.add(target)
-    if (cached[id] === hashes[id] && existsSync(target)) continue
+    if (cached[id] === digest && existsSync(target)) {
+      hashes[id] = digest
+      keep.add(target)
+      continue
+    }
     try {
       const bytes = await draw(source)
       // An interrupted run must never leave old hashes pointing at new images.
       if (rendered === 0) rmSync(manifest, { force: true })
       writeFileAtomically(target, bytes)
-    } catch (cause) {
-      throw new Error(`design.thumbnail.failed: ${file}`, { cause })
+    } catch (error) {
+      console.warn('design.thumbnail.skipped', file, error instanceof Error ? error.message : String(error))
+      continue
     }
+    hashes[id] = digest
+    keep.add(target)
     rendered++
   }
   for (const file of globSync('**/*.webp', { cwd: outputs })) {

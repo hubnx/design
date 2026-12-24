@@ -1,12 +1,13 @@
-import { execFileSync } from 'node:child_process'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createEditor } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { IORegistry } from '@open-pencil/core/io'
-import { parseFigFile } from '@open-pencil/core/io/formats/fig'
-import { createCanvasKitRasterCodec, headlessRenderer } from '@open-pencil/core/io/formats/raster'
+import { exportFigFile, isFigPagePending, parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { createCanvasKitRasterCodec, headlessRenderer, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { SceneGraph } from '@open-pencil/scene-graph'
+import { openFigBytes } from './document-io.ts'
 import { downloadDimensions, exportDesign } from './export.ts'
+import { readArchiveEntry } from './prune-images.ts'
 
 const background = { type: 'SOLID', visible: true, opacity: 1, color: { r: 1, g: 0, b: 0, a: 1 } } as const
 const ink = { ...background, color: { r: 0, g: 0, b: 1, a: 1 } }
@@ -263,14 +264,20 @@ test('selection dimensions and WebP pixels use the same scale, falling back to t
   expect(image.height).toBe(size!.height)
 })
 
-test.each(['png', 'jpg', 'webp', 'pdf'] as const)('%s omits layout grids and only rasters take scale and quality', async format => {
+test.each(['png', 'jpg', 'webp', 'pdf'] as const)('%s omits layout grids (including those without a visible flag) and only rasters take scale and quality', async format => {
   const { editor, graph, child } = design()
-  graph.updateNode(child.id, { layoutGrids: [{ pattern: 'COLUMNS', visible: true, color: background.color }] })
+  graph.updateNode(child.id, {
+    layoutGrids: [
+      { pattern: 'COLUMNS', visible: true, color: background.color },
+      { pattern: 'COLUMNS', count: 1, alignment: 'STRETCH', gutterSize: 0, offset: 0, color: background.color },
+    ],
+  })
   const exportContent = vi.spyOn(IORegistry.prototype, 'exportContent')
   const result = await exportDesign(editor, { format, scope: 'selection', scale: 2, quality: 74 })
   const [, request, settings] = exportContent.mock.calls[0]
-  expect(request.graph.getNode(child.id)?.layoutGrids.some(grid => grid.visible)).toBe(false)
+  expect(request.graph.getNode(child.id)?.layoutGrids.every(grid => grid.visible === false)).toBe(true)
   expect(child.layoutGrids[0].visible).toBe(true)
+  expect('visible' in child.layoutGrids[1]).toBe(false)
   expect(settings).toEqual(format === 'pdf' ? undefined : { format: format.toUpperCase(), scale: 2, quality: 74 })
   expect(result.extension).toBe(format)
   if (format === 'pdf') expect(Buffer.from(result.data as Uint8Array).toString('ascii', 0, 5)).toBe('%PDF-')
@@ -344,22 +351,77 @@ test('JPG background matches the export bounds at offset fractional widths witho
   expect([...image.data.slice(rightMiddle, rightMiddle + 4)]).toEqual([255, 255, 255, 255])
 })
 
-test('.fig embedded thumbnail hides layout grids while leaving them on the design', async () => {
+test('.fig embedded thumbnail hides layout grids (including omitted visible) while leaving them on the design', async () => {
   const graph = new SceneGraph()
   const editor = createEditor({ graph })
   const frame = graph.createNode('FRAME', editor.state.currentPageId, {
     width: 200, height: 100,
     fills: [{ ...background, color: { r: 1, g: 1, b: 1, a: 1 } }],
-    layoutGrids: [{
-      pattern: 'COLUMNS', count: 1, alignment: 'STRETCH', gutterSize: 0, offset: 0, visible: true, color: background.color,
-    }],
+    layoutGrids: [
+      { pattern: 'COLUMNS', count: 1, alignment: 'STRETCH', gutterSize: 0, offset: 0, visible: true, color: background.color },
+      { pattern: 'COLUMNS', count: 1, alignment: 'STRETCH', gutterSize: 0, offset: 0, color: background.color },
+    ],
   })
   const { data } = await exportDesign(editor, { format: 'fig', scope: 'document' })
-  const thumbnail = execFileSync('python3', [
-    '-c', 'import io, sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read("thumbnail.png"))',
-  ], { input: Buffer.from(data as Uint8Array) })
-  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(new Uint8Array(thumbnail))!
+  const thumbnail = await readArchiveEntry(data as Uint8Array, 'thumbnail.png')
+  expect(thumbnail).not.toBeNull()
+  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(thumbnail!)!
   const center = (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) * 4
   expect([...image.data.slice(center, center + 4)]).toEqual([255, 255, 255, 255])
   expect(frame.layoutGrids[0].visible).toBe(true)
+  expect('visible' in frame.layoutGrids[1]).toBe(false)
+})
+
+test('missing hidden picture on an unopened page of an imported .fig still blocks download', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const source = new SceneGraph()
+  const firstPage = source.getPages()[0]!
+  source.createNode('FRAME', firstPage.id, { width: 100, height: 100, fills: [background] })
+  const secondPage = source.addPage('Second page')
+  source.createNode('RECTANGLE', secondPage.id, {
+    name: 'Unopened photo', visible: false, width: 50, height: 50,
+    fills: [{ ...ink, type: 'IMAGE', imageHash: '0'.repeat(40) }],
+  })
+  const importedBytes = await exportFigFile(source)
+
+  const editor = createEditor()
+  await openFigBytes(editor, importedBytes)
+  const unopened = editor.graph.getPages()[1]!
+  expect(isFigPagePending(editor.graph, unopened.id)).toBe(true)
+  await expect(exportDesign(editor, { format: 'fig', scope: 'document' })).rejects.toThrow(/Unopened photo/)
+})
+
+test('downloading an unchanged imported .fig replaces a grid-covered thumbnail without dirtying the editor', async () => {
+  const source = new SceneGraph()
+  const page = source.getPages()[0]!
+  source.createNode('FRAME', page.id, {
+    width: 200, height: 100,
+    fills: [{ ...background, color: { r: 1, g: 1, b: 1, a: 1 } }],
+    layoutGrids: [{
+      pattern: 'COLUMNS', count: 1, alignment: 'STRETCH', gutterSize: 0, offset: 0, color: background.color,
+    }],
+  })
+  const original = await withHeadlessExport((renderer, ck) =>
+    exportFigFile(source, { ck, renderer, documentName: 'Gridded' }))
+  const rawThumb = await readArchiveEntry(original, 'thumbnail.png')
+  const rawImage = createCanvasKitRasterCodec(await getCanvasKit()).decode(rawThumb!)!
+  const rawCenter = (Math.floor(rawImage.height / 2) * rawImage.width + Math.floor(rawImage.width / 2)) * 4
+  expect([...rawImage.data.slice(rawCenter, rawCenter + 4)]).not.toEqual([255, 255, 255, 255])
+
+  const editor = createEditor()
+  await openFigBytes(editor, original)
+  editor.state.documentName = 'Gridded'
+  const version = editor.state.sceneVersion
+
+  const { data } = await exportDesign(editor, { format: 'fig', scope: 'document' })
+  const thumbnail = await readArchiveEntry(data as Uint8Array, 'thumbnail.png')
+  expect(thumbnail).not.toBeNull()
+  const image = createCanvasKitRasterCodec(await getCanvasKit()).decode(thumbnail!)!
+  const center = (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) * 4
+  expect([...image.data.slice(center, center + 4)]).toEqual([255, 255, 255, 255])
+  expect(editor.state.sceneVersion).toBe(version)
+
+  const reopened = await parseFigFile((data as Uint8Array).slice().buffer)
+  const frame = reopened.getChildren(reopened.getPages()[0]!.id)[0]!
+  expect(frame.layoutGrids).toHaveLength(1)
 })

@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { hash } from 'node:crypto'
 import { globSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, runnerImport, type Plugin, type ViteDevServer } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
-import { renderThumbnails } from './scripts/render-template-thumbnails.ts'
 import { JOBS, getJob } from './src/jobs.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
@@ -18,6 +17,11 @@ import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 import { templatePath } from './src/templates/paths.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+const thumbnailScript = page('./scripts/render-template-thumbnails.ts')
+// Spawn Node directly so dev refresh never imports through Vite's closed config runner.
+const runThumbnails = (dir: string) => new Promise<void>((resolve, reject) => {
+  execFile(process.execPath, [thumbnailScript], { cwd: dir }, (error) => (error ? reject(error) : resolve()))
+})
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
 // OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
 const fontNotices = () => {
@@ -44,7 +48,10 @@ function readMetadata(root = page('.')) {
     files.push(path)
     try {
       templatePath(path.slice('/templates/'.length))
-      entries[path] = parseTemplateMeta(readFileSync(join(root, file), 'utf8'))
+      const source = readFileSync(join(root, file), 'utf8')
+      const meta = parseTemplateMeta(source)
+      templateTree(source)
+      entries[path] = meta
     } catch (error) {
       warnings.push(`design.template.skipped: ${file}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -64,7 +71,7 @@ export function createTemplateMetadataPlugin(
   let metadata: ReturnType<typeof readMetadata> | undefined
   let devServer: ViteDevServer | undefined
   let refresh = Promise.resolve()
-  const refreshThumbnails = options.refreshThumbnails ?? ((dir: string) => renderThumbnails(dir))
+  const refreshThumbnails = options.refreshThumbnails ?? runThumbnails
   return {
     name: 'design-template-metadata',
     configResolved(config) {
@@ -108,8 +115,13 @@ export const templateTrees: Plugin = {
     const [file, query] = id.split('?')
     if (query !== 'tree' || !file!.endsWith('.jsx')) return
     this.addWatchFile(file!)
-    const tree = templateTree(readFileSync(file!, 'utf8'))
-    return { code: `export default JSON.parse(${JSON.stringify(JSON.stringify(tree))})`, moduleType: 'js' }
+    try {
+      const tree = templateTree(readFileSync(file!, 'utf8'))
+      return { code: `export default JSON.parse(${JSON.stringify(JSON.stringify(tree))})`, moduleType: 'js' }
+    } catch (error) {
+      this.warn(`design.template.skipped: ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      return { code: 'export default null', moduleType: 'js' }
+    }
   },
 }
 
@@ -138,7 +150,7 @@ export default defineConfig({
       configResolved(config) {
         // Build runs thumbnails before Vite. Dev needs them before Vite indexes public/.
         if (config.command === 'serve' && this.meta.watchMode && !config.server.middlewareMode) {
-          execFileSync('pnpm', ['thumbnails'], { stdio: 'inherit' })
+          execFileSync(process.execPath, [thumbnailScript], { cwd: config.root, stdio: 'inherit' })
         }
       },
       transformIndexHtml: {
