@@ -46,19 +46,21 @@ export async function layOutTemplate(source: string) {
 }
 
 /** Run Gate 0 on the original JSX, before the editor moves the resize marks out of the layer names. */
-export async function resizeTemplate(source: string, sizeId: PlatformSizeId) {
+export async function resizeTemplate(source: string, target: PlatformSizeId | { width: number; height: number }) {
   const graph = new SceneGraph()
   const page = graph.getPages()[0]!
   await renderJSX(graph, source, { parentId: page.id })
   const figma = new FigmaAPI(graph, { renderer: () => renderer })
   figma.exportImage = (ids, options) => headlessRenderNodes(graph, page.id, ids, options)
-  const script = resizeScript(platformSizes.filter(size => size.id === sizeId))
+  const script = typeof target === 'string'
+    ? resizeScript(platformSizes.filter(size => size.id === target))
+    : resizeScript([{ id: 'custom', shape: 'rectangle', kind: 'ad', ...target, safe: { x: 0, y: 0, ...target } }])
   const run = new Function('figma', `return (async () => {\n${script}\n})()`)
   const { report } = await run(figma)
   const row = graph.getChildren(page.id).at(-1)!
   const copy = graph.getChildren(row.id)[0]!
   const layers = new Map(graph.flattenTree(copy.id).map(({ node }) => [node.name, node]))
-  return { layers, spills: report[0].spills as string[] }
+  return { layers, spills: report[0].spills as string[], hidden: report[0].hidden as string[] }
 }
 
 export function wordWidth(node: SceneNode, text: string) {
