@@ -48,7 +48,30 @@ function checkReference(label: string, path: unknown, files: ThemeFiles, errors:
   return true
 }
 
-const unsafeSvg = /<(?:script|style|foreignObject)|\son[\w-]+\s*=|@import|(?:\b(?:href|src)\s*=|\burl\s*\()\s*["']?\s*(?:https?:|\/\/|data:)/gi
+const activeElement = /<(?:[^<>\s/:]+:)?(?:script|style|foreignObject|animate\w*|set|discard)\b/i
+const activeAttribute = /[\s/:](?:on[\w-]+|xml:base)\s*=/i
+// Only fragment references stay in the SVG. Keep quoted and unquoted values
+// disjoint so a long run of spaces can only be consumed one way.
+const externalReference = /(?:\b(?:href|src)\s*=|\burl\s*\()\s*(?:["']\s*[^#\s]|[^#\s"'])/i
+// Reject declarations and escapes that can change what the renderer sees.
+const indirectContent = /<!DOCTYPE|<\?xml-stylesheet|@import|&#|\\|\0/i
+
+function inertSvg(contents: string | Uint8Array) {
+  let svg: string
+  if (typeof contents === 'string') svg = contents
+  else {
+    let encoding = 'utf-8'
+    if (contents[0] === 0xff && contents[1] === 0xfe) encoding = 'utf-16le'
+    if (contents[0] === 0xfe && contents[1] === 0xff) encoding = 'utf-16be'
+    try {
+      svg = new TextDecoder(encoding, { fatal: true }).decode(contents)
+    } catch {
+      return false
+    }
+  }
+  return !indirectContent.test(svg) && !activeElement.test(svg) &&
+    !activeAttribute.test(svg) && !externalReference.test(svg)
+}
 
 function checkFiles(files: ThemeFiles, errors: string[]) {
   let total = 0
@@ -58,19 +81,17 @@ function checkFiles(files: ThemeFiles, errors: string[]) {
     total += bytes.byteLength
     if (!localPath(path)) errors.push(`${path}: path must stay inside the theme folder`)
     if (/(^|\/)preview\.png$|\.css$/i.test(path)) errors.push(`${path}: forbidden theme file`)
-    if (fontPath.test(path)) {
+    if (/\.woff2$/i.test(path)) {
       fonts.push(path)
       if (!woff2.every((byte, index) => bytes[index] === byte)) errors.push(`${path}: must start with wOF2`)
     }
-    if (path.startsWith('images/') && !picturePath.test(path)) {
+    if (/^images\//i.test(path) && !picturePath.test(path)) {
       errors.push(`${path}: picture must be PNG, JPEG, WebP or SVG`)
     }
-    if (picturePath.test(path) && bytes.byteLength > 5 * megabyte) errors.push(`${path}: picture exceeds 5 MB`)
-    if (/\.svg$/i.test(path)) {
-      const svg = typeof contents === 'string' ? contents : new TextDecoder().decode(contents)
-      for (const match of svg.matchAll(unsafeSvg)) {
-        errors.push(`${path}: SVG must be inert, found ${match[0].trim()}`)
-      }
+    if (picturePath.test(path) && bytes.byteLength > 5 * megabyte) {
+      errors.push(`${path}: picture exceeds 5 MB`)
+    } else if (/\.svg$/i.test(path) && !inertSvg(contents)) {
+      errors.push(`${path}: SVG must be inert`)
     }
   }
   if (fonts.length > 4) errors.push(`fonts: at most 4 woff2 files allowed, found ${fonts.join(', ')}`)
@@ -83,7 +104,7 @@ function checkFonts(fonts: Fields, files: ThemeFiles, errors: string[]) {
     if (font === undefined) continue
     const label = `fonts.${role}`
     const hasFields = isObject(font)
-    const family = hasFields && typeof font.family === 'string' ? font.family : undefined
+    const family = hasFields && typeof font.family === 'string' ? font.family.trim() : undefined
     if (!family) errors.push(`${label}: missing font family`)
     if (!hasFields) continue
     const { file, licence, lineHeight } = font
@@ -92,10 +113,11 @@ function checkFonts(fonts: Fields, files: ThemeFiles, errors: string[]) {
         errors.push(`${label}.file: ${file} must be fonts/*.woff2`)
       }
     }
-    if (family && licence === 'OFL-1.1') checkReference(label, `fonts/${family}-OFL.txt`, files, errors)
-    if (family === 'system') continue
+    if (family && typeof licence === 'string' && /^OFL-1\.1(?:-RFN|-no-RFN)?$/i.test(licence)) {
+      checkReference(label, `fonts/${family}-OFL.txt`, files, errors)
+    }
     const description = `${label}: ${family || 'font'}`
-    if (!isLicence(licence)) errors.push(`${description} needs an SPDX licence identifier`)
+    if (family !== 'system' && !isLicence(licence)) errors.push(`${description} needs an SPDX licence identifier`)
     if (lineHeight !== undefined && (typeof lineHeight !== 'number' || lineHeight < 0.8 || lineHeight > 2)) {
       errors.push(`${description} lineHeight must be between 0.8 and 2.0`)
     }
@@ -227,7 +249,9 @@ export function validateTheme(files: ThemeFiles, pictures: Pictures = {}): Resul
   if (isObject(theme.fonts)) checkFonts(theme.fonts, files, errors)
   else if (theme.fonts !== undefined) errors.push('theme.json: fonts must be an object')
   const text = checkSchemes(isObject(theme.schemes) ? theme.schemes : {}, errors)
-  const sizes = isObject(theme.sizes) ? theme.sizes : {}
+  let sizes: Fields = {}
+  if (isObject(theme.sizes)) sizes = theme.sizes
+  else if (theme.sizes !== undefined) errors.push('theme.json: sizes must be an object')
   if (isObject(theme.layouts)) checkLayouts(theme.layouts, sizes, { files, pictures, text, errors })
   else if (theme.layouts !== undefined) errors.push('theme.json: layouts must be an object')
   return errors.length ? { ok: false, errors } : { ok: true }

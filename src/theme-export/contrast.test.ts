@@ -30,6 +30,10 @@ test('picture contrast uses linear percentiles and adds 0.2 to the required rati
   expect(large.ok).toBe(false)
 })
 
+test('large text can match a midtone even when both picture endpoints pass', () => {
+  expect(contrastOverPicture('#767676', { p5: 0, p95: 1 }, 3)).toEqual({ ok: false, worst: 1 })
+})
+
 test.each([
   { required: 4.5, p5: 0.185, minimum: 4.7 },
   { required: 3, p5: 0.11, minimum: 3.2 },

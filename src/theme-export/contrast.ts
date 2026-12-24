@@ -24,14 +24,16 @@ export function pictureChecks(textHex: string, { p5, p95 }: PictureLuminance, re
     // Division can put an exact match one floating-point step below the limit.
     return Math.abs(contrast - minimum) <= minimum * Number.EPSILON ? minimum : contrast
   }
-  return [
+  const checks = [
     { end: 'darkest 5%', contrast: contrastAt(p5), minimum },
     { end: 'brightest 5%', contrast: contrastAt(p95), minimum },
-  ] as const
+  ]
+  // The ratio falls to 1 where the picture matches the text, even if both ends pass.
+  if (p5 < text && text < p95) checks.push({ end: 'text luminance', contrast: 1, minimum })
+  return checks
 }
 
 export function contrastOverPicture(textHex: string, picture: PictureLuminance, required: number) {
-  const [dark, bright] = pictureChecks(textHex, picture, required)
-  const worst = Math.min(dark.contrast, bright.contrast)
-  return { ok: worst >= dark.minimum, worst }
+  const worst = pictureChecks(textHex, picture, required).reduce((a, b) => a.contrast <= b.contrast ? a : b)
+  return { ok: worst.contrast >= worst.minimum, worst: worst.contrast }
 }

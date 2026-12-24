@@ -74,6 +74,8 @@ test.each([
   [{ licence: '' }, /licence.*SPDX/],
   [{ licence: 'CC BY' }, /licence.*SPDX/],
   [{ schemes: { dark } }, /schemes.light/],
+  [{ sizes: [] }, /sizes.*object/],
+  [{ sizes: 'large' }, /sizes.*object/],
   [{ schemes: { light: { ...light, 'on-accent': undefined } } }, /light: on-accent.*#rrggbb/],
   [{ schemes: { light, dark: { ...dark, muted: '#abc' } } }, /dark: muted.*#rrggbb/],
   [{ layouts: { extra: {} } }, /layouts.extra.*unknown/],
@@ -86,6 +88,8 @@ test.each([
   [{ fonts: { heading: { ...heading, file: '../Lora.woff2' } } }, /fonts.heading.file.*inside/],
   [{ fonts: { heading: { ...heading, file: paper } } }, /fonts.heading.file.*woff2/],
   [{ fonts: { mono: { family: 'system', file: 'fonts/Other.woff2' } } }, /missing file fonts\/Other.woff2/],
+  [{ fonts: { mono: { family: 'system', lineHeight: 2.5 } } }, /fonts.mono.*lineHeight.*2.0/],
+  [{ fonts: { heading: { ...heading, family: '   ', licence: 'MIT' } } }, /fonts.heading.*missing font family/],
   [{ fonts: { heading: { ...heading, licence: undefined } } }, /fonts.heading.*licence/],
   [{ fonts: { heading: { ...heading, licence: 'OFL 1.1' } } }, /fonts.heading.*SPDX/],
   [{ fonts: { heading: { ...heading, lineHeight: 2.5 } } }, /fonts.heading.*lineHeight.*2.0/],
@@ -133,6 +137,13 @@ test.each(['fonts/Inter.woff2', 'fonts/Lora-OFL.txt', paper, darkPaper])('requir
   expect(failures(files)).toContain('missing file ' + path)
 })
 
+test.each(['OFL-1.1-RFN', 'OFL-1.1-no-RFN'])('%s requires the family notice', licence => {
+  const files = folder({ fonts: { heading: { ...heading, licence } } })
+  expect(validateTheme(files, pictures)).toEqual({ ok: true })
+  delete files['fonts/Lora-OFL.txt']
+  expect(failures(files)).toContain('missing file fonts/Lora-OFL.txt')
+})
+
 test('only woff2 files count toward the limit of four', () => {
   const files = { ...folder(), 'fonts/A.woff2': font, 'fonts/B.woff2': font }
   expect(validateTheme(files, pictures)).toEqual({ ok: true })
@@ -140,7 +151,16 @@ test('only woff2 files count toward the limit of four', () => {
   expect(failures({ ...files, 'fonts/A.woff2': 'wOFF' })).toMatch(/A.woff2.*wOF2/)
 })
 
-test.each(['preview.png', 'images/theme.css', 'images/sunset.gif'])('refuses %s', path => {
+test.each(['extra.WOFF2', 'fonts/nested/extra.woff2'])('%s counts toward the font limit', path => {
+  const files = { ...folder(), 'fonts/A.woff2': font, 'fonts/B.woff2': font, [path]: font }
+  expect(failures(files)).toContain('at most 4')
+})
+
+test.each(['extra.WOFF2', 'fonts/nested/extra.woff2'])('%s needs a WOFF2 header', path => {
+  expect(failures({ ...folder(), [path]: 'wOFF' })).toContain(`${path}: must start with wOF2`)
+})
+
+test.each(['preview.png', 'images/theme.css', 'images/sunset.gif', 'Images/sunset.gif'])('refuses %s', path => {
   expect(failures({ ...folder(), [path]: '' })).toContain(path)
 })
 
@@ -164,6 +184,47 @@ test.each(['<script/>', '<STYLE>', '<foreignObject>', '<g onload = "x">', '@impo
   expect(failures(files)).toMatch(/extra.svg.*inert/)
 })
 
+test.each([
+  '<svg xmlns:s="http://www.w3.org/2000/svg"><s:script>alert(1)</s:script></svg>',
+  '<svg><a href="javascript:alert(1)"><rect/></a></svg>',
+  '<svg/onload="alert(1)"/>',
+  '<svg><image href="&#x68;ttps://evil.example/t.png"/></svg>',
+  '<svg><a id="x"><rect/></a><set href="#x" attributeName="href" to="javascript:alert(1)"/></svg>',
+  '<svg><animate attributeName="href" values="#a;#b"/></svg>',
+  '<svg><rect fill="&#117;rl(https://example.org)"/></svg>',
+  '<svg><image href="other.svg"/></svg>',
+  '<svg xml:base="https://example.org/"><use href="#grain"/></svg>',
+  '<?xml-stylesheet href="theme.css"?><svg/>',
+  '<!DOCTYPE svg SYSTEM "https://example.org/theme.dtd"><svg/>',
+  '<svg><rect fill="u\\72l(https://example.org)"/></svg>',
+])('rejects active SVG markup %s', source => {
+  expect(failures({ ...folder(), [paper]: source })).toMatch(/paper.svg.*inert/)
+})
+
+test.each(['little', 'big'])('checks SVG scripts in %s-endian UTF-16 with a BOM', order => {
+  function encode(source: string) {
+    const bytes = Buffer.from('\uFEFF' + source, 'utf16le')
+    return order === 'big' ? bytes.swap16() : bytes
+  }
+  const files = { ...folder(), [paper]: encode('<svg><use href="#grain"/></svg>') }
+  expect(validateTheme(files, pictures)).toEqual({ ok: true })
+  files[paper] = encode('<svg><script>alert(1)</script></svg>')
+  expect(failures(files)).toMatch(/paper.svg.*inert/)
+})
+
+test.each([Buffer.from('<svg><script/></svg>', 'utf16le'), Uint8Array.of(0xff)])('rejects ambiguous or invalid SVG bytes %#', bytes => {
+  expect(failures({ ...folder(), [paper]: bytes })).toMatch(/paper.svg.*inert/)
+})
+
+test.each(['<a href=', '<image src=', '<rect fill="url('])('checks long whitespace after %s in bounded CPU time', start => {
+  const files = { ...folder(), [paper]: `<svg>${start}${' '.repeat(50_000)}x/></svg>` }
+  const before = process.cpuUsage()
+  const result = validateTheme(files, pictures)
+  const { user, system } = process.cpuUsage(before)
+  expect(user + system).toBeLessThan(30_000)
+  expect(result.ok).toBe(false)
+})
+
 test.each(['../paper.svg', '/paper.svg', 'https://a/paper.svg', '//a/paper.svg', 'data:image/png', 'file:paper.svg'])(
   'checks picture paths before lookup (%s)', background => {
     const errors = failures(folder({ layouts: { title: { background } } }))
@@ -171,6 +232,13 @@ test.each(['../paper.svg', '/paper.svg', 'https://a/paper.svg', '//a/paper.svg',
     expect(errors).toContain(background)
   },
 )
+
+test('a title fails at its own luminance between two passing percentiles', () => {
+  const schemes = { light: { ...light, text: '#767676', background: '#ffffff', surface: '#ffffff' } }
+  const files = folder({ schemes, layouts: { title: { background: paper } } })
+  const errors = failures(files, { ...pictures, [paper]: { p5: 0, p95: 1 } })
+  expect(errors).toMatch(/layouts.title: light text on images\/paper.svg is 1.00:1.*needs 3.2:1/)
+})
 
 test('a 4:1 picture passes for a 64 pt title even when small text is 20 pt', () => {
   const schemes = { light: { ...light, text: '#000000' } }
