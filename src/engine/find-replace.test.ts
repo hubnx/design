@@ -1,5 +1,5 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor, findTextMatches, focusTextMatch, replaceTextMatches } from './index.ts'
+import { createDesignEditor, findTextMatches, focusTextMatch, openFigBytes, replaceTextMatches, serializeDocument } from './index.ts'
 
 function createEditor() {
   const { editor } = createDesignEditor()
@@ -30,6 +30,12 @@ test('queries are literal, optionally case sensitive, with Unicode word boundari
   expect(findTextMatches(graph, 'caf', { wholeWord: true })).toHaveLength(0)
   expect(findTextMatches(graph, 'CAFÉ', { wholeWord: true })).toHaveLength(1)
   expect(findTextMatches(graph, '[.*]+')).toHaveLength(1)
+})
+
+test('Whole word keeps combining marks with their letters on either side of a match', () => {
+  const { graph, state } = createEditor()
+  graph.createNode('TEXT', state.currentPageId, { text: 'cafe\u0301 e\u0301cafe cafe' })
+  expect(findTextMatches(graph, 'cafe', { wholeWord: true }).map(match => match.start)).toEqual([13])
 })
 
 test('hidden layers and descendants are omitted, locked matches are counted and left alone', () => {
@@ -69,6 +75,26 @@ test('Replace inherits the first character style, keeps surrounding runs and und
   ])
   editor.undoAction()
   expect(editor.graph.getNode(node.id)).toMatchObject({ text: 'one cat two', styleRuns })
+})
+
+test.each(['Replace', 'Replace all'])('%s survives reopening variable-bound text and Undo restores the binding', async label => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const brand = graph.createCollection('Brand')
+  const node = graph.createNode('TEXT', state.currentPageId, { text: 'cat' })
+  editor.bindVariable(node.id, 'text', graph.createVariable('Word', 'STRING', brand.id, 'cat').id)
+  editor.bindVariable(node.id, 'fontSize', graph.createVariable('Size', 'FLOAT', brand.id, 40).id)
+  const bindings = { ...node.boundVariables }
+  editor.undo.clear()
+
+  replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'dog', label)
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  expect(reopened.graph.getChildren(reopened.state.currentPageId)[0]?.text).toBe('dog')
+  expect(node.boundVariables).toEqual({ fontSize: bindings.fontSize })
+  editor.undoAction()
+  expect(graph.getNode(node.id)).toMatchObject({ text: 'cat', boundVariables: bindings })
+  expect(editor.undo.canUndo).toBe(false)
 })
 
 test('Replace all updates each layer once and one undo restores all pages and selection', () => {
@@ -134,6 +160,44 @@ test.each(['Replace', 'Replace all'])('%s protects locked copies when a main com
   await Promise.resolve()
   expect(graph.getNode(source.id)?.text).toBe('kitten')
   expect(graph.getNode(copy.id)).toMatchObject({ text: 'cat', styleRuns })
+})
+
+test('Replace all keeps copies following the main text and styles and replaces existing overrides separately', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const source = graph.createNode('TEXT', component.id, { text: 'cat' })
+  const makeCopy = () => graph.getChildren(graph.createInstance(component.id, state.currentPageId)!.id)[0]!
+  const linked = makeCopy()
+  const custom = makeCopy()
+  editor.updateNodeWithUndo(custom.id, { text: 'my cat' })
+  await Promise.resolve()
+
+  expect(replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'kitten', 'Replace all').replaced).toBe(3)
+  await Promise.resolve()
+  expect(linked.text).toBe('kitten')
+  expect(custom.text).toBe('my kitten')
+  const styleRuns = [{ start: 0, length: 3, style: { fontWeight: 700 } }]
+  editor.updateNodeWithUndo(source.id, { text: 'dog', styleRuns })
+  await Promise.resolve()
+  expect(linked).toMatchObject({ text: 'dog', styleRuns })
+  expect(custom.text).toBe('my kitten')
+})
+
+test('Replace all releases a copy’s own text binding even when its value matches the main text', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  graph.createNode('TEXT', component.id, { text: 'cat' })
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  const copy = graph.getChildren(instance.id)[0]!
+  const word = graph.createVariable('Word', 'STRING', graph.createCollection('Brand').id, 'cat')
+  editor.bindVariable(copy.id, 'text', word.id)
+  await Promise.resolve()
+  replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'dog', 'Replace all')
+  await Promise.resolve()
+  expect(copy.text).toBe('dog')
+  expect(copy.boundVariables).not.toHaveProperty('text')
 })
 
 test('returning to the current result supersedes a pending switch to another page', async () => {

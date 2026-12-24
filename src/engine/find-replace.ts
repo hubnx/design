@@ -2,7 +2,8 @@ import type { Editor } from '@open-pencil/core'
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import { adjustRunsForDelete, getStyleAt, insertRunsWithStyle } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
-import { copySources, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
+import { copySources, hasInstanceOverride, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
+import { bindingOverrideField } from '@open-pencil/scene-graph/instances/overrides'
 import { isLocked } from './easy.ts'
 import { openPage } from './pages.ts'
 
@@ -20,7 +21,8 @@ type FindOptions = { pageId?: string; matchCase?: boolean; wholeWord?: boolean }
 export function findTextMatches(graph: SceneGraph, query: string, options: FindOptions = {}): TextMatch[] {
   if (!query) return []
   const literal = RegExp.escape(query)
-  const pattern = options.wholeWord ? String.raw`(?<![\p{L}\p{N}_])${literal}(?![\p{L}\p{N}_])` : literal
+  const word = String.raw`[\p{L}\p{M}\p{N}_]`
+  const pattern = options.wholeWord ? `(?<!${word})${literal}(?!${word})` : literal
   const search = new RegExp(pattern, options.matchCase ? 'gu' : 'giu')
   const matches: TextMatch[] = []
   if (!options.pageId) populateAllFigPages(graph)
@@ -55,6 +57,8 @@ export async function focusTextMatch(editor: Editor, match?: TextMatch) {
   editor.zoomToSelection()
 }
 
+const textFields = ['text', 'styleRuns', bindingOverrideField('text')]
+
 export function replaceTextMatches(editor: Editor, matches: TextMatch[], replacement: string, label: string) {
   editor.commitTextEdit()
   let replaced = 0
@@ -75,8 +79,17 @@ export function replaceTextMatches(editor: Editor, matches: TextMatch[], replace
   editor.recordEdit({ label, selection: 'restore' }, () => {
     if (componentText.size) {
       for (const node of graph.nodes.values()) {
-        if (node.type !== 'TEXT' || !isLocked(editor, node.id)) continue
-        if (!copySources(graph, node).isDisjointFrom(componentText)) recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
+        if (node.type !== 'TEXT') continue
+        if (isLocked(editor, node.id)) {
+          if (!copySources(graph, node).isDisjointFrom(componentText)) recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
+          continue
+        }
+        // Writing to a linked copy would detach it from future edits to its component.
+        const ranges = targets.get(node.id)
+        if (!ranges || !node.componentId || !componentText.has(node.componentId)) continue
+        if (node.text !== graph.getNode(node.componentId)?.text || textFields.some(field => hasInstanceOverride(graph, node.id, field))) continue
+        replaced += ranges.length
+        targets.delete(node.id)
       }
     }
     for (const [id, ranges] of targets) {
@@ -88,6 +101,7 @@ export function replaceTextMatches(editor: Editor, matches: TextMatch[], replace
         styleRuns = insertRunsWithStyle(remaining, start, replacement.length, style)
         text = text.slice(0, start) + replacement + text.slice(end)
       }
+      editor.unbindVariable(id, 'text')
       editor.updateNodeWithUndo(id, { text, styleRuns }, label)
       replaced += ranges.length
     }

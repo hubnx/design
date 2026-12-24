@@ -30,11 +30,26 @@ const search = computed(() => {
 })
 const matches = computed(() => search.value ?? [])
 const current = computed(() => matches.value[index.value])
+const canReplace = computed(() => current.value && !current.value.locked && current.value.pageId === editor.state.currentPageId)
+const counter = computed(() => {
+  if (!search.value) return 'Couldn’t search all pages.'
+  if (!current.value) return matches.value.length ? 'No matches on this page' : 'No matches'
+  return `${index.value + 1} of ${matches.value.length}${current.value.locked ? ' · Locked' : ''}`
+})
 
 let focused: TextMatch | undefined
 watch([open, query, matchCase, wholeWord, allPages], () => {
   index.value = 0
   return navigate(0)
+})
+watch([() => editor.state.currentPageId, () => editor.state.selectedIds], ([pageId, selected]) => {
+  if (!open.value || !allPages.value) return
+  // A page switch made by Next or Previous already has an occurrence to show.
+  if (focused?.pageId === pageId && (!selected.size || selected.has(focused.nodeId))) return
+  const at = selected.size ? matches.value.findIndex(match => match.pageId === pageId && selected.has(match.nodeId)) : -1
+  if (at < 0 && focused?.pageId === pageId) return
+  index.value = at >= 0 ? at : matches.value.findIndex(match => match.pageId === pageId)
+  focused = current.value
 })
 watch(matches, results => {
   const anchor = focused
@@ -64,11 +79,13 @@ async function focusCurrent() {
 function navigate(step: number) {
   status.value = ''
   const count = matches.value.length
+  if (index.value < 0 && step < 0) index.value = 0
   index.value = count ? (index.value + step + count) % count : 0
   return focusCurrent()
 }
 
 function replace(action: 'Replace' | 'Replace all') {
+  if (action === 'Replace' && !canReplace.value) return
   const targets = action === 'Replace' ? [current.value!] : matches.value
   let result
   try { result = replaceTextMatches(editor, targets, replacement.value, action) }
@@ -84,6 +101,17 @@ function replace(action: 'Replace' | 'Replace all') {
     const end = target.start + replacement.value.length
     while (current.value?.nodeId === target.nodeId && current.value.start < end) index.value++
     return navigate(0)
+  }
+  // Earlier replacements in this layer move the start of the focused occurrence.
+  const anchor = targets[index.value]
+  if (anchor && !anchor.locked) {
+    let start = anchor.start
+    for (let i = index.value - 1; i >= 0; i--) {
+      const earlier = targets[i]!
+      if (earlier.nodeId !== anchor.nodeId) break
+      start += replacement.value.length - (earlier.end - earlier.start)
+    }
+    focused = { ...anchor, start, end: start + replacement.value.length }
   }
   status.value = `Replaced ${replaced}.`
   if (skippedLocked) {
@@ -147,11 +175,11 @@ onUnmounted(() => {
             @keydown.enter.prevent="navigate($event.shiftKey ? -1 : 1)">
         </label>
         <div class="row">
-          <output>{{ !search ? 'Couldn’t search all pages.' : current ? `${index + 1} of ${matches.length}` : 'No matches' }}{{ current?.locked ? ' · Locked' : '' }}</output>
-          <button class="icon-button" aria-label="Previous" title="Previous (Shift+Enter)" :disabled="!current" @click="navigate(-1)">
+          <output>{{ counter }}</output>
+          <button class="icon-button" aria-label="Previous" title="Previous (Shift+Enter)" :disabled="!matches.length" @click="navigate(-1)">
             <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
           </button>
-          <button class="icon-button" aria-label="Next" title="Next (Enter)" :disabled="!current" @click="navigate(1)">
+          <button class="icon-button" aria-label="Next" title="Next (Enter)" :disabled="!matches.length" @click="navigate(1)">
             <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
           </button>
         </div>
@@ -164,8 +192,8 @@ onUnmounted(() => {
           <label><input v-model="allPages" type="checkbox"> All pages</label>
         </div>
         <div class="row">
-          <button class="button-secondary" :disabled="!current || current.locked" @click="replace('Replace')">Replace</button>
-          <button class="button-secondary" :disabled="!current" @click="replace('Replace all')">Replace all</button>
+          <button class="button-secondary" :disabled="!canReplace" @click="replace('Replace')">Replace</button>
+          <button class="button-secondary" :disabled="!matches.length" @click="replace('Replace all')">Replace all</button>
         </div>
         <div role="status">{{ status }}</div>
       </div>
