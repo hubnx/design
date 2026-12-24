@@ -10,7 +10,7 @@
         <Text name="Tagline?" w="fill" font="Inter" size={22} color="#133532">Get the city moving before the first cup of tea.</Text>
       </Frame>
       <Frame name="Application" w="hug" h="hug" flex="row" px={24} py={16} bg="#102826">
-        <Text name="Apply" font="Inter" size={22} weight={700} color="#FFFFFF">Apply at rivettransit.uk/jobs</Text>
+        <Text name="Apply" font="Inter" size={22} weight={700} color="#FFFFFF">Apply at rivettransit.example/jobs</Text>
       </Frame>
     </Frame>
   </Frame>

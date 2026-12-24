@@ -10,7 +10,7 @@
     </Frame>
     <Frame name="Booking" w="fill" h="fill" flex="col" justify="center" px={12}>
       <Frame name="Button" w="fill" h="hug" flex="row" px={8} py={12} rounded={10} bg="#103982">
-        <Text name="Book" w="fill" textAlign="center" font="Poppins" weight={700} size={15} color="#FFFFFF">Book at pier9.uk</Text>
+        <Text name="Book" w="fill" textAlign="center" font="Poppins" weight={700} size={15} color="#FFFFFF">Book at pier9.example</Text>
       </Frame>
     </Frame>
   </Frame>

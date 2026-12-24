@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { createDesignEditor, type SceneNode } from '../src/engine/index.ts'
+import { createDesignEditor, REFLOW_FLIP_KEY, type SceneNode } from '../src/engine/index.ts'
+import { layOutTemplate, resizeTemplate } from '../src/engine/lay-out-template.ts'
 import { useLocalFonts } from '../src/engine/node-fonts.ts'
-import { templateName } from '../src/engine/template-source.ts'
 
 const banners = [
   { name: 'pinterest-profile-cover', width: 800, height: 450, facts: ['Gardener', 'Handle'] },
@@ -21,34 +21,50 @@ function luminance({ r, g, b }: { r: number; g: number; b: number }) {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
-test.each(banners)('$name renders with readable text and keeps every fact on resize', async ({ name, width, height, facts }) => {
-  const source = readFileSync(new URL(`./banner-${name}.jsx`, import.meta.url), 'utf8')
+const bannerSource = (name: string) => readFileSync(new URL(`./banner-${name}.jsx`, import.meta.url), 'utf8')
+
+test('the blog header drops the rule before the main photo at 1200×60', async () => {
+  const { hidden, spills } = await resizeTemplate(bannerSource('blog-header'), { width: 1200, height: 60 })
+  expect(hidden).toEqual(['Rule?', 'Sound of Mull photo?'])
+  expect(spills).toEqual([])
+})
+
+test('the fact check rejects an optional vacancy even when the flip mark comes last', async () => {
+  const careers = banners.find(banner => banner.name === 'company-careers-page')!
+  const source = bannerSource(careers.name).replace('Vacancy ⇄', 'Vacancy? ⇄')
+  await expect(checkBanner(source, careers)).rejects.toThrow('Company must survive resize')
+})
+
+test.each(banners)('$name renders with readable text and keeps every fact on resize', async banner => {
+  await checkBanner(bannerSource(banner.name), banner)
+})
+
+async function checkBanner(source: string, { width, height, facts }: typeof banners[number]) {
   expect(source).not.toMatch(/\b(lorem|ipsum|dolor\s+sit|placeholder)\b/i)
   for (const [tag] of source.matchAll(/<[A-Z][^>]*\s[xy]\s*=[^>]*>/g)) {
     expect(tag).toMatch(/name=["'][^"']*\bdecoration\b/i)
   }
 
-  const { render, graph } = createDesignEditor()
+  const { render } = createDesignEditor()
   useLocalFonts()
   const results = await render(source)
   expect(results).toHaveLength(1)
   expect(results[0]!.warnings ?? []).toEqual([])
-  const root = graph.getNode(results[0]!.id)!
+  const { graph, root, optional } = await layOutTemplate(source)
   expect(root).toMatchObject({ type: 'FRAME', width, height })
 
   const missing = new Set(facts)
-  let hasResizeMark = false
-  function check(node: SceneNode, background?: number, optionalParent?: string) {
-    const optional = node.name.endsWith('?') ? node.name : optionalParent
-    if (optional || node.name.endsWith('⇄')) hasResizeMark = true
+  let hasResizeMark = optional.size > 0
+  function check(node: SceneNode, background?: number) {
+    hasResizeMark ||= node.pluginData.some(({ key }) => key === REFLOW_FLIP_KEY)
     const fill = node.fills.find((paint) => paint.visible !== false)
     if (node.type === 'FRAME') {
       expect(node.layoutMode, node.name).not.toBe('NONE')
       if (fill?.type === 'SOLID') background = luminance(fill.color)
     } else if (node.type === 'TEXT') {
-      const layer = templateName(node.name)
+      const layer = node.name
       if (facts.includes(layer)) {
-        expect(optional, `${layer} must survive resize`).toBeUndefined()
+        expect(optional.has(node.id), `${layer} must survive resize`).toBe(false)
         missing.delete(layer)
       }
       expect(allowedFonts.has(node.fontFamily), node.fontFamily).toBe(true)
@@ -60,10 +76,10 @@ test.each(banners)('$name renders with readable text and keeps every fact on res
     } else if (/\bphoto\b/i.test(node.name)) {
       expect(fill?.type, node.name).toMatch(/^GRADIENT_/)
     }
-    for (const child of graph.getChildren(node.id)) check(child, background, optional)
+    for (const child of graph.getChildren(node.id)) check(child, background)
   }
 
   check(root)
   expect([...missing], 'Missing fact layers').toEqual([])
   expect(hasResizeMark).toBe(true)
-})
+}

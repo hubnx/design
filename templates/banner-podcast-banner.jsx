@@ -15,5 +15,5 @@
     <Rectangle name="Beat" w={22} h={62} rounded={999} bg="#AC94DF" />
     <Rectangle name="Fade out" w="fill" h={5} bg="#AC94DF" />
   </Frame>
-  <Text name="Listen" w="fill" textAlign="center" font="Space Grotesk" size={32} weight={700} letterSpacing="6%" color="#E2FB74">FRIDAYS AT NIGHTSHIFT.FM</Text>
+  <Text name="Listen" w="fill" textAlign="center" font="Space Grotesk" size={32} weight={700} letterSpacing="6%" color="#E2FB74">FRIDAYS AT NIGHTSHIFT.EXAMPLE</Text>
 </Frame>

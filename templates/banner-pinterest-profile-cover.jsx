@@ -5,7 +5,7 @@
     <Frame name="Profile" w="fill" h="fill" flex="col" items="center" justify="center" gap={14}>
       <Text name="Board theme?" w="fill" textAlign="center" font="Caveat" size={34} weight={600} color="#86403D">A garden in pots</Text>
       <Text name="Gardener" w="fill" textAlign="center" font="Playfair Display" size={64} weight={700} lineHeight="110%" color="#50213A">Nell Finch</Text>
-      <Text name="Handle" w="fill" textAlign="center" font="Playfair Display" size={22} weight={500} color="#50213A">@nellgrows</Text>
+      <Text name="Handle" w="fill" textAlign="center" font="Playfair Display" size={22} weight={500} color="#50213A">@nell-grows</Text>
       <Frame name="Palette decoration?" w="hug" h="hug" flex="row" gap={8} py={8}>
         <Ellipse name="Moss" w={20} h={20} bg="#797F55" />
         <Ellipse name="Apricot" w={20} h={20} bg="#F2AD96" />
