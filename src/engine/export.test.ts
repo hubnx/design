@@ -230,6 +230,15 @@ test.each([
   }
 })
 
+test.each(['jpg', 'webp'] as const)('%s keeps 99% when only 100% exceeds 500 KB', async format => {
+  const { editor } = design()
+  const encode = mockExportSize(5_050)
+  const result = await exportDesign(editor, { format, scope: 'page', quality: 100, maxBytes: 500_000 })
+  expect(result.data).toHaveLength(499_950)
+  expect(result.warnings).toEqual(['Quality lowered from 100% to 99% to fit under 500 KB.'])
+  expect(encode.mock.calls.length).toBeLessThanOrEqual(8)
+})
+
 test('even from 100% an impossible WebP limit returns quality 30 within six retries', async () => {
   const { editor } = design()
   const encode = mockExportSize(40_000)

@@ -195,8 +195,8 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     let low = minimum
     let high = chosen - 1
     let bestQuality = chosen
-    // Round down so an impossible limit always reaches 30 within six retries, even from 100.
-    for (let attempt = 0; attempt < 6 && low <= high; attempt++) {
+    // From 100%, the 70 lower qualities can take seven retries to distinguish.
+    while (low <= high) {
       const middle = Math.floor((low + high) / 2)
       const candidate = await encode(middle)
       if (candidate.data.length <= maxBytes) {
