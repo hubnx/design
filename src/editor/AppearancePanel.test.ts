@@ -34,10 +34,11 @@ function mountPanel() {
   onTestFinished(() => app.unmount())
   return {
     input: (name: string, value = '') => inputs.find(input => input.name === name && input.value === value)!,
-    shortcut(code: string, modifiers = { ctrlKey: true, metaKey: false }) {
+    shortcut(code: string, modifiers = { ctrlKey: true, metaKey: false }, target?: object) {
       const event = Object.assign(new Event('keydown', { cancelable: true }), {
         code, altKey: true, shiftKey: true, ...modifiers,
       })
+      if (target) Object.defineProperty(event, 'target', { value: target })
       win.dispatchEvent(event)
       return event.defaultPrevented
     },
@@ -69,6 +70,24 @@ test('the panel starts with saved choices and applies and persists each change',
   await nextTick()
   expect(saved().contrast).toBe('system')
   expect(root()).not.toHaveProperty('data-contrast')
+})
+
+test('an interface size shortcut keeps another tab’s saved theme', async () => {
+  const { storage, saved } = appearanceBrowser()
+  const { shortcut } = mountPanel()
+  storage.setItem('hubnx-design:appearance', JSON.stringify({ theme: 'dark', uiSize: 'standard', contrast: 'more' }))
+  shortcut('Equal')
+  await nextTick()
+  expect(saved()).toEqual({ theme: 'dark', contrast: 'more', uiSize: 'large' })
+})
+
+test.each(['input', 'textarea', '[contenteditable]'])('size shortcuts leave typing in %s alone', async field => {
+  const { saved } = appearanceBrowser()
+  const { shortcut } = mountPanel()
+  const target = { closest: (selector: string) => selector.includes(field) ? target : null }
+  expect(shortcut('Equal', undefined, target)).toBe(false)
+  await nextTick()
+  expect(saved()).toBeNull()
 })
 
 test('Alt+Shift+Mod steps through sizes without wrapping and 0 resets to Standard', async () => {

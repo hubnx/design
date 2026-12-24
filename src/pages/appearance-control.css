@@ -43,7 +43,6 @@ footer:has(.appearance-trigger) nav { border: 0; padding: 0; }
   display: grid;
   gap: var(--space-4);
   font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui);
-  accent-color: var(--accent);
 }
 .appearance-panel .popup-head { display: flex; align-items: center; justify-content: space-between; }
 .appearance-panel h2 {
@@ -79,6 +78,23 @@ footer:has(.appearance-trigger) nav { border: 0; padding: 0; }
   font-variant-numeric: var(--font-numeric);
 }
 .appearance-panel input { margin: 0; width: var(--icon-row); height: var(--icon-row); cursor: pointer; }
+.appearance-panel input[type=checkbox] {
+  appearance: none;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  display: grid;
+  place-content: center;
+  border: var(--stroke-width) solid var(--edge);
+  border-radius: var(--space-1);
+  background: var(--page);
+  font: var(--weight-bold) var(--text-control)/1 var(--font-ui);
+}
+.appearance-panel input[type=checkbox]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.appearance-panel input[type=checkbox]:checked::before { content: '✓' / ''; }
 .appearance-panel input[type=radio] { position: absolute; opacity: 0; }
 .appearance-panel fieldset label:has(:checked)::before { content: '✓' / ''; }
 .appearance-panel :where(fieldset) label:has(:checked) {

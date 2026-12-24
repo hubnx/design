@@ -25,8 +25,8 @@ function readPrefs({ key, themes, sizes }: typeof settings, storage?: Pick<Stora
         && (saved.contrast === 'system' || saved.contrast === 'more')) {
       return saved
     }
-  } catch (error) {
-    console.warn('design.appearance.read_failed', error)
+  } catch {
+    console.warn('design.appearance.read_failed')
   }
   return { theme: 'system', contrast: 'system', uiSize: 'standard' }
 }
@@ -35,11 +35,19 @@ export function loadAppearancePrefs(storage?: Pick<Storage, 'getItem'>) {
   return readPrefs(settings, storage)
 }
 
-export function saveAppearancePrefs(prefs: AppearancePrefs, storage?: Pick<Storage, 'setItem'>) {
+export async function saveAppearancePrefs(change: Partial<AppearancePrefs>, storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+  // Tabs share one key. Read inside the lock so changes to different settings can't undo each other.
+  // Reject on storage errors. A synchronous throw leaves a Web Lock held in Node 24.
+  async function save() {
+    const store = storage ?? localStorage
+    const prefs = { ...loadAppearancePrefs(store), ...change }
+    store.setItem(settings.key, JSON.stringify(prefs))
+  }
   try {
-    (storage ?? localStorage).setItem(settings.key, JSON.stringify(prefs))
-  } catch (error) {
-    console.warn('design.appearance.write_failed', error)
+    if (navigator.locks) await navigator.locks.request(settings.key, save)
+    else await save()
+  } catch {
+    console.warn('design.appearance.write_failed')
   }
 }
 
@@ -52,5 +60,5 @@ export function applyAppearancePrefs({ theme, contrast, uiSize }: AppearancePref
 }
 
 export function appearanceInitScript() {
-  return `<script>(${applyAppearancePrefs})((${readPrefs})(${JSON.stringify(settings)}))</script>`
+  return `(${applyAppearancePrefs})((${readPrefs})(${JSON.stringify(settings)}))`
 }

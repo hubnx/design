@@ -11,10 +11,10 @@ const defaults = { theme: 'system', contrast: 'system', uiSize: 'standard' } as 
 const chosen = { theme: 'dark', contrast: 'more', uiSize: 'largest' } as const
 const chosenAttributes = { 'data-theme': 'dark', 'data-contrast': 'more', 'data-ui-size': 'largest' }
 
-test('appearance round-trips under its own key and System removes both overrides', () => {
+test('appearance round-trips under its own key and System removes both overrides', async () => {
   const { storage, saved, root } = appearanceBrowser()
   expect(loadAppearancePrefs(storage)).toEqual(defaults)
-  saveAppearancePrefs(chosen, storage)
+  await saveAppearancePrefs(chosen, storage)
   expect(saved()).toEqual(chosen)
   expect(loadAppearancePrefs(storage)).toEqual(chosen)
   applyAppearancePrefs(chosen)
@@ -23,7 +23,7 @@ test('appearance round-trips under its own key and System removes both overrides
   expect(root()).toEqual({ 'data-ui-size': 'standard' })
 })
 
-test('invalid JSON, invalid choices and blocked browser storage leave the defaults usable', () => {
+test('invalid JSON, invalid choices and blocked browser storage leave the defaults usable', async () => {
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
   try {
     for (const raw of ['{', '{}', JSON.stringify({ ...chosen, theme: 'blue' }),
@@ -33,16 +33,28 @@ test('invalid JSON, invalid choices and blocked browser storage leave the defaul
     const blocked = () => { throw new DOMException('Blocked', 'SecurityError') }
     vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked })
     expect(loadAppearancePrefs()).toEqual(defaults)
-    expect(() => saveAppearancePrefs(chosen)).not.toThrow()
-    expect(warning).toHaveBeenCalledWith('design.appearance.read_failed', expect.any(DOMException))
-    expect(warning).toHaveBeenCalledWith('design.appearance.write_failed', expect.any(DOMException))
+    await expect(saveAppearancePrefs(chosen)).resolves.toBeUndefined()
+    expect(warning).toHaveBeenCalledWith('design.appearance.read_failed')
+    expect(warning).toHaveBeenCalledWith('design.appearance.write_failed')
   } finally {
     warning.mockRestore()
     vi.unstubAllGlobals()
   }
 })
 
-test('every entry runs the saved appearance inline before body and only plain pages load the footer control', async () => {
+test('a change queued behind another tab saves against the settings that tab just wrote', async () => {
+  const { storage, saved } = appearanceBrowser()
+  const key = 'hubnx-design:appearance'
+  const { pending } = await navigator.locks.request(key, () => {
+    const pending = saveAppearancePrefs({ uiSize: 'largest' }, storage)
+    storage.setItem(key, JSON.stringify({ ...defaults, theme: 'dark' }))
+    return { pending }
+  })
+  await pending
+  expect(saved()).toEqual({ ...defaults, theme: 'dark', uiSize: 'largest' })
+})
+
+test('every entry loads appearance from this site before body and only plain pages load the footer control', async () => {
   const vite = await createServer({
     configFile: false, plugins: config.plugins,
     server: { middlewareMode: true, watch: null, hmr: false, preTransformRequests: false },
@@ -50,11 +62,13 @@ test('every entry runs the saved appearance inline before body and only plain pa
   })
   try {
     const { storage, attributes, root, documentElement } = appearanceBrowser()
-    saveAppearancePrefs(chosen, storage)
+    await saveAppearancePrefs(chosen, storage)
     const entries = config.build!.rolldownOptions!.input as Record<string, string>
     for (const [name, file] of Object.entries(entries)) {
       const html = await vite.transformIndexHtml('/' + relative('.', file), readFileSync(file, 'utf8'))
-      const script = html.match(/<head>.*?<script>(.*?)<\/script>.*?<\/head>/s)?.[1]
+      const src = html.match(/<head>.*?<script src="(\/assets\/appearance-[^"]+\.js)"><\/script>.*?<\/head>/s)?.[1]
+      expect(src, name).toBeDefined()
+      const script = (await vite.transformRequest(src!))?.code
       expect(script, name).toContain('hubnx-design:appearance')
       attributes.clear()
       const window = { localStorage: storage, document: { documentElement } }

@@ -1,5 +1,5 @@
 import { canPopUp, createPopup, popupHead } from '@hubnx/web-parts/popup'
-import { appearanceGroups, applyAppearancePrefs, loadAppearancePrefs, saveAppearancePrefs } from '../styles/appearance.ts'
+import { type AppearancePrefs, appearanceGroups, applyAppearancePrefs, loadAppearancePrefs, saveAppearancePrefs } from '../styles/appearance.ts'
 import './appearance-control.css'
 
 const trigger = document.querySelector<HTMLButtonElement>('[data-appearance-open]')!
@@ -21,10 +21,11 @@ if (canPopUp) {
 
   dialog.addEventListener('change', event => {
     const input = event.target as HTMLInputElement
-    if (input.name === 'contrast') prefs.contrast = input.checked ? 'more' : 'system'
-    else Object.assign(prefs, { [input.name]: input.value })
-    applyAppearancePrefs(prefs)
-    saveAppearancePrefs(prefs)
+    const change: Partial<AppearancePrefs> = input.name === 'contrast'
+      ? { contrast: input.checked ? 'more' : 'system' }
+      : { [input.name]: input.value }
+    applyAppearancePrefs(Object.assign(prefs, change))
+    void saveAppearancePrefs(change)
   })
   dialog.addEventListener('close', () => trigger.focus())
   trigger.addEventListener('click', () => dialog.showModal())

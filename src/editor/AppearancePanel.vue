@@ -3,13 +3,16 @@ import { onMounted, onUnmounted, reactive, watch } from 'vue'
 import {
   appearanceGroups, applyAppearancePrefs, loadAppearancePrefs, saveAppearancePrefs, uiSizeChoices,
 } from '../styles/appearance.ts'
+import { inField } from './focus.ts'
 import '../pages/appearance-control.css'
 
 const prefs = reactive(loadAppearancePrefs())
-watch(prefs, () => {
-  applyAppearancePrefs(prefs)
-  saveAppearancePrefs(prefs)
-})
+for (const name of ['theme', 'uiSize', 'contrast'] as const) {
+  watch(() => prefs[name], value => {
+    applyAppearancePrefs(prefs)
+    void saveAppearancePrefs({ [name]: value })
+  })
+}
 
 const sizeSteps: Partial<Record<string, -1 | 0 | 1>> = { Digit0: 0, Equal: 1, Minus: -1 }
 function stepUiSize(delta: -1 | 0 | 1) {
@@ -21,7 +24,7 @@ function shortcut(event: KeyboardEvent) {
   if (!event.altKey || !event.shiftKey || !(event.metaKey || event.ctrlKey)) return
   // Shift and Option change the character produced by these keys.
   const step = sizeSteps[event.code]
-  if (step === undefined) return
+  if (step === undefined || inField(event)) return
   event.preventDefault()
   stepUiSize(step)
 }

@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { execFileSync } from 'node:child_process'
+import { hash } from 'node:crypto'
 import { globSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
@@ -78,6 +79,12 @@ function loadCatalogue() {
 }
 let catalogue: ReturnType<typeof loadCatalogue> | undefined
 
+// The site's content policy allows only same-origin scripts. A classic script in the head
+// applies the saved settings before the first paint, even while the editor module loads.
+const appearanceScript = appearanceInitScript()
+const appearanceFile = `assets/appearance-${hash('sha256', appearanceScript).slice(0, 16)}.js`
+const appearanceUrl = '/' + appearanceFile
+
 export default defineConfig({
   appType: 'mpa',
   plugins: [
@@ -107,13 +114,19 @@ export default defineConfig({
       },
     },
     {
-      name: 'design-pages',
-      transformIndexHtml: {
-        order: 'pre',
-        handler(html, context) {
-          return siteHtml(html.replace('</head>', () => appearanceInitScript() + '</head>'), context)
-        },
+      name: 'design-appearance',
+      resolveId(id) { if (id === appearanceUrl) return id },
+      load(id) { if (id === appearanceUrl) return appearanceScript },
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: appearanceFile, source: appearanceScript })
       },
+      transformIndexHtml() {
+        return [{ tag: 'script', injectTo: 'head-prepend', attrs: { src: appearanceUrl } }]
+      },
+    },
+    {
+      name: 'design-pages',
+      transformIndexHtml: { order: 'pre', handler: siteHtml },
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const { pathname, search } = new URL(req.url!, 'http://localhost')
