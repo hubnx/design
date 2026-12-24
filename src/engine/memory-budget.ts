@@ -2,18 +2,8 @@ import type { SceneGraph } from '@open-pencil/scene-graph'
 import { imageSize } from '@open-pencil/scene-graph/images'
 import { layerImageHashes } from '@open-pencil/scene-graph/transfer'
 
-const MB = 1024 * 1024
-export const MAX_IMPORT_BYTES = 100 * MB
 // Phone browsers and CanvasKit's WebAssembly heap can run out well before 2 GB.
-export const MEMORY_BUDGET_BYTES = 512 * MB
-
-export class FigTooLargeError extends Error {
-  name = 'FigTooLargeError'
-
-  constructor() {
-    super(`This file is too large to open in the browser (over ${MAX_IMPORT_BYTES / MB} MB). Split it into smaller files and try again.`)
-  }
-}
+export const MEMORY_BUDGET_BYTES = 512 * 1024 * 1024
 
 type Picture = { hash: string; name: string; bytes: number; width: number; height: number }
 

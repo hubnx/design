@@ -2,8 +2,11 @@ import { createEditor } from '@open-pencil/core'
 import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { PNG } from 'pngjs'
 import { expect, test, vi } from 'vitest'
+import { createAutosaveController } from '../storage/autosave.ts'
+import { createBrowserStore } from '../storage/browser-store.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { openFigBytes } from './document-io.ts'
-import { FigTooLargeError, MAX_IMPORT_BYTES, MEMORY_BUDGET_BYTES, measureDocumentMemory } from './memory-budget.ts'
+import { FigTooLargeError, MAX_IMPORT_BYTES, MEMORY_BUDGET_BYTES, measureDocumentMemory } from './index.ts'
 
 vi.mock('@open-pencil/core/io/formats/fig', { spy: true })
 
@@ -67,7 +70,32 @@ test('starts warning at 60%, high at 85% and full at 100%', () => {
   }
 })
 
+test('a browser autosave over the import limit restores its layers and pictures after reload', async ({ onTestFinished }) => {
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const editor = createEditor()
+  const saved = vi.spyOn(store, 'save')
+  const saving = createAutosaveController(editor, { store })
+  saving.markReady()
+  const hash = editor.storeImage(new Uint8Array(MAX_IMPORT_BYTES))
+  editor.graph.createNode('RECTANGLE', editor.state.currentPageId, { name: 'Cover', fills: [paint(hash)] })
+  await saving.saveNow()
+  expect(saving.state.status).toBe('saved')
+  expect(saved.mock.lastCall![0].bytes.byteLength).toBeGreaterThan(MAX_IMPORT_BYTES)
+  const id = saving.state.id!
+  saving.dispose()
+  editor.dispose()
+
+  const reopened = createEditor()
+  const loading = createAutosaveController(reopened, { store })
+  onTestFinished(() => { loading.dispose(); reopened.dispose() })
+  expect(await loading.restore(id)).toBe(true)
+  expect(loading.state).toMatchObject({ phase: 'ready', status: 'saved', id })
+  expect(reopened.graph.getChildren(reopened.state.currentPageId)).toMatchObject([{ name: 'Cover' }])
+  expect(reopened.graph.images.get(hash)?.byteLength).toBe(MAX_IMPORT_BYTES)
+})
+
 test('rejects a file one byte over 100 MB before parsing and keeps the open design', async () => {
+  vi.mocked(parseFigFile).mockClear()
   const editor = createEditor()
   const previous = editor.graph
   expect(MAX_IMPORT_BYTES).toBe(100 * 1024 * 1024)

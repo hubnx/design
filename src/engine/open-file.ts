@@ -1,13 +1,15 @@
 import { createEditor, type Editor } from '@open-pencil/core'
-import { classifyOpenFile, titleFromOpenFile } from '../open-formats.ts'
+import { classifyOpenFile, importSizeError, titleFromOpenFile } from '../open-formats.ts'
 import { serializeDocument, UnreadableFileError } from './document-io.ts'
 
-export type OpenableFile = Pick<File, 'name' | 'arrayBuffer'> & { type?: string }
+export type OpenableFile = Pick<File, 'name' | 'size' | 'arrayBuffer'> & { type?: string }
 
 /** The file as .fig bytes: its own, or those of a new design holding the picture or SVG. The open design isn't touched. */
 export async function readAsFig(editor: Editor, file: OpenableFile): Promise<Uint8Array> {
   const format = classifyOpenFile(file)
   if (!format) throw new UnreadableFileError('Design doesn’t open this type of file.')
+  const error = importSizeError(file.size)
+  if (error) throw error
   const bytes = new Uint8Array(await file.arrayBuffer())
   if (format.kind === 'fig') return bytes
 
