@@ -60,7 +60,7 @@ export async function resizeTemplate(source: string, target: PlatformSizeId | { 
   const row = graph.getChildren(page.id).at(-1)!
   const copy = graph.getChildren(row.id)[0]!
   const layers = new Map(graph.flattenTree(copy.id).map(({ node }) => [node.name, node]))
-  return { layers, spills: report[0].spills as string[], hidden: report[0].hidden as string[] }
+  return { graph, root: copy, layers, spills: report[0].spills as string[], hidden: report[0].hidden as string[] }
 }
 
 export function wordWidth(node: SceneNode, text: string) {
