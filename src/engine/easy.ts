@@ -10,6 +10,7 @@ import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
+import { DEFAULT_HISTORY_LIMIT } from '@open-pencil/scene-graph/undo'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
@@ -23,8 +24,63 @@ export function isLocked(editor: Editor, id: string) {
   return Boolean(editor.graph.closest(id, node => node.locked))
 }
 
+/** A value set by hand leaves the variable it followed, which would undo it when the file is opened. */
+function manualChanges(node: SceneNode, changes: Partial<SceneNode>, followed: (field: string) => boolean) {
+  const follows = (bound: Record<string, string> = {}) => Object.keys(bound).some(followed)
+  const free = (bound: Record<string, string>) => Object.fromEntries(Object.entries(bound).filter(([field]) => !followed(field)))
+  if (follows(node.boundVariables)) changes.boundVariables = free(node.boundVariables)
+  const runs = changes.styleRuns ?? node.styleRuns
+  if (runs.some(run => follows(run.style.boundVariables))) {
+    changes.styleRuns = runs.map(run => run.style.boundVariables
+      ? { ...run, style: { ...run.style, boundVariables: free(run.style.boundVariables) } } : run)
+  }
+  return changes
+}
+
+function fieldState({ text, styleRuns, textParagraphs, boundVariables }: SceneNode) {
+  return { text, styleRuns, textParagraphs, boundVariables }
+}
+
+export type FieldInput = { text: string; caret: number; inputType: string }
+type FieldHistory = { states: ReturnType<typeof fieldState>[]; index: number }
+const fieldHistory = new WeakMap<SceneNode, FieldHistory>()
+
+function historyFor(node: SceneNode): FieldHistory | undefined {
+  const history = fieldHistory.get(node)
+  const current = history?.states[history.index]
+  // Undo from the toolbar or formatting on the canvas can change the same layer.
+  if (current && current.text === node.text && current.styleRuns === node.styleRuns &&
+      current.textParagraphs === node.textParagraphs && current.boundVariables === node.boundVariables) return history
+  fieldHistory.delete(node)
+  if (node.styleRuns.length || node.textParagraphs.length || 'text' in node.boundVariables) {
+    return { states: [fieldState(node)], index: 0 }
+  }
+}
+
+// The browser groups keystrokes itself. Match the value it restored to the formatting
+// it had then, even when several inputs made up one native Undo or Redo.
+export function editField(editor: Editor, node: SceneNode, { text, caret, inputType }: FieldInput, coalesceKey: string) {
+  const history = historyFor(node)
+  let restore = -1
+  if (history && inputType === 'historyUndo') restore = history.states.findLastIndex((state, i) => i < history.index && state.text === text)
+  if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.text === text)
+  const changes = history?.states[restore] ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
+  editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => editor.updateNode(node.id, changes))
+  if (history) {
+    if (restore < 0) {
+      const { states, index } = history
+      states.length = index + 1
+      states.push(fieldState(node))
+      if (states.length > DEFAULT_HISTORY_LIMIT) states.shift()
+    }
+    history.index = restore < 0 ? history.states.length - 1 : restore
+    fieldHistory.set(node, history)
+  }
+  editor.requestRender()
+}
+
 /** The field reports the whole value. Give the canvas typing helpers the range that changed. */
-export function fieldTextChanges(node: SceneNode, text: string, caret = text.length) {
+function fieldTextChanges(node: SceneNode, text: string, caret = text.length) {
   const { text: before, styleRuns, textParagraphs } = node
   if (!styleRuns.length && !textParagraphs.length) return { text }
 
@@ -345,19 +401,10 @@ export function easySelection(editor: Editor, id: string) {
     if (editingTextId && (editingTextId !== id || node!.text)) editor.commitTextEdit()
   }
 
-  /** One Undo step. A value set by hand leaves the variable it followed, which would undo it when the file is opened. */
   function commit(label: string, change: (node: SceneNode) => Partial<SceneNode>, followed: (field: string) => boolean) {
     if (!node || !current()) return
     endTyping()
-    const changes = change(node)
-    const follows = (bound: Record<string, string> = {}) => Object.keys(bound).some(followed)
-    const free = (bound: Record<string, string>) => Object.fromEntries(Object.entries(bound).filter(([field]) => !followed(field)))
-    if (follows(node.boundVariables)) changes.boundVariables = free(node.boundVariables)
-    const runs = changes.styleRuns ?? node.styleRuns
-    if (runs.some(run => follows(run.style.boundVariables))) {
-      changes.styleRuns = runs.map(run => run.style.boundVariables
-        ? { ...run, style: { ...run.style, boundVariables: free(run.style.boundVariables) } } : run)
-    }
+    const changes = manualChanges(node, change(node), followed)
     editor.runTextEditStep(() => editor.updateNodeWithUndo(id, changes, label))
   }
 

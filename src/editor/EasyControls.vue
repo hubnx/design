@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { easySelection, fieldTextChanges, isLocked, startText } from '../engine/easy.ts'
+import { easySelection, editField, isLocked, startText, type FieldInput } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
@@ -23,7 +23,7 @@ const settings = computed(() => selectedNode.value && easySelection(editor, sele
 const doneButton = useTemplateRef<HTMLButtonElement>('doneButton')
 const editButton = useTemplateRef<HTMLButtonElement>('editButton')
 type ToolAction = 'place' | 'toggle'
-type BarAction = { action: 'edit'; id: string } | { action: 'commit' } | { action: 'replace'; id: string; text: string; caret: number }
+type BarAction = { action: 'edit'; id: string } | { action: 'commit' } | ({ action: 'replace'; id: string } & FieldInput)
 type Point = { x: number; y: number }
 const panelError = ref<{ action: ToolAction; point?: Point; message: string } | null>(null)
 const barError = ref<{ request: BarAction; message: string } | null>(null)
@@ -36,10 +36,11 @@ watch(panelError, announceError)
 watch(barError, announceError)
 
 // Native fields expose both the layer name and the current text, including inside groups.
+const hidden = (id: string) => editor.graph.closest(id, layer => !layer.visible)
 const textLayers = computed(() => {
   void editor.state.sceneVersion
   return editor.graph.flattenTree(editor.state.currentPageId)
-    .filter(({ node }) => node.type === 'TEXT' && !isLocked(editor, node.id))
+    .filter(({ node }) => node.type === 'TEXT' && !isLocked(editor, node.id) && !hidden(node.id))
 })
 
 // Canvas typing uses a temporary input outside the app. Give it a way
@@ -98,8 +99,9 @@ function enterField() {
   if (editingText.value) runBarAction({ action: 'commit' })
 }
 
-function replaceText(id: string, field: HTMLTextAreaElement) {
-  runBarAction({ action: 'replace', id, text: field.value, caret: field.selectionStart })
+function replaceText(id: string, event: Event) {
+  const field = event.target as HTMLTextAreaElement
+  runBarAction({ action: 'replace', id, text: field.value, caret: field.selectionStart, inputType: (event as InputEvent).inputType })
 }
 
 function runBarAction(request: BarAction) {
@@ -123,12 +125,8 @@ function runBarAction(request: BarAction) {
         }
       } else {
         // Only the canvas editor checks for the outlines it needs to redraw a path.
-        if (node.textPathData || node.text === request.text) return
-        const coalesceKey = `text-field-${fieldSession}`
-        editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
-          editor.updateNode(node.id, fieldTextChanges(node, request.text, request.caret))
-        })
-        editor.requestRender()
+        if (node.textPathData || node.text === request.text || hidden(node.id)) return
+        editField(editor, node, request, `text-field-${fieldSession}`)
       }
     }
   } catch (error) {
@@ -175,7 +173,7 @@ function runBarAction(request: BarAction) {
               :aria-label="`Edit on canvas, ${node.name || node.text}`" @click="editText(node.id)">Edit on canvas</button>
           </template>
           <textarea v-else :disabled="!canvasReady" :value="node.text" @focus="enterField"
-            @input="replaceText(node.id, $event.target as HTMLTextAreaElement)"></textarea>
+            @input="replaceText(node.id, $event)"></textarea>
         </label>
         <div v-if="panelError" class="inline-error">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>

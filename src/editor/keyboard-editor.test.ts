@@ -1,7 +1,8 @@
 // @vitest-environment vue-client
 import { readFile } from 'node:fs/promises'
 import { nextTick } from 'vue'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { createBrowserStore } from '../storage/browser-store.ts'
 import { createDesignEditor, load, mountEditor, type Element } from '../../tests/helpers/mount-editor.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { loadOurFont } from '../engine/fonts.ts'
@@ -24,7 +25,7 @@ async function openFlyer() {
     await (button(label).onClick as () => void | Promise<void>)()
     await nextTick()
   }
-  return { ...shell, ...design, name, button, press }
+  return { ...shell, ...design, engine, name, button, press }
 }
 
 test('the flyer loads its variable Caveat font from disk', async () => {
@@ -34,24 +35,21 @@ test('the flyer loads its variable Caveat font from disk', async () => {
 })
 
 function typeIn(field: Element, value: string) {
-  field.value = value
-  const onInput = field.onInput as ((event: { target: Element }) => void) | undefined
-  onInput?.({ target: field })
+  Object.assign(field, { value, selectionStart: value.length })
+  ;(field.onInput as (event: object) => void)({ target: field, inputType: 'insertText' })
 }
 
 test.each(['Control+S', 'Meta+S', 'pagehide', 'visibilitychange'])('%s saves the focused field before change or blur', async trigger => {
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
   const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
   vi.stubGlobal('document', doc)
-  const { byTag, press, graph, page, error: announcement } = await openFlyer()
+  const { byTag, press, graph, page, editor, engine, error: announcement } = await openFlyer()
   await press('Text')
   const field = byTag('textarea').find(node => node.value === 'Bake Sale')!
   const layer = graph.flattenTree(page.id).find(({ node }) => node.name === 'Headline')!.node
-  const snapshots: string[] = []
-  vi.mocked(serializeDocument).mockImplementationOnce(async () => {
-    snapshots.push(layer.text)
-    return new Uint8Array([1])
-  })
+  const word = graph.createVariable('Headline', 'STRING', graph.createCollection('Brand').id, layer.text)
+  editor.bindVariable(layer.id, 'text', word.id)
+  vi.mocked(serializeDocument).mockClear().mockImplementationOnce(engine.serializeDocument)
   ;(field.onFocus as () => void)()
   typeIn(field, 'Market')
   typeIn(field, 'Market day')
@@ -63,10 +61,16 @@ test.each(['Control+S', 'Meta+S', 'pagehide', 'visibilitychange'])('%s saves the
     window.dispatchEvent(event)
   }
   await nextTick()
-  expect(snapshots).toEqual(['Market day'])
+  expect(serializeDocument).toHaveBeenCalledExactlyOnceWith(editor)
   await vi.waitFor(() => expect(announcement()).toBe('Saved'), { timeout: 10_000 })
+  const store = createBrowserStore()
+  const saved = await store.load((await store.list())[0]!.id)
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, saved!.bytes)
+  expect(reopened.graph.getNode(layer.id)?.text).toBe('Market day')
   await press('Undo Edit text')
-  expect(layer.text).toBe('Bake Sale')
+  expect(layer).toMatchObject({ text: 'Bake Sale', boundVariables: { text: word.id } })
 })
 
 test('Retry announces the same Save as file failure again', async () => {

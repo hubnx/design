@@ -1292,7 +1292,11 @@ test.each([['Designer', DESIGNER], ['Easy', undefined]])('Edit text that the eng
   click(button('Edit text'))
   await nextTick()
   expect(editor.state.editingTextId).toBeNull()
-  expect(findAll(root, (n) => n.role === 'alert').map(textContent).join()).toContain('Couldn’t open text for editing.')
+  if (view === DESIGNER) {
+    expect(findAll(root, n => n.role === 'alert').map(textContent).join()).toContain('Couldn’t open text for editing.')
+  } else {
+    expect(findAll(root, n => n['aria-live'] === 'polite').map(textContent).join()).toContain('Text on a path needs its original font')
+  }
 })
 
 test('a variant that is loaded late and can’t be says so, and one that loads is taken', async () => {

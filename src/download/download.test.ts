@@ -72,6 +72,7 @@ class Control extends EventTarget {
   [key: string]: unknown
   options: Control[] = []
   open = false
+  focus() {}
   showModal() { this.open = true }
   close() { this.open = false }
 }

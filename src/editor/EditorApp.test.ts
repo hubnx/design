@@ -1170,6 +1170,78 @@ test('Retry announces a repeated text tool error', async () => {
   expect(liveMessage(root, 'Couldn’t switch to the Text tool.') === first).toBe(false)
 })
 
+test('Text offers only visible lettering, including inside groups', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const group = editor.graph.createNode('GROUP', page.id, { visible: false })
+  editor.graph.createNode('TEXT', group.id, { text: 'Inside hidden group' })
+  editor.graph.createNode('TEXT', page.id, { text: 'Hidden', visible: false })
+  const headline = editor.graph.createNode('TEXT', page.id, { text: 'Headline' })
+  click(button('Text'))
+  await nextTick()
+  const fields = findAll(root, node => node.tag === 'textarea')
+  expect(fields.map(field => field.value)).toEqual(['Headline'])
+  editor.graph.updateNode(headline.id, { visible: false })
+  ;(fields[0]!.onInput as (event: object) => void)({ target: { value: 'Late', selectionStart: 4 } })
+  expect(headline.text).toBe('Headline')
+})
+
+test('a panel edit in an imported file unbinds only the words in the same Undo step', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const { graph } = editor
+  const brand = graph.createCollection('Brand')
+  const title = graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Big Sale', fontSize: 32 })
+  editor.bindVariable(title.id, 'text', graph.createVariable('Headline', 'STRING', brand.id, title.text).id)
+  editor.bindVariable(title.id, 'fontSize', graph.createVariable('Size', 'FLOAT', brand.id, title.fontSize).id)
+  await engine.openFigBytes(editor, await engine.serializeDocument(editor))
+  const layer = editor.graph.getNode(title.id)!
+  const original = structuredClone(layer.boundVariables)
+  expect(original.text).toBeDefined()
+  expect(original.fontSize).toBeDefined()
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  ;(field.onInput as (event: object) => void)({ target: { value: 'Market', selectionStart: 6 } })
+  expect(layer.boundVariables).toEqual({ fontSize: original.fontSize })
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+  expect(reopened.graph.getNode(layer.id)?.text).toBe('Market')
+  editor.undoAction()
+  expect(layer).toMatchObject({ text: 'Big Sale', boundVariables: original })
+  editor.redoAction()
+  expect(layer).toMatchObject({ text: 'Market', boundVariables: { fontSize: original.fontSize } })
+})
+
+test.each([
+  { deletion: 'selected word', values: ['Big '] },
+  { deletion: 'grouped backspaces', values: ['Big Sal', 'Big Sa', 'Big S', 'Big '] },
+])('native Undo of $deletion in the focused field restores the underline through save and reopen', async ({ values }) => {
+  const { editor, page, root, button, ignore } = await mountWithText()
+  const styleRuns = [{ start: 4, length: 4, style: { textDecoration: 'UNDERLINE' as const } }]
+  const layer = editor.graph.createNode('TEXT', page.id, { text: 'Big Sale', styleRuns })
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  ;(field.onFocus as () => void)()
+  const input = async (value: string, inputType: string) => {
+    Object.assign(field, { value, selectionStart: value.length })
+    ;(field.onInput as (event: object) => void)({ target: field, inputType })
+    await nextTick()
+  }
+  for (const value of values) await input(value, 'deleteContentBackward')
+  expect(layer.styleRuns).toEqual([])
+  expect(ignore({ key: 'z', ctrlKey: true, target: { tagName: 'TEXTAREA' } } as unknown as KeyboardEvent)).toBe(true)
+  await input('Big Sale', 'historyUndo')
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+  expect(reopened.graph.getNode(layer.id)).toMatchObject({ text: 'Big Sale', styleRuns })
+  await input('Big ', 'historyRedo')
+  expect(layer).toMatchObject({ text: 'Big ', styleRuns: [] })
+  await input('Big Sale', 'historyUndo')
+  expect(layer.styleRuns).toEqual(styleRuns)
+})
+
 test('panel input cannot erase imported path lettering when its font is unavailable', async () => {
   const { editor, page, root, button, error } = await mountWithText()
   const layer = editor.graph.createNode('TEXT', page.id, { name: 'Badge', text: 'A', fontFamily: 'Unavailable' })
