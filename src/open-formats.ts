@@ -13,6 +13,21 @@ export const OPEN_FILE_ACCEPT = OPEN_FILE_FORMATS
 
 export const CANNOT_OPEN_FILE = 'Design can’t open this file. Try a valid .fig, SVG, PNG, JPG or WebP file.'
 
+const MB = 1024 * 1024
+export const MAX_IMPORT_BYTES = 100 * MB
+
+export class FigTooLargeError extends Error {
+  name = 'FigTooLargeError'
+
+  constructor() {
+    super(`This file is too large to open in the browser (over ${MAX_IMPORT_BYTES / MB} MB). Split it into smaller files and try again.`)
+  }
+}
+
+export function importSizeError(bytes: number) {
+  return bytes > MAX_IMPORT_BYTES ? new FigTooLargeError() : null
+}
+
 const extensionOf = (name: string, { extensions }: OpenFileFormat) => extensions.find(ext => name.trim().toLowerCase().endsWith(ext))
 
 /** By type, else by the name's ending: browsers have no type for .fig, and a system can give any file none or a wrong one. */

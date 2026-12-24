@@ -1,5 +1,5 @@
 import { getJob } from '../jobs.ts'
-import { CANNOT_OPEN_FILE, classifyOpenFile, OPEN_FILE_ACCEPT } from '../open-formats.ts'
+import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { isPixelSize } from '../size.ts'
 import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
@@ -77,11 +77,12 @@ async function openInEditor(file: File | undefined) {
   const earlier = coming
   // The editor of the one before may be loading, and mustn't open now.
   if (earlier) window.stop()
-  if (!classifyOpenFile(file)) {
-    console.error('design.start.unsupported_file', file.name, file.type)
+  const warning = classifyOpenFile(file) ? importSizeError(file.size)?.message : CANNOT_OPEN_FILE
+  if (warning) {
+    console.error('design.start.unsupported_file')
     setComing('')
     letGo(earlier)
-    setAlert(openError, CANNOT_OPEN_FILE)
+    setAlert(openError, warning)
     return
   }
   const key = crypto.randomUUID()

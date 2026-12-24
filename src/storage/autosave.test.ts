@@ -81,7 +81,7 @@ async function flushMicrotasks() {
 }
 
 function fileFromBytes(name: string, bytes: Uint8Array) {
-  return { name, arrayBuffer: async () => new Uint8Array(bytes).buffer }
+  return { name, size: bytes.byteLength, arrayBuffer: async () => new Uint8Array(bytes).buffer }
 }
 
 afterEach(() => {
@@ -298,6 +298,27 @@ describe('loss-proof saving, Open and Save as file', () => {
 
     tabA.dispose()
     tabB.dispose()
+  })
+
+  test('Open warns before reading a file over 100 MB even if the read would fail', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const editor = makeEditor()
+    const original = editor.graph
+    const store = createBrowserStore(createStubIndexedDB().idb)
+    const controller = createAutosaveController(editor, { store, initialTitle: 'Original' })
+    controller.markReady()
+    const file = new File([new ArrayBuffer(engine.MAX_IMPORT_BYTES + 1)], 'large.fig')
+    const read = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('NotReadableError'))
+
+    expect(await controller.openFile(file)).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    expect(controller.state.openError).toBe('This file is too large to open in the browser (over 100 MB). Split it into smaller files and try again.')
+    expect(controller.state).toMatchObject({ phase: 'ready', title: 'Original', id: null })
+    expect(editor.graph).toBe(original)
+
+    expect(await controller.openFile(fileFromBytes('broken.fig', new Uint8Array([1, 2, 3])))).toBe(false)
+    expect(controller.state.openError).toBe('Design can’t open this file. Try a valid .fig, SVG, PNG, JPG or WebP file.')
+    controller.dispose()
   })
 
   test('a corrupt Open leaves the current design and its autosaving running untouched', async () => {
@@ -609,7 +630,7 @@ test('while a file opens the open design takes no edits, and its last save holds
   vi.spyOn(engine, 'openFigBytes').mockImplementationOnce((...args) => { const opening = open(...args); during('parse'); return opening })
   editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Made just before' })
   editor.state.sceneVersion++
-  expect(await controller.openFile({ name: 'Next.fig', async arrayBuffer() { during('read'); return new Uint8Array(bytes).buffer } })).toBe(true)
+  expect(await controller.openFile({ name: 'Next.fig', size: bytes.byteLength, async arrayBuffer() { during('read'); return new Uint8Array(bytes).buffer } })).toBe(true)
   expect(refused).toEqual(['save first', 'read', 'parse'])
   expect(await textsIn((await store.load('first'))!.bytes)).toEqual(['Made just before'])
   expect(edit).not.toThrow()
@@ -621,7 +642,7 @@ test('a file that can’t be read or opened gives the design back, editable and 
   vi.spyOn(console, 'error').mockImplementation(() => {})
   await controller.saveNow()
   for (const file of [
-    { name: 'Gone.fig', arrayBuffer: async () => { throw new Error('NotReadableError') } },
+    { name: 'Gone.fig', size: 1, arrayBuffer: async () => { throw new Error('NotReadableError') } },
     fileFromBytes('Broken.fig', new Uint8Array([1])),
   ]) {
     expect(await controller.openFile(file)).toBe(false)
@@ -642,7 +663,7 @@ test('leaving asks while an Open is still saving the last edits, and no longer o
   const asked: boolean[] = []
   vi.spyOn(store, 'save').mockImplementationOnce(input => { asked.push(asks()); return save(input) })
   controller.setTitle('Last edit')
-  await controller.openFile({ name: 'Next.fig', async arrayBuffer() { asked.push(asks()); return new Uint8Array(bytes).buffer } })
+  await controller.openFile({ name: 'Next.fig', size: bytes.byteLength, async arrayBuffer() { asked.push(asks()); return new Uint8Array(bytes).buffer } })
   expect(asked).toEqual([true, false])
   controller.dispose()
 })
@@ -1069,7 +1090,7 @@ test.each((['dispose', 'markFailed'] as const).flatMap(stop => (['queue', 'last 
     })
     replaceState.mockClear()
     if (at === 'last save') controller.setTitle('Edited')
-    const opening = controller.openFile({ name: 'Next.fig', async arrayBuffer() {
+    const opening = controller.openFile({ name: 'Next.fig', size: bytes.byteLength, async arrayBuffer() {
       if (at === 'read') controller[stop]()
       return new Uint8Array(bytes).buffer
     } })
@@ -1120,7 +1141,7 @@ test.each(['reads', 'fails'])('a stopped Open that %s after the next one starts 
   await controller.saveNow()
   const read = deferred<ArrayBuffer>()
   const bytes = await serializeDocument(makeEditor())
-  const stopped = controller.openFile({ name: 'Stopped.fig', arrayBuffer: () => read.promise })
+  const stopped = controller.openFile({ name: 'Stopped.fig', size: bytes.byteLength, arrayBuffer: () => read.promise })
   await flushMicrotasks()
   controller.markFailed()
   const original = editor.graph

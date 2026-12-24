@@ -157,6 +157,16 @@ test('dropped and pasted text, and cells pasted in a size field, go their usual 
   expect(status.textContent).toBe('')
 })
 
+test('Open warns before staging a file over 100 MB in browser storage', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const before = await stored()
+  pick(new File([new ArrayBuffer(101 * 1024 * 1024)], 'large.fig'))
+  expect(errors['open-error'].innerHTML).toContain('over 100 MB')
+  expect(status.textContent).toBe('')
+  expect(await stored()).toEqual(before)
+  expect(assign).not.toHaveBeenCalled()
+})
+
 test('a file it can’t open and storage that refuses each say so, and the next file still opens', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const alert = errors['open-error']

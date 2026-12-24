@@ -5,7 +5,7 @@ import {
   type Editor, type OpenableFile,
 } from '../engine/index.ts'
 import type { Job } from '../jobs.ts'
-import { CANNOT_OPEN_FILE, titleFromOpenFile } from '../open-formats.ts'
+import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
@@ -233,7 +233,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
           state.loadError = 'This saved design wasn’t found in this browser. Autosave is off so nothing is overwritten.'
           return false
         }
-        if (!await openFigBytes(editor, stored.bytes, { wanted })) return false
+        if (!await openFigBytes(editor, stored.bytes, { source: 'autosave', wanted })) return false
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
         state.notice = blankPageNotice(editor, stored.meta.name, true)
@@ -243,8 +243,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!wanted()) return false
         state.phase = 'ready'
         return true
-      } catch (error) {
-        console.error('design.storage.restore_failed', id, error)
+      } catch {
+        console.error('design.storage.restore_failed')
         if (!wanted()) return false
         state.phase = 'failed'
         state.loadError = 'Couldn’t open this saved design. Autosave is off so nothing is overwritten.'
@@ -258,8 +258,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     if (disposed || from === 'loading') return false
     state.openError = null
     if (holdsDesign) {
-      try { endEdits(editor) } catch (error) {
-        console.error('design.open.failed', error)
+      try { endEdits(editor) } catch {
+        console.error('design.open.failed')
         state.openError = 'Couldn’t finish the edit in progress, so the file wasn’t opened. Try again.'
         return false
       }
@@ -294,15 +294,17 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
 
   /** Puts a file in place of the open design. Without its bytes the open design stays, and the reason shows. */
   async function swapIn(file: OpenableFile, wanted: () => boolean): Promise<Uint8Array | null> {
-    const refuse = (event: string, error: unknown, reason: string) => {
-      console.error(event, error)
-      if (wanted()) state.openError = reason
+    const refuse = (event: string, error: unknown, fallback: string) => {
+      console.error(event)
+      if (wanted()) {
+        state.openError = error instanceof FigTooLargeError ? error.message
+          : error instanceof UnreadableFileError ? CANNOT_OPEN_FILE : fallback
+      }
       return null
     }
     let bytes: Uint8Array
     try { bytes = await readAsFig(editor, file) } catch (error) {
-      return refuse('design.open.read_failed', error, error instanceof UnreadableFileError
-        ? CANNOT_OPEN_FILE : 'Couldn’t read that file. Try choosing it again.')
+      return refuse('design.open.read_failed', error, 'Couldn’t read that file. Try choosing it again.')
     }
     if (!wanted()) return null
     try {
@@ -317,7 +319,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       })
       return opened ? bytes : null
     } catch (error) {
-      return refuse('design.open.failed', error, error instanceof UnreadableFileError ? CANNOT_OPEN_FILE : 'Couldn’t open this file. Try again.')
+      return refuse('design.open.failed', error, 'Couldn’t open this file. Try again.')
     }
   }
 

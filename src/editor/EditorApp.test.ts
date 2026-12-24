@@ -93,6 +93,7 @@ vi.mock('../engine/index.ts', () => ({
   openFigBytes,
   readAsFig: async (_: unknown, file: File) => new Uint8Array(await file.arrayBuffer()),
   blankPageNotice: () => null,
+  measureDocumentMemory: () => ({ level: 'ok', ratio: 0, totalBytes: 0, nodeCount: 0, imageCount: 0, largestImages: [] }),
   UnreadableFileError: class extends Error {},
   serializeDocument,
   loadTemplateIntoGraph: load,
@@ -282,7 +283,7 @@ test('opening a file after a template failed puts its alert away', async () => {
   await nextTick()
   expect(error()).toContain('Template not found')
   const input = findAll(root, node => node.tag === 'input' && node.type === 'file')[0]!
-  const file = { name: 'Mine.fig', arrayBuffer: async () => new ArrayBuffer(1) }
+  const file = new File(['1'], 'Mine.fig')
   ;(input.onChange as (event: unknown) => void)({ target: { files: [file], value: 'Mine.fig' } })
   const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
   await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
@@ -471,7 +472,7 @@ test('Download waits for a design, and its dialog goes, with a file still being 
   openFigBytes.mockReturnValueOnce(opened.promise)
   ;(findAll(root, node => node.tag === 'form')[0]!.onSubmit as (event: Partial<Event>) => void)({ preventDefault() {} })
   ;(findAll(root, node => node.type === 'file')[0]!.onChange as (event: unknown) => void)({
-    target: { files: [{ name: 'Next.fig', arrayBuffer: async () => new ArrayBuffer(1) }] },
+    target: { files: [new File(['1'], 'Next.fig')] },
   })
   await pressShortcut()
   expect(dialogs()).toHaveLength(0)

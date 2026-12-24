@@ -2,6 +2,7 @@ import type { Editor, EditorUndoStep } from '@open-pencil/core'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
+import { importSizeError } from '../open-formats.ts'
 import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
@@ -16,6 +17,8 @@ export async function serializeDocument({ graph, state }: DocumentSource, toShar
 export class UnreadableFileError extends Error {}
 
 interface OpenOptions {
+  /** A design can grow past the import limit while being edited and saved in this browser. */
+  source?: 'import' | 'autosave'
   /** Asked right before the swap: false leaves the open design. */
   wanted?: () => boolean
   deferRelease?: (graph: Editor['graph'], release: () => void) => void
@@ -139,6 +142,10 @@ export function guardEdits(editor: Editor) {
 }
 
 export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuffer, options: OpenOptions = {}): Promise<boolean> {
+  if (options.source !== 'autosave') {
+    const error = importSizeError(bytes.byteLength)
+    if (error) throw error
+  }
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   if (!view.byteLength) throw new UnreadableFileError('This file is empty.')
   // Copy into a tight ArrayBuffer and parse completely before swapping, so corrupt files leave the editor untouched.
