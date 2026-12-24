@@ -29,3 +29,11 @@ test('picture contrast uses linear percentiles and adds 0.2 to the required rati
   expect(large.worst).toBeCloseTo(3)
   expect(large.ok).toBe(false)
 })
+
+test.each([
+  { required: 4.5, p5: 0.185, minimum: 4.7 },
+  { required: 3, p5: 0.11, minimum: 3.2 },
+])('picture contrast accepts exactly $minimum:1 and rejects a near miss', ({ required, p5, minimum }) => {
+  expect(contrastOverPicture('#000000', { p5, p95: 1 }, required)).toEqual({ ok: true, worst: minimum })
+  expect(contrastOverPicture('#000000', { p5: p5 - 1e-10, p95: 1 }, required).ok).toBe(false)
+})

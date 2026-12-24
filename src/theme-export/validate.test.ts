@@ -94,6 +94,17 @@ test.each([
   expect(failures(folder(changes))).toMatch(rule)
 })
 
+test('a missing family still reports the missing font file and invalid line height', () => {
+  const files = folder({
+    fonts: { heading: { file: 'fonts/Missing.woff2', licence: 'OFL-1.1', lineHeight: 2.5 } },
+  })
+  const errors = failures(files)
+  expect(errors).toContain('fonts.heading: missing font family')
+  expect(errors).toContain('fonts.heading.file: missing file fonts/Missing.woff2')
+  expect(errors).toMatch(/fonts.heading.*lineHeight/)
+  expect(errors).not.toContain('undefined')
+})
+
 test('all six contrast errors name their pair and scheme alongside unrelated errors', () => {
   const grey = Object.fromEntries(Object.keys(dark).map(key => [key, '#aaaaaa']))
   const errors = failures(folder({ format: 2, schemes: { light, dark: grey } }))
@@ -161,7 +172,40 @@ test.each(['../paper.svg', '/paper.svg', 'https://a/paper.svg', '//a/paper.svg',
   },
 )
 
-test('body text fails at p5 by 0.1, while text of 24 pt and above passes', () => {
+test('a 4:1 picture passes for a 64 pt title even when small text is 20 pt', () => {
+  const schemes = { light: { ...light, text: '#000000' } }
+  const measurements = { ...pictures, [paper]: { p5: 0.15, p95: 1 } }
+  const title = { background: paper }
+  expect(validateTheme(folder({ schemes, layouts: { title } }), measurements)).toEqual({ ok: true })
+  const files = folder({ schemes, layouts: { title, quote: theme.layouts.quote } })
+  expect(validateTheme(files, measurements)).toEqual({
+    ok: false, errors: ['layouts.quote: light text on images/paper.svg is 4.00:1 at its darkest 5%, needs 4.7:1'],
+  })
+})
+
+test.each([
+  ['section', 'heading'], ['content', 'body'], ['picture', 'small'], ['quote', 'small'],
+])('the %s layout uses the %s size for picture contrast', (layout, role) => {
+  const files = folder({
+    schemes: { light: { ...light, text: '#000000' } },
+    sizes: { title: 20, heading: 20, body: 20, small: 20, [role]: 24 },
+    layouts: { [layout]: { background: paper } },
+  })
+  expect(validateTheme(files, { [paper]: { p5: 0.15, p95: 1 } })).toEqual({ ok: true })
+})
+
+test.each([
+  { title: 20, p5: 0.185 },
+  { title: 24, p5: 0.11 },
+])('a $title pt title passes at the exact picture threshold', ({ title, p5 }) => {
+  const files = folder({
+    schemes: { light: { ...light, text: '#000000' } },
+    sizes: { title }, layouts: { title: { background: paper } },
+  })
+  expect(validateTheme(files, { [paper]: { p5, p95: 1 } })).toEqual({ ok: true })
+})
+
+test('small text fails at p5 by 0.1, while text of 24 pt and above passes', () => {
   const schemes = { light: { ...light, text: '#000000' } }
   const measurements = { ...pictures, [paper]: { p5: 0.18, p95: 1 } }
   expect(failures(folder({ schemes }), measurements)).toContain(

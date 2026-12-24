@@ -19,9 +19,14 @@ export type PictureLuminance = { p5: number; p95: number }
 export function pictureChecks(textHex: string, { p5, p95 }: PictureLuminance, required: number) {
   const text = relativeLuminance(textHex)
   const minimum = required + 0.2
+  function contrastAt(luminance: number) {
+    const contrast = ratio(text, luminance)
+    // Division can put an exact match one floating-point step below the limit.
+    return Math.abs(contrast - minimum) <= minimum * Number.EPSILON ? minimum : contrast
+  }
   return [
-    { end: 'darkest 5%', contrast: ratio(text, p5), minimum },
-    { end: 'brightest 5%', contrast: ratio(text, p95), minimum },
+    { end: 'darkest 5%', contrast: contrastAt(p5), minimum },
+    { end: 'brightest 5%', contrast: contrastAt(p95), minimum },
   ] as const
 }
 

@@ -13,6 +13,11 @@ const pairs = [
 ] as const
 const colours = new Set(pairs.flat())
 const normalContrast = 4.5
+// Include the small text used for picture captions and quote attributions.
+const layoutSizes = new Map([
+  ['title', 'title'], ['section', 'heading'], ['content', 'body'],
+  ['picture', 'small'], ['quote', 'small'],
+])
 const fontPath = /^fonts\/[^/]+\.woff2$/i
 const picturePath = /\.(png|jpe?g|webp|svg)$/i
 const megabyte = 1_000_000
@@ -77,21 +82,22 @@ function checkFonts(fonts: Fields, files: ThemeFiles, errors: string[]) {
     const font = fonts[role]
     if (font === undefined) continue
     const label = `fonts.${role}`
-    if (!isObject(font) || typeof font.family !== 'string' || !font.family) {
-      errors.push(`${label}: missing font family`)
-      continue
-    }
-    const { family, file, licence, lineHeight } = font
+    const hasFields = isObject(font)
+    const family = hasFields && typeof font.family === 'string' ? font.family : undefined
+    if (!family) errors.push(`${label}: missing font family`)
+    if (!hasFields) continue
+    const { file, licence, lineHeight } = font
     if (family !== 'system' || file !== undefined) {
       if (checkReference(`${label}.file`, file, files, errors) && !fontPath.test(file)) {
         errors.push(`${label}.file: ${file} must be fonts/*.woff2`)
       }
     }
-    if (licence === 'OFL-1.1') checkReference(label, `fonts/${family}-OFL.txt`, files, errors)
+    if (family && licence === 'OFL-1.1') checkReference(label, `fonts/${family}-OFL.txt`, files, errors)
     if (family === 'system') continue
-    if (!isLicence(licence)) errors.push(`${label}: ${family} needs an SPDX licence identifier`)
+    const description = `${label}: ${family || 'font'}`
+    if (!isLicence(licence)) errors.push(`${description} needs an SPDX licence identifier`)
     if (lineHeight !== undefined && (typeof lineHeight !== 'number' || lineHeight < 0.8 || lineHeight > 2)) {
-      errors.push(`${label}: ${family} lineHeight must be between 0.8 and 2.0`)
+      errors.push(`${description} lineHeight must be between 0.8 and 2.0`)
     }
   }
 }
@@ -173,11 +179,12 @@ function checkPicture(label: string, name: string, path: string, context: Contex
   }
 }
 
-function checkLayouts(layouts: Fields, context: Context) {
+function checkLayouts(layouts: Fields, sizes: Fields, context: Omit<Context, 'required'>) {
   const { errors } = context
   for (const [name, layout] of Object.entries(layouts)) {
     const label = `layouts.${name}`
-    if (!['title', 'section', 'content', 'picture', 'quote'].includes(name)) {
+    const role = layoutSizes.get(name)
+    if (!role) {
       errors.push(`${label}: unknown layout`)
       continue
     }
@@ -194,7 +201,9 @@ function checkLayouts(layouts: Fields, context: Context) {
     if (layout.fit !== undefined && layout.fit !== 'contain' && layout.fit !== 'cover') {
       errors.push(`${label}.fit: expected contain or cover`)
     }
-    checkBackground(label, layout.background, context)
+    const points = sizes[role]
+    const required = typeof points === 'number' && points >= 24 ? 3 : normalContrast
+    checkBackground(label, layout.background, { ...context, required })
   }
 }
 
@@ -218,11 +227,8 @@ export function validateTheme(files: ThemeFiles, pictures: Pictures = {}): Resul
   if (isObject(theme.fonts)) checkFonts(theme.fonts, files, errors)
   else if (theme.fonts !== undefined) errors.push('theme.json: fonts must be an object')
   const text = checkSchemes(isObject(theme.schemes) ? theme.schemes : {}, errors)
-  // Format 1 does not bind sizes to layouts. Only relax contrast when all text is large.
   const sizes = isObject(theme.sizes) ? theme.sizes : {}
-  const points = ['title', 'heading', 'body', 'small'].map(key => sizes[key]).filter(size => typeof size === 'number')
-  const required = points.length && Math.min(...points) >= 24 ? 3 : normalContrast
-  if (isObject(theme.layouts)) checkLayouts(theme.layouts, { files, pictures, text, required, errors })
+  if (isObject(theme.layouts)) checkLayouts(theme.layouts, sizes, { files, pictures, text, errors })
   else if (theme.layouts !== undefined) errors.push('theme.json: layouts must be an object')
   return errors.length ? { ok: false, errors } : { ok: true }
 }
