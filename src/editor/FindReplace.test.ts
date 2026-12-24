@@ -1,7 +1,7 @@
 // @vitest-environment vue-client
 import { createRenderer, nextTick, reactive } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import type { TextMatch } from '../engine/index.ts'
+import type { Editor, TextMatch } from '../engine/index.ts'
 import FindReplace from './FindReplace.vue'
 
 const engine = vi.hoisted(() => ({
@@ -19,11 +19,19 @@ type Element = {
   [key: string]: unknown
 }
 
-function mount() {
+const design = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+
+function mount(realEditor?: Editor) {
   const state = reactive({ sceneVersion: 0, currentPageId: 'front' })
   const editor = { state, graph: {} }
-  engine.useEditor.mockReturnValue(editor)
-  engine.findTextMatches.mockImplementation((_, query) => query === 'cat' ? [first, second] : [])
+  engine.useEditor.mockReturnValue(realEditor ?? editor)
+  if (realEditor) {
+    engine.findTextMatches.mockImplementation(design.findTextMatches)
+    engine.replaceTextMatches.mockImplementation(design.replaceTextMatches)
+    engine.focusTextMatch.mockImplementation(design.focusTextMatch)
+  } else {
+    engine.findTextMatches.mockImplementation((_, query) => query === 'cat' ? [first, second] : [])
+  }
   const win = new EventTarget()
   const listen = vi.spyOn(win, 'addEventListener')
   vi.stubGlobal('window', win)
@@ -175,4 +183,44 @@ test('Replace targets the current match, Replace all reports skipped layers once
   await click('Replace all')
   expect(engine.replaceTextMatches).toHaveBeenCalledWith(editor, remaining, 'kitten', 'Replace all')
   expect(status.text).toBe('Replaced 1. 1 locked layer skipped.')
+})
+
+test('All pages finds and replaces on unopened pages of a reopened design', async () => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  graph.createNode('TEXT', page.id, { text: 'cat' })
+  graph.createNode('TEXT', graph.addPage('Back').id, { text: 'cat' })
+  await design.openFigBytes(editor, await design.serializeDocument(editor))
+  const back = editor.graph.getPages()[1]!
+  const { click, input, counter } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  expect(counter.text).toBe('1 of 1')
+  expect(editor.graph.getChildren(back.id)).toHaveLength(0)
+  await input(4, true)
+  expect(counter.text).toBe('1 of 2')
+  await input(1, 'dog')
+  await click('Replace all')
+  expect(editor.graph.getChildren(back.id)[0]?.text).toBe('dog')
+  editor.undoAction()
+  expect(editor.graph.getChildren(back.id)[0]?.text).toBe('cat')
+})
+
+test('Replace stays on the focused layer when Replace all adds earlier matches', async () => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const one = graph.createNode('TEXT', page.id, { text: 'cat' })
+  const two = graph.createNode('TEXT', page.id, { text: 'cat' })
+  const { click, input, counter } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  await click('Next')
+  await input(1, 'catcat')
+  await click('Replace all')
+  expect(counter.text).toBe('3 of 4')
+  expect(editor.state.selectedIds).toEqual(new Set([two.id]))
+  await input(1, 'dog')
+  await click('Replace')
+  expect(one.text).toBe('catcat')
+  expect(two.text).toBe('dogcat')
 })

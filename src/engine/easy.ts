@@ -23,7 +23,7 @@ import { pictureCovers } from './picture-cover.ts'
 export { localFonts } from './user-fonts.ts'
 export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
-export function isLocked(editor: Editor, id: string) {
+export function isLocked(editor: Pick<Editor, 'graph'>, id: string) {
   return Boolean(editor.graph.closest(id, node => node.locked))
 }
 

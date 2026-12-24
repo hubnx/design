@@ -112,6 +112,10 @@ vi.mock('../engine/index.ts', async () => ({
   CanvasSurface: 'canvas-surface',
 }))
 
+function isDownloadDialog(node: { tag?: string; [key: string]: unknown }) {
+  return node.tag === 'dialog' && node['aria-labelledby'] === 'download-title'
+}
+
 function mount(search: string) {
   let url = '/editor/' + search
   const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
@@ -360,7 +364,7 @@ test('opening Download ends a path in progress first, so its size and selection 
   expect(keepOpenPath).not.toHaveBeenCalled()
   click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
   await nextTick()
-  expect(findAll(root, node => node.tag === 'dialog')).toHaveLength(1)
+  expect(findAll(root, isDownloadDialog)).toHaveLength(1)
   expect(keepOpenPath).toHaveBeenCalledExactlyOnceWith(editor)
 })
 
@@ -374,7 +378,7 @@ test('the Download dialog says what stays out once the fonts are in that the des
   ready()
   click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
   await nextTick()
-  const dialog = () => textContent(findAll(root, node => node.tag === 'dialog')[0])
+  const dialog = () => textContent(findAll(root, isDownloadDialog)[0])
   expect(dialog()).not.toContain('left out')
   fonts.resolve()
   await vi.waitFor(() => expect(dialog()).toContain('left out'), { timeout: 10_000 })
@@ -405,7 +409,7 @@ test('Download waits for a design, and its dialog goes, with a file still being 
   vi.stubGlobal('document', { createElement })
   onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
   const button = findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!
-  const dialogs = () => findAll(root, node => node.tag === 'dialog')
+  const dialogs = () => findAll(root, isDownloadDialog)
   const pressShortcut = async () => {
     vi.mocked(useEditorKeyboard).mock.lastCall![0]!.shortcuts!.find(({ id }) => id === 'download')!.run({} as KeyboardEvent)
     await nextTick()

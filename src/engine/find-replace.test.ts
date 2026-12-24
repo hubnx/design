@@ -1,6 +1,11 @@
-import { createEditor } from '@open-pencil/core'
-import { expect, test, vi } from 'vitest'
-import { findTextMatches, focusTextMatch, replaceTextMatches } from './find-replace.ts'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { createDesignEditor, findTextMatches, focusTextMatch, replaceTextMatches } from './index.ts'
+
+function createEditor() {
+  const { editor } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  return editor
+}
 
 test('search visits text in page, tree and character order and can stay on one page', () => {
   const { graph, state } = createEditor()
@@ -101,4 +106,45 @@ test('focus switches to the matching page before selecting and zooming', async (
   })
   await focusTextMatch(editor, findTextMatches(editor.graph, 'cat')[0]!)
   expect(zoom).toHaveBeenCalledOnce()
+})
+
+test.each(['Replace', 'Replace all'])('%s protects locked copies when a main component synchronizes', async label => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const styleRuns = [{ start: 0, length: 3, style: { fontWeight: 700 } }]
+  const source = graph.createNode('TEXT', component.id, { text: 'cat', styleRuns })
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  graph.updateNode(instance.id, { locked: true })
+  const copy = graph.getChildren(instance.id)[0]!
+  await Promise.resolve()
+  const matches = findTextMatches(graph, 'cat')
+  const targets = label === 'Replace' ? matches.slice(0, 1) : matches
+  expect(replaceTextMatches(editor, targets, 'kitten', label)).toEqual({
+    replaced: 1, skippedLocked: label === 'Replace' ? 0 : 1,
+  })
+  await Promise.resolve()
+  expect(source.text).toBe('kitten')
+  expect(graph.getNode(copy.id)).toMatchObject({ text: 'cat', styleRuns })
+  editor.undoAction()
+  expect(graph.getNode(source.id)?.text).toBe('cat')
+  expect(graph.getNode(instance.id)?.instanceOverrides.descendants.size).toBe(0)
+  expect(editor.undo.canUndo).toBe(false)
+  editor.redoAction()
+  await Promise.resolve()
+  expect(graph.getNode(source.id)?.text).toBe('kitten')
+  expect(graph.getNode(copy.id)).toMatchObject({ text: 'cat', styleRuns })
+})
+
+test('returning to the current result supersedes a pending switch to another page', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const front = graph.createNode('TEXT', state.currentPageId, { text: 'cat' })
+  graph.createNode('TEXT', graph.addPage('Back').id, { text: 'cat' })
+  const matches = findTextMatches(graph, 'cat')
+  const next = focusTextMatch(editor, matches[1]!)
+  await focusTextMatch(editor, matches[0]!)
+  await next
+  expect(state.currentPageId).toBe(front.parentId)
+  expect(state.selectedIds).toEqual(new Set([front.id]))
 })

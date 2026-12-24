@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { findTextMatches, focusTextMatch, replaceTextMatches, useEditor } from '../engine/index.ts'
+import { findTextMatches, focusTextMatch, replaceTextMatches, useEditor, type TextMatch } from '../engine/index.ts'
 
 const editor = useEditor()
 const opener = useTemplateRef<HTMLButtonElement>('opener')
@@ -15,35 +15,69 @@ const allPages = ref(false)
 const index = ref(0)
 const status = ref('')
 
-const matches = computed(() => {
+const search = computed(() => {
   if (!open.value || !query.value) return []
   void editor.state.sceneVersion
-  return findTextMatches(editor.graph, query.value, {
-    pageId: allPages.value ? undefined : editor.state.currentPageId,
-    matchCase: matchCase.value, wholeWord: wholeWord.value,
-  })
+  try {
+    return findTextMatches(editor.graph, query.value, {
+      pageId: allPages.value ? undefined : editor.state.currentPageId,
+      matchCase: matchCase.value, wholeWord: wholeWord.value,
+    })
+  } catch {
+    console.error('design.find.search_failed')
+    return null
+  }
 })
+const matches = computed(() => search.value ?? [])
 const current = computed(() => matches.value[index.value])
 
-watch(matches, results => {
-  if (index.value >= results.length) index.value = 0
-})
+let focused: TextMatch | undefined
 watch([open, query, matchCase, wholeWord, allPages], () => {
   index.value = 0
   return navigate(0)
 })
+watch(matches, results => {
+  const anchor = focused
+  if (!anchor) return
+  const at = results.findIndex(match => match.nodeId === anchor.nodeId && match.start === anchor.start)
+  if (at >= 0) {
+    index.value = at
+    return
+  }
+  const layer = results.findIndex(match => match.nodeId === anchor.nodeId)
+  if (layer >= 0) index.value = layer
+  else if (index.value >= results.length) index.value = 0
+  return focusCurrent()
+})
+
+async function focusCurrent() {
+  const target = current.value
+  focused = target
+  try { await focusTextMatch(editor, target) }
+  catch {
+    if (target !== focused) return
+    console.error('design.find.focus_failed')
+    status.value = 'Couldn’t show that match.'
+  }
+}
 
 function navigate(step: number) {
   status.value = ''
   const count = matches.value.length
-  if (!count) return
-  index.value = (index.value + step + count) % count
-  return focusTextMatch(editor, matches.value[index.value]!)
+  index.value = count ? (index.value + step + count) % count : 0
+  return focusCurrent()
 }
 
 function replace(action: 'Replace' | 'Replace all') {
   const targets = action === 'Replace' ? [current.value!] : matches.value
-  const { replaced, skippedLocked } = replaceTextMatches(editor, targets, replacement.value, action)
+  let result
+  try { result = replaceTextMatches(editor, targets, replacement.value, action) }
+  catch {
+    console.error('design.find.replace_failed')
+    status.value = 'Couldn’t replace text. Try again.'
+    return
+  }
+  const { replaced, skippedLocked } = result
   if (action === 'Replace') {
     // A case change can leave a match inside the replacement. Advance past it.
     const target = targets[0]!
@@ -88,7 +122,10 @@ function keydown(event: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener?.('keydown', keydown, { capture: true }))
-onUnmounted(() => window.removeEventListener?.('keydown', keydown, { capture: true }))
+onUnmounted(() => {
+  if (focused) { focused = undefined; void focusTextMatch(editor) }
+  window.removeEventListener?.('keydown', keydown, { capture: true })
+})
 </script>
 
 <template>
@@ -110,7 +147,7 @@ onUnmounted(() => window.removeEventListener?.('keydown', keydown, { capture: tr
             @keydown.enter.prevent="navigate($event.shiftKey ? -1 : 1)">
         </label>
         <div class="row">
-          <output>{{ current ? `${index + 1} of ${matches.length}` : 'No matches' }}{{ current?.locked ? ' · Locked' : '' }}</output>
+          <output>{{ !search ? 'Couldn’t search all pages.' : current ? `${index + 1} of ${matches.length}` : 'No matches' }}{{ current?.locked ? ' · Locked' : '' }}</output>
           <button class="icon-button" aria-label="Previous" title="Previous (Shift+Enter)" :disabled="!current" @click="navigate(-1)">
             <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
           </button>
