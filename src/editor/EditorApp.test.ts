@@ -82,7 +82,8 @@ editor.state = reactive({
   hostRestrictions: { readOnly: false },
 })
 
-vi.mock('../engine/index.ts', () => ({
+vi.mock('../engine/index.ts', async () => ({
+  ...await import('../engine/missing-fonts.ts'),
   createDesignEditor: vi.fn(() => ({ editor, page: { id: 'page' }, graph: editor.graph })),
   provideEditor: vi.fn(),
   useEditor: vi.fn(() => editor),

@@ -38,7 +38,12 @@ function mount() {
   engine.useEditor.mockReturnValue(editor)
   const root: Node = { children: [] }
   const renderer = createRenderer<Node, Node>({
-    createElement: tag => ({ tag, children: [], showModal: vi.fn(), close: vi.fn(), focus: vi.fn() }),
+    createElement(tag) {
+      const node: Node = { tag, children: [], focus: vi.fn() }
+      node.showModal = vi.fn(() => { node.open = true })
+      node.close = vi.fn(() => { node.open = false })
+      return node
+    },
     createText: text => ({ text, children: [] }),
     createComment: () => ({ children: [] }),
     patchProp(node, key, _, value) { node[key] = value },
@@ -113,7 +118,7 @@ test('Replace uses the chosen font, clears the warning and tracks undo and redo'
   view.element('select').onChange!({ target: { value: 'DM Sans' } })
   await view.element('button', 'Replace').onClick!()
   await nextTick()
-  expect(engine.replaceMissingFont).toHaveBeenCalledWith(view.editor, missing.family, 'DM Sans')
+  expect(engine.replaceMissingFont).toHaveBeenCalledWith(view.editor, missing.family, 'DM Sans', expect.any(Function))
   expect(view.text()).toBe('')
   engine.findMissingFonts.mockResolvedValueOnce([missing])
   await view.history('undo')
@@ -132,7 +137,7 @@ test('Replace all sends each choice together and explains why locked layers rema
   view.element('select').onChange!({ target: { value: 'DM Sans' } })
   await view.element('button', 'Replace all').onClick!()
   await nextTick()
-  expect(engine.replaceAllMissingFonts).toHaveBeenCalledWith(view.editor, new Map([[missing.family, 'DM Sans'], [other.family, 'Inter']]))
+  expect(engine.replaceAllMissingFonts).toHaveBeenCalledWith(view.editor, new Map([[missing.family, 'DM Sans'], [other.family, 'Inter']]), expect.any(Function))
   expect(view.text()).toContain('Skipped 1 locked layer.')
   expect(view.text()).toContain(other.family)
   expect(view.text()).not.toContain(missing.family)
@@ -147,4 +152,51 @@ test('a slow scan cannot bring back warnings from the previous design', async ()
   first.resolve([missing])
   await pending
   expect(view.text()).toBe('')
+})
+
+test('a new design can replace immediately and a late answer cannot enable its busy controls', async () => {
+  const old = Promise.withResolvers<{ skippedLocked: number }>()
+  const fresh = Promise.withResolvers<{ skippedLocked: number }>()
+  engine.findMissingFonts.mockResolvedValue([missing])
+  engine.replaceMissingFont.mockImplementation((_, _family, choice) => choice === 'Inter' ? old.promise : fresh.promise)
+  const view = mount()
+  await view.open()
+  view.element('button', 'Choose replacement').onClick!()
+  const previous = view.element('button', 'Replace').onClick!()
+  await view.open()
+  expect(view.element('select').disabled).toBe(false)
+  view.element('button', 'Choose replacement').onClick!()
+  view.element('select').onChange!({ target: { value: 'DM Sans' } })
+  const current = view.element('button', 'Replace').onClick!()
+  old.resolve({ skippedLocked: 2 })
+  await previous
+  await nextTick()
+  expect(view.element('button', 'Replace all').disabled).toBe(true)
+  expect(view.text()).not.toContain('Skipped')
+  fresh.resolve({ skippedLocked: 1 })
+  await current
+  await nextTick()
+  expect(view.element('select').disabled).toBe(false)
+  expect(view.text()).toContain('Skipped 1 locked layer.')
+})
+
+test('closing the dialog dismisses a pending replacement', async () => {
+  const request = Promise.withResolvers<{ skippedLocked: number }>()
+  engine.findMissingFonts.mockResolvedValue([missing])
+  engine.replaceMissingFont.mockReturnValue(request.promise)
+  const view = mount()
+  await view.open()
+  view.element('button', 'Choose replacement').onClick!()
+  const pending = view.element('button', 'Replace').onClick!()
+  const wanted = engine.replaceMissingFont.mock.lastCall![3]
+  expect(wanted()).toBe(true)
+  view.element('button', 'Close').onClick!()
+  // A native dialog is closed before its queued close event runs.
+  expect(wanted()).toBe(false)
+  view.element('dialog').onClose!()
+  request.resolve({ skippedLocked: 2 })
+  await pending
+  await nextTick()
+  expect(view.text()).not.toContain('Skipped')
+  expect(view.element('select').disabled).toBe(false)
 })

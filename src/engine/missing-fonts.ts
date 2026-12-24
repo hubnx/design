@@ -1,12 +1,12 @@
-import type { Editor } from '@open-pencil/core'
+import { resizedPathTextGlyphs, type Editor } from '@open-pencil/core'
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
-import { computeAllLayouts } from '@open-pencil/core/layout'
-import { prepareGraphFonts } from '@open-pencil/core/text'
+import { fontManager, prepareGraphFonts, prepareTextFonts } from '@open-pencil/core/text'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { fontCatalogue } from './font-catalogue.ts'
+import { copySources, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
+import { isLocked, localFonts } from './easy.ts'
 
 export function availableFontFamilies() {
-  return ['Inter', ...Object.keys(fontCatalogue)].sort()
+  return localFonts.toSorted()
 }
 
 function documentPages(graph: SceneGraph) {
@@ -32,13 +32,13 @@ export async function findMissingFonts(graph: SceneGraph) {
   }))
 }
 
-export async function replaceMissingFont(editor: Editor, fromFamily: string, toFamily: string) {
-  return applyReplacements(editor, new Map([[fromFamily, toFamily]]), `Replace font ${fromFamily}`)
+export async function replaceMissingFont(editor: Editor, fromFamily: string, toFamily: string, wanted?: () => boolean) {
+  return applyReplacements(editor, new Map([[fromFamily, toFamily]]), `Replace font ${fromFamily}`, wanted)
 }
 
 // Replace all shares one history step and counts each layer once, even if it uses several families.
-export async function replaceAllMissingFonts(editor: Editor, replacements: ReadonlyMap<string, string>) {
-  return applyReplacements(editor, replacements, 'Replace all missing fonts')
+export async function replaceAllMissingFonts(editor: Editor, replacements: ReadonlyMap<string, string>, wanted?: () => boolean) {
+  return applyReplacements(editor, replacements, 'Replace all missing fonts', wanted)
 }
 
 // The old face name belongs to the old family. Let the weight and slant pick the new face.
@@ -58,30 +58,73 @@ function fontChanges(node: SceneNode, replacements: ReadonlyMap<string, string>)
   return changes
 }
 
-async function applyReplacements(editor: Editor, replacements: ReadonlyMap<string, string>, label: string) {
+function replaceOnPath(graph: SceneGraph, next: SceneNode, changes: Partial<SceneNode>) {
+  const { textPathBox: box, derivedTextGlyphs: glyphs } = next
+  // The engine shapes a whole path in one face. Keep the imported outlines for a run-only edit.
+  const reflowed = changes.fontFamily && box && glyphs ? resizedPathTextGlyphs(next, glyphs, box, box) : null
+  graph.updateNode(next.id, { ...changes, derivedTextGlyphs: reflowed ?? glyphs })
+  // Marking strokeGeometry edited would also discard the .fig vector blob that holds the path.
+  if (reflowed && next.strokeGeometry.length) {
+    graph.preserveSourceMetadataDuring(() => graph.updateNode(next.id, { strokeGeometry: [] }))
+  }
+}
+
+async function applyReplacements(editor: Editor, replacements: ReadonlyMap<string, string>, label: string, wanted?: () => boolean) {
   const { graph } = editor
-  const pages = documentPages(graph)
-  const changed: string[] = []
-  const touchedPages = new Set<string>()
-  let skippedLocked = 0
-  editor.recordEdit({ label, selection: 'restore' }, () => {
-    for (const page of pages) {
-      for (const { node } of graph.flattenTree(page.id)) {
-        if (node.type !== 'TEXT') continue
-        const changes = fontChanges(node, replacements)
-        if (!changes.fontFamily && !changes.styleRuns) continue
-        if (graph.closest(node.id, layer => layer.locked)) {
-          skippedLocked++
-          continue
-        }
-        graph.updateNode(node.id, changes)
-        changed.push(node.id)
-        touchedPages.add(page.id)
+  const edits = new Map<string, Partial<SceneNode>>()
+  const locked: SceneNode[] = []
+  const previews: SceneNode[] = []
+  editor.flushComponentSync()
+  for (const page of documentPages(graph)) {
+    for (const { node } of graph.flattenTree(page.id)) {
+      if (node.type !== 'TEXT') continue
+      const changes = fontChanges(node, replacements)
+      if (!changes.fontFamily && !changes.styleRuns) continue
+      if (isLocked(editor, node.id)) {
+        locked.push(node)
+        continue
       }
+      edits.set(node.id, changes)
+      previews.push({ ...node, ...changes })
+    }
+  }
+  const skippedLocked = locked.length
+  if (!edits.size) return { updatedNodes: 0, skippedLocked }
+
+  // Both path reflow and auto-sizing measure synchronously during the edit.
+  const version = editor.state.sceneVersion
+  const targets = new Set(replacements.values())
+  await prepareTextFonts(previews, {
+    async loadFont(family, style, characters) {
+      const loaded = await fontManager.loadFont(family, style, characters)
+      if (!loaded && targets.has(family)) throw new Error('Replacement font unavailable')
+      return loaded
+    },
+  })
+  if (editor.graph !== graph || wanted?.() === false) return { updatedNodes: 0, skippedLocked }
+  if (editor.state.sceneVersion !== version) throw new Error('The design changed while loading fonts')
+
+  function sourceEdit(node: SceneNode) {
+    for (const id of copySources(graph, node)) {
+      const change = edits.get(id)
+      if (change) return change
+    }
+  }
+
+  if (editor.state.editingTextId) editor.commitTextEdit()
+  editor.recordEdit({ label, selection: 'restore', ownStep: true }, () => {
+    // Sync runs after the edit and again on redo. Protect only fields the source would replace.
+    for (const node of locked) {
+      const change = sourceEdit(node)
+      if (change) recordInstanceOverride(graph, node.id, Object.keys(change))
+    }
+    for (const node of previews) {
+      const changes = edits.get(node.id)!
+      if (node.textPathData) replaceOnPath(graph, node, changes)
+      // A copy changing with its source must still follow future edits to that source.
+      else if (sourceEdit(node)) editor.updateTextEditNode(node.id, changes)
+      else editor.updateNode(node.id, changes)
     }
   })
-  await prepareGraphFonts(graph, changed)
-  for (const pageId of touchedPages) computeAllLayouts(graph, pageId)
-  editor.requestRender()
-  return { updatedNodes: changed.length, skippedLocked }
+  return { updatedNodes: edits.size, skippedLocked }
 }

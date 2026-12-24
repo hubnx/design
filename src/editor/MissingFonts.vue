@@ -21,14 +21,13 @@ let scan = 0
 let paintedFiles = userFontFamilies.value
 let paintedLocal = computerFontFamilies.value
 watch([() => editor.state.currentPageId, userFontFamilies, computerFontFamilies], ([page]) => {
-  if (page) void refresh()
+  if (page) void rescan()
 }, { immediate: true })
-const stopPage = editor.onEditorEvent('page:shown', () => refresh())
+const stopPage = editor.onEditorEvent('page:shown', rescan)
 onUnmounted(stopPage)
 
-async function refresh() {
+async function refresh(current = ++scan) {
   // Another open or history step can finish before this design's fonts load.
-  const current = ++scan
   error.value = ''
   try {
     const missing = await findMissingFonts(editor.graph)
@@ -45,43 +44,51 @@ async function refresh() {
     rows.value = missing.map(({ family, nodeIds }) => ({
       family, count: nodeIds.length, replacement: choices.get(family) ?? 'Inter',
     }))
-  } catch (cause) {
+  } catch {
     if (current !== scan) return
-    console.error('design.font.check_failed', cause)
+    console.error('design.font.check_failed')
     error.value = 'Couldn’t check the fonts.'
   }
 }
 
+function rescan() {
+  skipped.value = 0
+  busy.value = false
+  return refresh()
+}
+
 const stopGraph = editor.onEditorEvent('graph:replaced', () => {
   rows.value = []
-  skipped.value = 0
-  return refresh()
+  return rescan()
 })
 const stopHistory = editor.onEditorEvent('history:changed', change => {
-  if (change === 'undo' || change === 'redo') {
-    skipped.value = 0
-    return refresh()
-  }
+  if (change === 'undo' || change === 'redo') return rescan()
 })
-onUnmounted(() => { stopGraph(); stopHistory() })
+onUnmounted(() => { scan++; stopGraph(); stopHistory() })
+
+function closed() {
+  if (busy.value) void rescan()
+  opener.value?.focus()
+}
 
 async function replace(row?: Row) {
   const current = ++scan
+  const wanted = () => current === scan && !!dialog.value?.open
   busy.value = true
   error.value = ''
   try {
     const result = row
-      ? await replaceMissingFont(editor, row.family, row.replacement)
-      : await replaceAllMissingFonts(editor, new Map(rows.value.map(item => [item.family, item.replacement])))
+      ? await replaceMissingFont(editor, row.family, row.replacement, wanted)
+      : await replaceAllMissingFonts(editor, new Map(rows.value.map(item => [item.family, item.replacement])), wanted)
     if (current !== scan) return
     skipped.value = result.skippedLocked
-    await refresh()
-  } catch (cause) {
+    await refresh(current)
+  } catch {
     if (current !== scan) return
-    console.error('design.font.replace_failed', cause)
+    console.error('design.font.replace_failed')
     error.value = 'Couldn’t replace the font. Try again.'
   } finally {
-    busy.value = false
+    if (current === scan) busy.value = false
   }
 }
 </script>
@@ -97,7 +104,7 @@ async function replace(row?: Row) {
       <FontFileButton compact />
       <button ref="opener" class="button-secondary" aria-haspopup="dialog" @click="dialog?.showModal()">Choose replacement</button>
     </div>
-    <dialog ref="dialog" role="dialog" aria-labelledby="fonts-title" @close="opener?.focus()">
+    <dialog ref="dialog" role="dialog" aria-labelledby="fonts-title" @close="closed">
       <div class="heading">
         <h2 id="fonts-title">Replace missing fonts</h2>
         <button class="button-quiet" @click="dialog?.close()">Close</button>
@@ -118,7 +125,7 @@ async function replace(row?: Row) {
     </dialog>
   </template>
   <div v-else-if="error" class="shell-alert" role="alert">
-    {{ error }} <button class="button-secondary" @click="refresh">Retry</button>
+    {{ error }} <button class="button-secondary" @click="refresh()">Retry</button>
   </div>
 </template>
 
