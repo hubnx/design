@@ -32,8 +32,16 @@ export function triggerBrowserDownload(data: Uint8Array | string, mimeType: stri
 }
 
 export const qualityRange = { min: 60, max: 100 }
+export const sizeLimits = [
+  { label: 'No limit', bytes: 0 },
+  { label: '200 KB', bytes: 200_000 },
+  { label: '500 KB', bytes: 500_000 },
+  { label: '1 MB', bytes: 1_000_000 },
+  { label: '2 MB', bytes: 2_000_000 },
+  { label: '5 MB', bytes: 5_000_000 },
+]
 const prefsKey = 'hubnx-design:download-prefs'
-interface DownloadPrefs { format: DownloadFormat; quality: number }
+interface DownloadPrefs { format: DownloadFormat; quality: number; limit: number }
 
 // The dialog unmounts on close. Only successful downloads write preferences for the next visit.
 let session: { prefs: DownloadPrefs; scope: 'page' | 'selection'; scale: number; transparent: boolean }
@@ -48,17 +56,18 @@ export function loadDownloadPrefs(): DownloadPrefs {
     const saved = JSON.parse(localStorage.getItem(prefsKey) ?? 'null')
     if (saved && Object.keys(formats).includes(saved.format) && Number.isInteger(saved.quality)
         && saved.quality >= qualityRange.min && saved.quality <= qualityRange.max) {
-      return { format: saved.format, quality: saved.quality }
+      const limit = sizeLimits.find(option => option.bytes === saved.limit)?.bytes ?? 0
+      return { format: saved.format, quality: saved.quality, limit }
     }
   } catch (error) {
     console.warn('design.download.prefs.read_failed', error)
   }
-  return { format: 'png', quality: 90 }
+  return { format: 'png', quality: 90, limit: 0 }
 }
 
-export function saveDownloadPrefs({ format, quality }: DownloadPrefs) {
+export function saveDownloadPrefs({ format, quality, limit }: DownloadPrefs) {
   try {
-    localStorage.setItem(prefsKey, JSON.stringify({ format, quality }))
+    localStorage.setItem(prefsKey, JSON.stringify({ format, quality, limit }))
   } catch (error) {
     console.warn('design.download.prefs.write_failed', error)
   }

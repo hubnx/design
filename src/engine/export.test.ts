@@ -196,6 +196,60 @@ test('JPG paints white behind rounded corners and leaves the live frame alone', 
   expect(frame.fills[0].visible).toBe(false)
 })
 
+function mockExportSize(bytesPerQualityPoint: number) {
+  return vi.spyOn(IORegistry.prototype, 'exportContent').mockImplementation(async (format, _, settings) => ({
+    format, extension: format, mimeType: `image/${format}`,
+    data: new Uint8Array((settings as { quality: number }).quality * bytesPerQualityPoint),
+  }))
+}
+
+test.each([
+  { format: 'jpg', maxBytes: 50_000, bytes: 50_000,
+    warnings: ['Quality lowered from 90% to 50% to fit under 50 KB.'] },
+  { format: 'jpg', maxBytes: 100_000, bytes: 90_000, warnings: [] },
+  { format: 'jpg', maxBytes: 20_000, bytes: 30_000,
+    warnings: ['Couldn’t get this under 20 KB at this size (the smallest is 30 KB). Try a smaller scale.'] },
+  { format: 'webp', maxBytes: 72_000, bytes: 72_000,
+    warnings: ['Quality lowered from 90% to 72% to fit under 72 KB.'] },
+  { format: 'png', maxBytes: 50_000, bytes: 90_000, warnings: [] },
+] as const)('$format with a $maxBytes byte limit returns $bytes bytes within the export budget', async ({
+  format, maxBytes, bytes, warnings,
+}) => {
+  const { editor } = design()
+  const encode = mockExportSize(1000)
+  const result = await exportDesign(editor, { format, scope: 'page', scale: 2, quality: 90, maxBytes })
+  expect(result.data).toHaveLength(bytes)
+  expect(result.warnings).toEqual(warnings)
+  expect(encode.mock.calls.length).toBeLessThanOrEqual(7)
+  if (!warnings.length) expect(encode).toHaveBeenCalledOnce()
+  const [, original, settings] = encode.mock.calls[0]
+  expect(settings).toEqual({ format: format.toUpperCase(), scale: 2, quality: 90 })
+  for (const [, request, retry] of encode.mock.calls.slice(1)) {
+    expect(request).toBe(original)
+    expect(retry).toMatchObject({ format: format.toUpperCase(), scale: 2 })
+  }
+})
+
+test.each(['jpg', 'webp'] as const)('%s keeps 99% when only 100% exceeds 500 KB', async format => {
+  const { editor } = design()
+  const encode = mockExportSize(5_050)
+  const result = await exportDesign(editor, { format, scope: 'page', quality: 100, maxBytes: 500_000 })
+  expect(result.data).toHaveLength(499_950)
+  expect(result.warnings).toEqual(['Quality lowered from 100% to 99% to fit under 500 KB.'])
+  expect(encode.mock.calls.length).toBeLessThanOrEqual(8)
+})
+
+test('even from 100% an impossible WebP limit returns quality 30 within six retries', async () => {
+  const { editor } = design()
+  const encode = mockExportSize(40_000)
+  const result = await exportDesign(editor, { format: 'webp', scope: 'page', quality: 100, maxBytes: 1_000_000 })
+  expect(result.data).toHaveLength(1_200_000)
+  expect(result.warnings).toEqual([
+    'Couldn’t get this under 1 MB at this size (the smallest is 1.2 MB). Try a smaller scale.',
+  ])
+  expect(encode.mock.calls.length).toBeLessThanOrEqual(7)
+})
+
 test('selection dimensions and WebP pixels use the same scale, falling back to the current page', async () => {
   const { editor, child } = design()
   expect(downloadDimensions(editor, 'selection', 2)).toEqual({ width: 400, height: 200 })

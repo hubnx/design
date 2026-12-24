@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, toRefs, useTemplateRef } from 'vue'
 import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor, waitForFonts } from '../engine/index.ts'
-import { buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, triggerBrowserDownload } from './download.ts'
+import {
+  buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, sizeLimits, triggerBrowserDownload,
+} from './download.ts'
 
 defineEmits<{ close: [] }>()
 const editor = useEditor()
@@ -26,13 +28,14 @@ const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(edi
 const busy = ref(false)
 const error = ref(unfinished)
 const warnings = ref<string[]>([])
+const hasQuality = computed(() => prefs.value.format === 'jpg' || prefs.value.format === 'webp')
 const size = computed(() => {
   void editor.state.sceneVersion
   return measured.value ? downloadDimensions(editor, scope.value, scale.value, { format: prefs.value.format, transparent: transparent.value }) : null
 })
 
 async function download() {
-  const { format, quality } = prefs.value
+  const { format, quality, limit } = prefs.value
   const fileName = buildDownloadFileName(editor.state.documentName, format, scale.value)
   busy.value = true
   error.value = ''
@@ -40,6 +43,7 @@ async function download() {
   try {
     const result = await exportDesign(editor, {
       format, quality, fileName, scope: scope.value, scale: scale.value, transparent: transparent.value,
+      maxBytes: hasQuality.value && limit ? limit : undefined,
     })
     if (!dialog.value?.open) return
     triggerBrowserDownload(result.data, result.mimeType, fileName)
@@ -84,9 +88,19 @@ async function download() {
               <input v-model="scale" type="radio" name="scale" :value="factor"> {{ factor }}×
             </label>
           </div>
-          <label v-if="prefs.format !== 'png'">Quality · {{ prefs.quality }}%
-            <input v-model.number="prefs.quality" type="range" v-bind="qualityRange">
-          </label>
+          <template v-if="hasQuality">
+            <label>Quality · {{ prefs.quality }}%
+              <input v-model.number="prefs.quality" type="range" v-bind="qualityRange">
+            </label>
+            <div class="limit">
+              <label>File size limit
+                <select v-model="prefs.limit" aria-describedby="limit-hint">
+                  <option v-for="option in sizeLimits" :key="option.bytes" :value="option.bytes">{{ option.label }}</option>
+                </select>
+              </label>
+              <span id="limit-hint">Lowers quality as far as needed. PNG is always full quality.</span>
+            </div>
+          </template>
         </template>
       </fieldset>
       <div v-if="error" role="alert">
@@ -115,7 +129,8 @@ dialog::backdrop { background: #0006; }
 h2 { margin: 0; font-size: var(--text-heading-dialog); font-weight: var(--weight-semibold); }
 .heading { display: flex; align-items: center; justify-content: space-between; }
 form, fieldset { display: grid; gap: var(--space-4); padding: 0; margin: var(--space-2) 0 0; border: 0; min-width: 0; }
-label { display: grid; gap: var(--space-1); }
+label, .limit { display: grid; gap: var(--space-1); }
+#limit-hint { color: var(--muted); }
 select, button, .choices, .check, input[type=range] { min-height: var(--height-control); }
 select, .heading button, .choices { color: inherit; font: inherit; border: 0; background: var(--surface-2); border-radius: var(--radius); }
 select, button { padding: 0 var(--space-4); }

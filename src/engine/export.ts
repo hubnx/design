@@ -18,6 +18,7 @@ export interface DesignExportOptions {
   scope: 'page' | 'selection' | 'document'
   scale?: number
   quality?: number
+  maxBytes?: number
   transparent?: boolean
   fileName?: string
 }
@@ -146,7 +147,7 @@ function cutTo(svg: string, viewBox: number[]) {
 }
 
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
-  const { format, scale = 1, quality } = options
+  const { format, scale = 1, quality, maxBytes } = options
   // A path or words in progress show on the canvas, so a file without them isn't the design.
   try { keepOpenPath(editor); keepOpenText(editor) } catch (error) {
     console.error('design.export.path_failed', format, error)
@@ -158,15 +159,18 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
     const shapes = format === 'svg' && request.target.scope === 'selection' ? await drawAlikeEverywhere(request.graph, request.target.nodeIds) : null
     if (format === 'pdf') await sizePDFsForPaper()
     let settings: unknown
-    if (isRaster(format)) settings = { format: format.toUpperCase(), scale, quality }
+    const raster = isRaster(format) ? { format: format.toUpperCase(), scale } : undefined
     if (format === 'svg') settings = { xmlDeclaration: true, colorSpace: 'srgb' }
     if (format === 'fig') settings = { renderThumbnail: true, documentName: editor.state.documentName }
 
     // Start with clean pictures. Passing the renderer keeps raster export from laying out
     // a partial selection again without its unselected siblings.
-    const write = () => isRaster(format) || format === 'fig'
-      ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, settings, { renderer, canvasKit }))
-      : io.exportContent(format, request, settings)
+    function write(quality?: number) {
+      const args = raster ? { ...raster, quality } : settings
+      return raster || format === 'fig'
+        ? withHeadlessExport((renderer, canvasKit) => io.exportContent(format, request, args, { renderer, canvasKit }))
+        : io.exportContent(format, request, args)
+    }
     // The small preview in a .fig can show a picture that Undo brought back only while the file was written, and nothing in
     // the file would tell. So a design changed meanwhile is written again, without the renderer: given one, the engine
     // draws a preview whatever the settings say.
@@ -177,9 +181,42 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
       const file = await write().finally(stop)
       return still ? file : io.exportContent(format, request, { documentName: editor.state.documentName })
     }
-    const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, writeFig, true) : write())
-    const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
-    return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
+    async function encode(quality?: number) {
+      const { data, mimeType, extension, warnings } = await (format === 'fig' ? withoutUnusedPictures(request.graph, writeFig, true) : write(quality))
+      const content = shapes?.viewBox ? cutTo(data as string, shapes.viewBox) : data
+      return { data: content, mimeType, extension, warnings: [...warnings?.map(warning => warning.message) ?? [], ...shapes?.warnings ?? []] }
+    }
+
+    let result = await encode(quality)
+    if (!maxBytes || (format !== 'jpg' && format !== 'webp') || result.data.length <= maxBytes) return result
+
+    const chosen = quality ?? 90
+    const minimum = 30
+    let low = minimum
+    let high = chosen - 1
+    let bestQuality = chosen
+    // From 100%, the 70 lower qualities can take seven retries to distinguish.
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2)
+      const candidate = await encode(middle)
+      if (candidate.data.length <= maxBytes) {
+        result = candidate
+        bestQuality = middle
+        low = middle + 1
+      } else {
+        if (middle === minimum) result = candidate
+        high = middle - 1
+      }
+    }
+
+    function size(bytes: number) {
+      const kilobytes = Math.ceil(bytes / 1000)
+      return kilobytes >= 1000 ? `${kilobytes / 1000} MB` : `${kilobytes} KB`
+    }
+    result.warnings.push(result.data.length > maxBytes
+      ? `Couldn’t get this under ${size(maxBytes)} at this size (the smallest is ${size(result.data.length)}). Try a smaller scale.`
+      : `Quality lowered from ${chosen}% to ${bestQuality}% to fit under ${size(maxBytes)}.`)
+    return result
   } catch (error) {
     console.error('design.export.failed', format, error)
     if (error instanceof MissingPicture) throw error
