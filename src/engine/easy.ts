@@ -226,7 +226,7 @@ const paintedApart = ({ text, styleRuns }: SceneNode) =>
 
 // Fills paint first to last: only those from the topmost covering one up can be seen, and none of the layer's where the
 // parts of a drawing, or all the characters of a text, carry their own.
-function seenFills(graph: SceneGraph, node: SceneNode, fills = node.fills) {
+export function seenFills(graph: SceneGraph, node: SceneNode, fills = node.fills) {
   if (node.vectorNetwork?.regions.some(region => region.fills || region.fillStyleId)) return []
   if (fills === node.fills && paintedApart(node)) return []
   const shown = fills.filter(paintShows)

@@ -84,15 +84,15 @@ test('opacity and colour alpha are composited before measuring, with no guesses 
   const { graph, page } = createDesignEditor()
   const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
   for (const fill of [solid(0, 0.5), solid(0, 1, 0.5)]) {
-    graph.createNode('TEXT', paper.id, { fills: [solid(255, 0), fill] })
+    graph.createNode('TEXT', paper.id, { text: 'Hi', fills: [solid(255, 0), fill] })
   }
-  graph.createNode('TEXT', paper.id, { opacity: 0.5, fills: [solid(0)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hi', opacity: 0.5, fills: [solid(0)] })
   for (const fill of [image, { ...solid(255), type: 'GRADIENT_LINEAR' as const }]) {
     const cover = graph.createNode('FRAME', paper.id, { fills: [fill] })
-    graph.createNode('TEXT', cover.id, { fills: [solid(153)] })
+    graph.createNode('TEXT', cover.id, { text: 'Hi', fills: [solid(153)] })
   }
-  graph.createNode('TEXT', page.id, { fills: [solid(153)] })
-  graph.createNode('TEXT', paper.id, { visible: false, fills: [solid(153)] })
+  graph.createNode('TEXT', page.id, { text: 'Hi', fills: [solid(153)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hi', visible: false, fills: [solid(153)] })
   const { contrast } = auditDesign(graph, page.id)
   expect(contrast).toHaveLength(3)
   for (const issue of contrast) expect(issue.ratio).toBeCloseTo(3.98, 2)
@@ -103,9 +103,72 @@ test('the nearest background can be translucent only when the colour behind it i
   const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
   for (const parent of [page, paper]) {
     const shade = graph.createNode('FRAME', parent.id, { fills: [solid(0, 0.5)] })
-    graph.createNode('TEXT', shade.id, { fills: [solid(255)] })
+    graph.createNode('TEXT', shade.id, { text: 'Hi', fills: [solid(255)] })
   }
   const { contrast } = auditDesign(graph, page.id)
   expect(contrast).toHaveLength(1)
   expect(contrast[0]!.ratio).toBeCloseTo(3.98, 2)
+})
+
+test.each([image, { ...solid(255), type: 'GRADIENT_LINEAR' as const }])(
+  'only text overlapping a previously painted $type loses its known background', fill => {
+    const { graph, page } = createDesignEditor()
+    const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)], width: 500 })
+    const label = { text: 'Hi', fills: [solid(153)] }
+    const before = graph.createNode('TEXT', paper.id, label)
+    graph.createNode('RECTANGLE', paper.id, { fills: [fill], width: 100 })
+    graph.createNode('TEXT', paper.id, { ...label, x: 90 })
+    graph.createNode('RECTANGLE', paper.id, { x: 100, fills: [fill], visible: false })
+    const group = graph.createNode('GROUP', paper.id, { x: 50 })
+    graph.createNode('TEXT', group.id, { ...label, x: 5 })
+    const beside = graph.createNode('TEXT', group.id, { ...label, x: 50 })
+    expect(auditDesign(graph, page.id).contrast.map(row => row.nodeId)).toEqual([before.id, beside.id])
+  })
+
+test('group opacity applies to both the lettering and its local background', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  const group = graph.createNode('GROUP', paper.id, { opacity: 0.5 })
+  graph.createNode('TEXT', group.id, { text: 'Black', fills: [solid(0)] })
+  const dark = graph.createNode('FRAME', group.id, { fills: [solid(0)] })
+  graph.createNode('TEXT', dark.id, { text: 'White', fills: [solid(255)] })
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast).toHaveLength(2)
+  for (const row of contrast) expect(row.ratio).toBeCloseTo(3.98, 2)
+})
+
+test('solid background fills are composited in paint order', () => {
+  const { graph, page } = createDesignEditor()
+  for (const fills of [[solid(255), solid(255)], [solid(0), solid(255, 0.5)]]) {
+    const frame = graph.createNode('FRAME', page.id, { fills })
+    graph.createNode('TEXT', frame.id, { text: 'White', fills: [solid(255)] })
+  }
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast).toHaveLength(2)
+  expect(contrast[0]!.ratio).toBe(1)
+  expect(contrast[1]!.ratio).toBeCloseTo(3.98, 2)
+})
+
+test('text that draws no glyphs has no contrast issue', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  for (const text of ['', '  \n']) graph.createNode('TEXT', paper.id, { text, fills: [solid(153)] })
+  expect(auditDesign(graph, page.id).contrast).toEqual([])
+})
+
+test('an opaque solid hides an earlier image from both checks', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [image, solid(255)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hi', fills: [solid(153)] })
+  const { pictures, contrast } = auditDesign(graph, page.id)
+  expect(pictures).toEqual([])
+  expect(contrast).toHaveLength(1)
+})
+
+test('a picture deleted before its description arrives leaves no edit', () => {
+  const { graph, page, editor } = createDesignEditor()
+  const layer = graph.createNode('RECTANGLE', page.id, { fills: [image] })
+  graph.deleteNode(layer.id)
+  setAltText(editor, layer.id, { text: 'A duck' })
+  expect(editor.undo.canUndo).toBe(false)
 })

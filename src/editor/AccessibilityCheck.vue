@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { ALT_TEXT_MAX_LENGTH, auditDesign, setAltText, useEditor } from '../engine/index.ts'
+import { computed, nextTick, onUnmounted, onUpdated, shallowRef, useTemplateRef, watch } from 'vue'
+import { ALT_TEXT_MAX_LENGTH, auditDesign, setAltText, useEditor, type SceneNode } from '../engine/index.ts'
 
 const editor = useEditor()
 const opener = useTemplateRef<HTMLButtonElement>('opener')
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
-const visible = ref(false)
+const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
+const props = defineProps<{ disabled?: boolean }>()
+const visible = defineModel<boolean>('visible', { default: false })
 const issues = shallowRef<ReturnType<typeof auditDesign>>({ pictures: [], contrast: [] })
-const count = computed(() => issues.value.pictures.length + issues.value.contrast.length)
-const lengths = ref<Record<string, number>>({})
+const editing = shallowRef<{ node: SceneNode; text: string; key: string }>()
+const missing = computed(() => issues.value.pictures.length - (editing.value?.text.trim() ? 1 : 0))
+const count = computed(() => missing.value + issues.value.contrast.length)
+let auditedGraph: typeof editor.graph
 let pageId: string
 let stopWatching: (() => void) | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const summary = computed(() => {
-  const pictures = issues.value.pictures.length
+  const pictures = missing.value
   const texts = issues.value.contrast.length
   const parts = []
   if (pictures) parts.push(pictures === 1 ? '1 picture needs a description' : `${pictures} pictures need a description`)
@@ -25,7 +29,10 @@ const summary = computed(() => {
 function refresh() {
   clearTimeout(timer)
   pageId = editor.state.currentPageId
-  issues.value = auditDesign(editor.graph, pageId)
+  auditedGraph = editor.graph
+  const active = editing.value?.node
+  issues.value = auditDesign(auditedGraph, pageId, active)
+  if (active && !issues.value.pictures.some(row => row.nodeId === active.id)) editing.value = undefined
 }
 
 async function open() {
@@ -36,9 +43,15 @@ async function open() {
   })
   visible.value = true
   await nextTick()
-  dialog.value!.showModal()
+  dialog.value?.showModal()
 }
 
+onUpdated(() => {
+  if (dialog.value?.open && !dialog.value.matches(':focus-within')) closeButton.value?.focus()
+})
+
+watch(() => props.disabled, disabled => { if (disabled) dialog.value?.close() })
+onUnmounted(editor.onEditorEvent('graph:replaced', () => dialog.value?.close()))
 onUnmounted(() => {
   stopWatching?.()
   clearTimeout(timer)
@@ -46,15 +59,27 @@ onUnmounted(() => {
 
 function close() {
   visible.value = false
-  lengths.value = {}
+  finish()
   opener.value!.focus()
 }
 
-function describe(id: string, description: { text?: string; decorative?: boolean }) {
-  if (!description.decorative && !description.text?.trim()) return
-  setAltText(editor, id, description)
+function finish() {
+  if (editing.value?.text.trim()) removePicture(editing.value.node.id)
+  editing.value = undefined
+}
+
+function removePicture(id: string) {
   issues.value = { ...issues.value, pictures: issues.value.pictures.filter(row => row.nodeId !== id) }
-  delete lengths.value[id]
+}
+
+function describe(id: string, description: { text: string } | { decorative: true }) {
+  if (props.disabled || editor.graph !== auditedGraph) return
+  const key = editing.value?.key ?? crypto.randomUUID()
+  const node = setAltText(editor, id, description, key)
+  if (!node) return
+  // Keep the field mounted across refreshes, but count and save the change immediately.
+  if ('text' in description) editing.value = { node, key, text: description.text }
+  else removePicture(id)
 }
 
 function displayRatio(ratio: number, required: number) {
@@ -65,15 +90,18 @@ function displayRatio(ratio: number, required: number) {
 }
 
 async function show(id: string) {
+  const node = auditedGraph.getNode(id)
+  if (editor.graph !== auditedGraph || !node) return
   dialog.value!.close()
   if (pageId !== editor.state.currentPageId) await editor.switchPage(pageId)
+  if (editor.graph.getNode(id) !== node) return
   editor.select([id])
   editor.zoomToSelection()
 }
 </script>
 
 <template>
-  <button ref="opener" type="button" class="icon-button audit" aria-label="Accessibility check"
+  <button ref="opener" :disabled="disabled" type="button" class="icon-button audit" aria-label="Accessibility check"
     :aria-description="count ? summary : undefined" title="Accessibility check" aria-haspopup="dialog" @click="open">
     <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24">
       <circle cx="16" cy="4" r="1"/><path d="m18 19 1-7-6 1M5 8l3-3 5.5 3-2.36 3.5m-6.9 3a5 5 0 0 0 6.88 6M13.76 17.5a5 5 0 0 0-6.88-6"/>
@@ -84,7 +112,7 @@ async function show(id: string) {
   <dialog v-if="visible" ref="dialog" role="dialog" aria-labelledby="audit-title" aria-describedby="audit-summary" @close="close">
     <header>
       <h2 id="audit-title">Accessibility check</h2>
-      <button type="button" class="button-quiet" autofocus @click="dialog?.close()">Close</button>
+      <button ref="closeButton" type="button" class="button-quiet" autofocus @click="dialog?.close()">Close</button>
     </header>
     <p id="audit-summary" role="status" :class="count ? 'warning' : 'success'">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24">
@@ -106,16 +134,16 @@ async function show(id: string) {
           </div>
           <label class="description">Description
             <input type="text" :aria-label="'Description for ' + nodeName" :maxlength="ALT_TEXT_MAX_LENGTH"
-              @input="lengths[nodeId] = ($event.target as HTMLInputElement).value.length"
-              @keydown.enter="!$event.isComposing && ($event.target as HTMLInputElement).blur()"
-              @change="describe(nodeId, { text: ($event.target as HTMLInputElement).value })">
+              :value="editing?.node.id === nodeId ? editing.text : ''"
+              @input="describe(nodeId, { text: ($event.target as HTMLInputElement).value })"
+              @keydown.enter="!$event.isComposing && closeButton?.focus()" @blur="finish">
           </label>
           <div class="row">
             <label class="check">
               <input type="checkbox" :aria-label="'Decorative, ' + nodeName" @change="describe(nodeId, { decorative: true })">
               Decorative
             </label>
-            <output>{{ lengths[nodeId] ?? 0 }} / {{ ALT_TEXT_MAX_LENGTH }}</output>
+            <output>{{ editing?.node.id === nodeId ? editing.text.length : 0 }} / {{ ALT_TEXT_MAX_LENGTH }}</output>
           </div>
         </li>
       </ul>

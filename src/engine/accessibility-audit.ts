@@ -1,6 +1,10 @@
 import type { Editor } from '@open-pencil/core'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { paintShows } from '@open-pencil/scene-graph/paints'
+import { compositeOver, contrastRatio } from '@open-pencil/scene-graph/color'
+import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
+import { intersectVisualBounds, transformedRectBounds, type VisualBounds } from '@open-pencil/scene-graph/geometry'
+import { paintOrder } from '@open-pencil/scene-graph/layout'
+import { seenFills } from './easy.ts'
 import { DESIGN_PLUGIN_ID } from './templates.ts'
 
 export const ALT_TEXT_MAX_LENGTH = 250
@@ -12,74 +16,79 @@ export function getAltText(node: SceneNode) {
   return { text: read(TEXT_KEY)?.trim() ?? '', decorative: read(DECORATIVE_KEY) === '1' }
 }
 
-export function setAltText(editor: Editor, nodeId: string, description: { text?: string; decorative?: boolean }) {
-  const node = editor.graph.getNode(nodeId)!
+export function setAltText(editor: Editor, nodeId: string, description: { text?: string; decorative?: boolean }, coalesceKey?: string) {
+  const node = editor.graph.getNode(nodeId)
+  if (!node) return
   const pluginData = node.pluginData.filter(({ pluginId, key }) =>
     pluginId !== DESIGN_PLUGIN_ID || (key !== TEXT_KEY && key !== DECORATIVE_KEY))
   const text = description.text?.trim().slice(0, ALT_TEXT_MAX_LENGTH)
   if (text) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: TEXT_KEY, value: text })
   if (description.decorative) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: DECORATIVE_KEY, value: '1' })
   const label = 'Update alt text'
-  editor.recordEdit({ label, selection: 'restore' }, () => editor.updateNodeWithUndo(nodeId, { pluginData }, label))
+  editor.recordEdit({ label, selection: 'restore', coalesceKey }, () => editor.updateNodeWithUndo(nodeId, { pluginData }, label))
+  return node
 }
 
-type RGB = Pick<Fill['color'], 'r' | 'g' | 'b'>
+type Color = Fill['color']
 
-function relativeLuminance({ r, g, b }: RGB) {
-  const linear = (c: number) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-}
-
-export function contrastRatio(foreground: RGB, background: RGB) {
-  const first = relativeLuminance(foreground)
-  const second = relativeLuminance(background)
-  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
-}
-
-function composite(fill: Fill, background: RGB, opacity = 1) {
-  const alpha = fill.opacity * fill.color.a * opacity
-  const mix = (key: keyof RGB) => alpha * fill.color[key] + (1 - alpha) * background[key]
-  return { r: mix('r'), g: mix('g'), b: mix('b') }
-}
-
-function childBackground(fills: Fill[], behind?: RGB): RGB | undefined {
-  // Empty groups inherit the background. Pictures, gradients and layered paints obscure it.
-  const [fill] = fills
-  if (!fill) return behind
-  if (fills.length > 1 || fill.type !== 'SOLID') return
-  if (fill.opacity * fill.color.a === 1) return fill.color
-  if (behind) return composite(fill, behind)
+function painted(fills: Fill[], color?: Color) {
+  let opaque = false
+  for (const fill of fills) {
+    if (fill.type !== 'SOLID' || (fill.blendMode && fill.blendMode !== 'NORMAL')) return { varied: true }
+    const alpha = fill.opacity * fill.color.a
+    if (alpha === 1) {
+      color = fill.color
+      opaque = true
+    } else if (color) color = compositeOver(fill.color, color, alpha)
+  }
+  return { color, opaque }
 }
 
 type PictureIssue = { nodeId: string; nodeName: string }
 type ContrastIssue = PictureIssue & { ratio: number; required: number }
 
-export function auditDesign(graph: SceneGraph, pageId: string) {
+export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNode) {
   const pictures: PictureIssue[] = []
   const contrast: ContrastIssue[] = []
 
-  function visit(node: SceneNode, background?: RGB) {
-    if (!node.visible || !node.opacity) return
-    const fills = node.fills.filter(paintShows)
+  const obstacles: VisualBounds[] = []
+  const bounds = (node: SceneNode) => transformedRectBounds(getWorldMatrix(node, graph),
+    { x: 0, y: 0, width: node.width, height: node.height })
+
+  const unchanged = (color: Color): Color | undefined => color
+  function visit(node: SceneNode | undefined, background?: Color, display = unchanged, start = 0) {
+    if (!node?.visible || !node.opacity) return
+    const fills = seenFills(graph, node)
     if (fills.some(fill => fill.type === 'IMAGE')) {
       const { text, decorative } = getAltText(node)
-      if (!text && !decorative) pictures.push({ nodeId: node.id, nodeName: node.name })
+      if ((!text && !decorative) || node === editing) pictures.push({ nodeId: node.id, nodeName: node.name })
     }
-    if (node.type === 'TEXT' && background) {
-      const solid = fills.find(fill => fill.type === 'SOLID')
-      if (solid) {
-        const ratio = contrastRatio(composite(solid, background, node.opacity), background)
+    // A translucent group fades the finished result, including its own background.
+    const throughLayer = node.opacity === 1 ? display : (color: Color) =>
+      background && display(compositeOver(color, background, node.opacity))
+    const { color, opaque, varied } = painted(fills, background)
+    if (node.type === 'TEXT' && node.text.trim() && fills.length && color && background) {
+      if (start < obstacles.length) {
+        const box = bounds(node)
+        for (let i = start; i < obstacles.length; i++) if (intersectVisualBounds(obstacles[i]!, box)) return
+      }
+      const foreground = throughLayer(color)
+      const behind = display(background)
+      if (foreground && behind) {
+        const ratio = contrastRatio(foreground, behind)
         const large = node.fontSize >= 24 || (node.fontSize >= 18.67 && node.fontWeight >= 700)
         const required = large ? 3 : 4.5
         if (ratio < required) contrast.push({ nodeId: node.id, nodeName: node.name, ratio, required })
       }
     }
 
+    // Earlier pictures and gradients can lie behind later siblings, even inside a group.
+    if (varied) obstacles.push(bounds(node))
     if (!node.childIds.length) return
-    const behindChildren = childBackground(fills, background)
-    for (const child of graph.getChildren(node.id)) visit(child, behindChildren)
+    if (throughLayer === unchanged && opaque) start = obstacles.length
+    for (const id of paintOrder(node)) visit(graph.getNode(id), color, throughLayer, start)
   }
 
-  visit(graph.getNode(pageId)!)
+  visit(graph.getNode(pageId))
   return { pictures, contrast }
 }

@@ -43,6 +43,7 @@ const layout = computed(() => [view.width, view.height, view.panel, view.isFolde
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
+const auditOpen = ref(false)
 const downloadOpen = ref(false)
 const fontsOpen = ref(false)
 const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
@@ -243,7 +244,7 @@ async function openTemplate(id: string) {
         </span>
       </div>
       <div class="toolbar-group toolbar-actions">
-        <AccessibilityCheck />
+        <AccessibilityCheck v-model:visible="auditOpen" :disabled="!editable" />
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
       </div>
@@ -271,7 +272,7 @@ async function openTemplate(id: string) {
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen || fontsOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>

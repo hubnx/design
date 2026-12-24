@@ -1,7 +1,8 @@
 // @vitest-environment vue-client
-import { createRenderer, h, nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor, getAltText, provideEditor } from '../engine/index.ts'
+import { createDesignEditor, getAltText, openFigBytes, provideEditor, serializeDocument } from '../engine/index.ts'
+import { mountComponent, findAll, textContent as content } from '../../tests/helpers/mount-component.ts'
 import AccessibilityCheck from './AccessibilityCheck.vue'
 
 type Node = {
@@ -9,6 +10,8 @@ type Node = {
   text?: string
   children: Node[]
   parent?: Node
+  focus: () => void
+  onBlur?: () => void
   onClick?: () => Promise<void>
   onClose?: () => void
   onInput?: (event: { target: { value: string } }) => void
@@ -16,62 +19,42 @@ type Node = {
   [key: string]: unknown
 }
 
-function content(node: Node): string {
-  return (node.text ?? '') + node.children.map(content).join('')
-}
-
-function nodes(node: Node): Node[] {
-  return [node, ...node.children.flatMap(nodes)]
-}
-
 function mount() {
   vi.useFakeTimers()
   const { editor, graph, page } = createDesignEditor()
   const white = { type: 'SOLID' as const, color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }
-  const frame = graph.createNode('FRAME', page.id, { fills: [white] })
-  const photo = graph.createNode('RECTANGLE', frame.id, { name: 'Pond', fills: [{ ...white, type: 'IMAGE' }] })
+  const frame = graph.createNode('FRAME', page.id, { width: 300, fills: [white] })
+  const photo = graph.createNode('RECTANGLE', frame.id, { x: 200, name: 'Pond', fills: [{ ...white, type: 'IMAGE' }] })
   const heading = graph.createNode('TEXT', frame.id, { name: 'Caption', text: 'Sunrise', fontSize: 16,
     fills: [{ ...white, color: { r: 0.6, g: 0.6, b: 0.6, a: 1 } }] })
-  const read = vi.spyOn(graph, 'getChildren')
-  const root: Node = { children: [] }
-  const renderer = createRenderer<Node, Node>({
-    createElement: tag => ({ tag, children: [], focus: vi.fn(), showModal: vi.fn(), close(this: Node) { this.onClose!() } }),
-    patchProp(el, key, _, val) { el[key] = val },
-    setElementText(el, text) { el.text = text },
-    createText: text => ({ text, children: [] }),
-    createComment: () => ({ children: [] }),
-    setText(node, text) { node.text = text },
-    insert(child, parent, anchor) {
-      const index = anchor ? parent.children.indexOf(anchor) : -1
-      if (index >= 0) parent.children.splice(index, 0, child)
-      else parent.children.push(child)
-      child.parent = parent
-    },
-    remove(child) {
-      const siblings = child.parent!.children
-      siblings.splice(siblings.indexOf(child), 1)
-    },
-    parentNode: node => node.parent ?? null,
-    nextSibling(node) {
-      const siblings = node.parent!.children
-      return siblings[siblings.indexOf(node) + 1] ?? null
-    },
-  })
-  const app = renderer.createApp({ setup() {
+  const read = vi.spyOn(graph, 'getNode')
+  const { root, app } = mountComponent({ setup() {
     provideEditor(editor)
     return () => h(AccessibilityCheck)
   } })
-  app.mount(root)
+  let active: Node | undefined
+  function find(tag: string, label?: string) {
+    const found = findAll(root, node => node.tag === tag && (!label || node['aria-label'] === label))[0] as Node
+    if (found && !vi.isMockFunction(found.focus)) found.focus = vi.fn(() => { active = found })
+    return found
+  }
   onTestFinished(() => {
     app.unmount()
     editor.dispose()
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
-  const find = (tag: string, label?: string) => nodes(root).find(node =>
-    node.tag === tag && (!label || node['aria-label'] === label))!
   const opener = find('button', 'Accessibility check')
-  return { editor, graph, page, photo, heading, read, find, opener, open: () => opener.onClick!() }
+  async function open() {
+    await opener.onClick!()
+    const dialog = find('dialog')
+    dialog.close = () => dialog.onClose!()
+    dialog.matches = (selector: string) => selector === ':focus-within' && findAll(dialog, node => node === active).length > 0
+    const close = findAll(dialog, node => node.autofocus != null)[0] as Node
+    close.focus = vi.fn(() => { active = close })
+    close.focus()
+  }
+  return { editor, graph, page, photo, heading, read, find, opener, open, active: () => active }
 }
 
 test('the badge starts only on opening and refreshes a second after the last change, even when closed', async () => {
@@ -81,7 +64,7 @@ test('the badge starts only on opening and refreshes a second after the last cha
   expect(read).not.toHaveBeenCalled()
   expect(content(opener)).toBe('')
   await open()
-  expect(find('dialog').showModal).toHaveBeenCalledOnce()
+  expect(find('dialog').open).toBe(true)
   expect(content(opener)).toBe('2')
   find('dialog').onClose!()
   await nextTick()
@@ -110,11 +93,10 @@ test('the dialog lists both issues, counts typing live and resolves a complete d
   const field = find('input', 'Description for Pond')
   expect(field.maxlength).toBe(250)
   field.onInput!({ target: { value: 'A' } })
-  const event = { target: { value: 'A duck' } }
-  field.onInput!(event)
+  field.onInput!({ target: { value: 'A duck' } })
   await nextTick()
   expect(content(find('output'))).toBe('6 / 250')
-  field.onChange!(event)
+  field.onBlur?.()
   await nextTick()
   expect(getAltText(photo).text).toBe('A duck')
   expect(content(dialog)).not.toContain('Pond')
@@ -123,7 +105,7 @@ test('the dialog lists both issues, counts typing live and resolves a complete d
   await vi.advanceTimersByTimeAsync(1000)
   expect(content(dialog)).toContain('Pond')
   expect(editor.undo.canUndo).toBe(false)
-  const checkbox = nodes(dialog).find(node => node.type === 'checkbox')!
+  const checkbox = find('input', 'Decorative, Pond')
   checkbox.onChange!({ target: { value: 'on' } })
   await nextTick()
   expect(getAltText(photo).decorative).toBe(true)
@@ -149,4 +131,58 @@ test('Show switches back to the audited page before selecting and zooming to the
   expect([...editor.state.selectedIds]).toEqual([heading.id])
   expect(zoom).toHaveBeenCalledOnce()
   expect(find('dialog')).toBeUndefined()
+})
+
+test('typing resolves the issue and survives a save before blur, even across an audit refresh', async () => {
+  const { editor, photo, open, find, opener, active } = mount()
+  await open()
+  const field = find('input', 'Description for Pond')
+  field.focus()
+  field.onInput!({ target: { value: 'A duck' } })
+  await nextTick()
+  expect.soft(content(opener)).toBe('1')
+  expect.soft(content(find('dialog'))).not.toContain('needs a description')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(find('input', 'Description for Pond') === field).toBe(true)
+  expect(active() === field).toBe(true)
+  expect.soft(field.value).toBe('A duck')
+  const target = createDesignEditor().editor
+  onTestFinished(() => target.dispose())
+  await openFigBytes(target, await serializeDocument(editor))
+  const saved = target.graph.getChildren(target.state.currentPageId)[0]!
+  expect(getAltText(target.graph.getChildren(saved.id).find(layer => layer.name === 'Pond')!).text).toBe('A duck')
+  field.onInput!({ target: { value: ' ' } })
+  await nextTick()
+  expect(content(opener)).toBe('2')
+  expect(getAltText(photo).text).toBe('')
+})
+
+test.each(['decorative', 'refresh'])('focus stays inside the dialog when a row goes away on %s', async reason => {
+  const { graph, photo, open, find, active } = mount()
+  await open()
+  const close = active()
+  const checkbox = find('input', 'Decorative, Pond')
+  checkbox.focus()
+  if (reason === 'decorative') checkbox.onChange!({ target: { value: 'on' } })
+  else graph.deleteNode(photo.id)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(find('input', 'Decorative, Pond')).toBeUndefined()
+  expect(active() === close).toBe(true)
+})
+
+test.each(['missing', 'reused'])('a stale picture control cannot edit a replacement document with a %s ID', async kind => {
+  const { editor, photo, open, find } = mount()
+  await open()
+  const checkbox = find('input', 'Decorative, Pond')
+  const field = find('input', 'Description for Pond')
+  const other = createDesignEditor()
+  onTestFinished(() => other.editor.dispose())
+  const replacement = kind === 'reused'
+    ? other.graph.createNodeWithId(photo.id, 'RECTANGLE', other.page.id, { fills: photo.fills })
+    : undefined
+  editor.replaceGraph(other.graph)
+  field.onInput!({ target: { value: 'Stale' } })
+  checkbox.onChange!({ target: { value: 'on' } })
+  if (replacement) expect(getAltText(replacement)).toEqual({ text: '', decorative: false })
+  expect(editor.undo.canUndo).toBe(false)
 })
