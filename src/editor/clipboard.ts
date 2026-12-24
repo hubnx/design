@@ -2,6 +2,7 @@
 import { CannotAddFiles, createLayerClipboard, type Taken } from '../engine/clipboard.ts'
 import type { Editor } from '../engine/index.ts'
 import { classifyOpenFile } from '../open-formats.ts'
+import { inField } from './focus.ts'
 
 interface ClipboardOptions {
   /** Whether the design takes changes now: a dialog, or a design still loading, keeps it as it is. */
@@ -11,8 +12,6 @@ interface ClipboardOptions {
   tell: (message: string) => void
 }
 
-/** Where the browser's own copying and pasting goes on: fields, and the hidden one the canvas is typed through. */
-const inField = ({ target }: Event) => Boolean((target as Element | null)?.closest?.('input, textarea, select, [contenteditable]'))
 const holds = ({ dataTransfer }: DragEvent, type: string) => Boolean(dataTransfer?.types.includes(type))
 /** What the browser would leave the design to show, wherever it lands on this page: a file, or a link outside a field. */
 const leadsAway = (event: DragEvent) => holds(event, 'Files') || !inField(event) && holds(event, 'text/uri-list')

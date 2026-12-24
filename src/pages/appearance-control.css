@@ -1,0 +1,120 @@
+footer:has(.appearance-trigger) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-4);
+  padding-bottom: var(--space-4);
+}
+footer:has(.appearance-trigger)::before {
+  content: '';
+  width: 100%;
+  border-top: var(--stroke-width) solid var(--line);
+}
+footer:has(.appearance-trigger) nav { border: 0; padding: 0; }
+
+.appearance-trigger, .appearance-panel .popup-close {
+  border: 0;
+  border-radius: var(--radius);
+  min-height: var(--touch-min);
+  padding: 0 var(--space-4);
+  font: var(--weight-medium) var(--text-control)/var(--line-height-ui) var(--font-ui);
+  color: var(--ink);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+@media (scripting: none) {
+  .appearance-trigger { display: none; }
+}
+
+.appearance-dialog {
+  box-sizing: border-box;
+  width: min(var(--width-dialog-max), 100% - 2 * var(--gutter-dialog));
+  padding: 0;
+  border: var(--stroke-width) solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--page);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.appearance-dialog .appearance-panel { padding: var(--space-4); }
+.appearance-panel {
+  display: grid;
+  gap: var(--space-4);
+  font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui);
+}
+.appearance-panel .popup-head { display: flex; align-items: center; justify-content: space-between; }
+.appearance-panel h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--text-heading-dialog)/var(--line-height-heading) var(--font-ui);
+}
+.appearance-panel .popup-close {
+  width: var(--touch-min);
+  padding: 0;
+  background: var(--page);
+  font-size: var(--text-heading-page);
+}
+.appearance-panel fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.appearance-panel legend { padding: 0; margin-bottom: var(--space-2); font-weight: var(--weight-semibold); }
+.appearance-panel fieldset div {
+  display: flex;
+  flex-wrap: wrap;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+}
+.appearance-panel label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--height-control);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.appearance-panel fieldset label {
+  flex: 1 1 var(--width-card-min);
+  justify-content: center;
+  text-align: center;
+  font-variant-numeric: var(--font-numeric);
+}
+.appearance-panel input { margin: 0; width: var(--icon-row); height: var(--icon-row); cursor: pointer; }
+.appearance-panel input[type=checkbox] {
+  appearance: none;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  display: grid;
+  place-content: center;
+  border: var(--stroke-width) solid var(--edge);
+  border-radius: var(--space-1);
+  background: var(--page);
+  font: var(--weight-bold) var(--text-control)/1 var(--font-ui);
+}
+.appearance-panel input[type=checkbox]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.appearance-panel input[type=checkbox]:checked::before { content: '✓' / ''; }
+.appearance-panel input[type=radio] { position: absolute; opacity: 0; }
+.appearance-panel fieldset label:has(:checked)::before { content: '✓' / ''; }
+.appearance-panel :where(fieldset) label:has(:checked) {
+  background: var(--selected);
+  color: var(--accent);
+  outline: var(--selected-outline-width) solid var(--accent);
+  outline-offset: calc(-1 * var(--selected-outline-width));
+}
+:is(.appearance-trigger, .appearance-panel button, .appearance-panel label):hover {
+  box-shadow: inset 0 0 0 var(--stroke-width) var(--muted);
+}
+:is(.appearance-trigger, .appearance-panel button, .appearance-panel label):active {
+  box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink);
+}
+.appearance-panel input:focus-visible { outline: none; }
+.appearance-panel label:has(:focus-visible) {
+  z-index: 1;
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: var(--focus-ring-offset);
+}
+@media (any-pointer: coarse) {
+  .appearance-panel label { min-height: var(--touch-min); }
+}

@@ -1,6 +1,9 @@
 // The keyboard's way between the canvas and the settings of what is selected there: Tab steps through the layers.
 import type { Editor } from '../engine/index.ts'
 
+/** Fields keep their own keys and clipboard, including the hidden field the canvas is typed through. */
+export const inField = ({ target }: Event) => Boolean((target as Element | null)?.closest?.('input, textarea, select, [contenteditable]'))
+
 export function focusCanvas(editor: Editor) {
   // While text is typed on the canvas, the engine reads the keys through a field of its own.
   const typing = editor.state.editingTextId && document.querySelector<HTMLElement>('[data-canvas-text-input]')
