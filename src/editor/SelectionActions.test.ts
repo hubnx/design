@@ -1,7 +1,8 @@
 // @vitest-environment vue-client
-// Rule: SelectionActions shows layer actions only for an active non-text-editing selection, respects self and
-// ancestor locks, turns verified deletes into a focused one-step Undo notice cleared on document replacement,
-// drops stale errors on any selection or lock change, and names Retry with the action and affected layer.
+// Rule: SelectionActions shows layer actions only for an active non-text-editing selection, commits pending
+// edits before acting, respects locks and protected instance scopes, turns verified deletes (including deck
+// slides) into a focused one-step Undo notice cleared on document replacement, drops stale errors on any
+// selection or lock change, and names Retry with the action and affected layer.
 import { createRenderer, h, nextTick } from 'vue'
 import { afterEach, expect, test, vi } from 'vitest'
 import { click, findAll, textContent } from '../../tests/helpers/mount-component.ts'
@@ -264,6 +265,16 @@ test('Delete on a protected instance child never shows a false deletion notice o
   const undoButton = findAll(root, (n) => n.tag === 'button' && textContent(n).trim() === 'Undo')[0]!
   expect(undoButton.focus).toHaveBeenCalledTimes(1)
 
+  click(undoButton)
+  await nextTick()
+
+  expect(graph.getNode(title.id)?.name).toBe('Edited Title')
+  expect(graph.getNode(protectedChild.id)).toBeDefined()
+  expect([...editor.state.selectedIds].sort()).toEqual([title.id, protectedChild.id].sort())
+  expect(findAll(root, (n) => n.role === 'status')).toHaveLength(0)
+  const restoredDelete = findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Delete 2 layers')[0]!
+  expect(restoredDelete.focus).toHaveBeenCalledTimes(1)
+
   cleanup()
 })
 
@@ -430,6 +441,145 @@ test('opening another document clears the previous file’s deletion notice even
 
   expect(findAll(root, (n) => n.role === 'status')).toHaveLength(0)
   expect(findAll(root, (n) => n.role === 'group')).toHaveLength(0)
+
+  cleanup()
+})
+
+function drawFivePointVector(editor: ReturnType<typeof createDesignEditor>['editor']) {
+  editor.setTool('PEN')
+  for (let at = 0; at < 5; at++) editor.penAddVertex(at * 30 + 10, (at % 2) * 40 + 10)
+  editor.penCommit(false)
+  editor.setTool('SELECT')
+  return editor.getSelectedNode()!
+}
+
+test('Delete commits pending vector vertex edits so Undo restores the edited path', async () => {
+  const { root, editor, graph, cleanup } = mountActions()
+  const vector = drawFivePointVector(editor)
+  editor.enterNodeEditMode(vector.id)
+  editor.nodeEditSelectVertex(0, false)
+  editor.nodeEditDeleteSelected()
+  await nextTick()
+
+  expect(editor.state.nodeEditState?.vertices).toHaveLength(4)
+  expect(graph.getNode(vector.id)?.vectorNetwork?.vertices).toHaveLength(5)
+
+  const deleteButton = findAll(root, (n) => n.tag === 'button' && String(n['aria-label']).startsWith('Delete '))[0]!
+  click(deleteButton)
+  await nextTick()
+
+  expect(graph.getNode(vector.id)).toBeUndefined()
+  expect(editor.state.nodeEditState).toBeNull()
+  const undoButton = findAll(root, (n) => n.tag === 'button' && textContent(n).trim() === 'Undo')[0]!
+
+  click(undoButton)
+  await nextTick()
+
+  expect(graph.getNode(vector.id)?.vectorNetwork?.vertices).toHaveLength(4)
+  expect(editor.state.nodeEditState).toBeNull()
+
+  cleanup()
+})
+
+test('Duplicate commits pending vector vertex edits so the copy matches and undoing Duplicate keeps the edit', async () => {
+  const { root, editor, graph, cleanup } = mountActions()
+  const vector = drawFivePointVector(editor)
+  editor.enterNodeEditMode(vector.id)
+  editor.nodeEditSelectVertex(0, false)
+  editor.nodeEditDeleteSelected()
+  await nextTick()
+
+  expect(editor.state.nodeEditState?.vertices).toHaveLength(4)
+  expect(graph.getNode(vector.id)?.vectorNetwork?.vertices).toHaveLength(5)
+
+  const duplicateButton = findAll(root, (n) => n.tag === 'button' && String(n['aria-label']).startsWith('Duplicate '))[0]!
+  click(duplicateButton)
+  await nextTick()
+
+  expect(editor.state.nodeEditState).toBeNull()
+  const copy = editor.getSelectedNode()!
+  expect(copy.id).not.toBe(vector.id)
+  expect(copy.vectorNetwork?.vertices).toHaveLength(4)
+  expect(graph.getNode(vector.id)?.vectorNetwork?.vertices).toHaveLength(4)
+
+  editor.undoAction()
+  await nextTick()
+
+  expect(graph.getNode(copy.id)).toBeUndefined()
+  expect(graph.getNode(vector.id)?.vectorNetwork?.vertices).toHaveLength(4)
+
+  cleanup()
+})
+
+test('deleting a slide from a multi-slide deck still shows a focused Undo notice that restores it', async () => {
+  const { root, editor, graph, cleanup } = mountActions()
+  const firstSlide = editor.addSlide()!
+  const secondSlide = editor.addSlide()!
+  const thirdSlide = editor.addSlide()!
+  editor.select([firstSlide])
+  await nextTick()
+
+  const deleteButton = findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Delete 1')[0]!
+  click(deleteButton)
+  await nextTick()
+
+  expect(graph.getNode(firstSlide)).toBeUndefined()
+  expect([...editor.state.selectedIds]).toEqual([secondSlide])
+  expect(textContent(findAll(root, (n) => n.role === 'status')[0])).toBe('Deleted 1')
+  const undoButton = findAll(root, (n) => n.tag === 'button' && textContent(n).trim() === 'Undo')[0]!
+  expect(undoButton['aria-label']).toBe('Undo delete 1')
+  expect(undoButton.focus).toHaveBeenCalledTimes(1)
+
+  click(undoButton)
+  await nextTick()
+
+  expect(graph.getNode(firstSlide)).toBeDefined()
+  expect([...editor.state.selectedIds]).toEqual([firstSlide])
+  expect(findAll(root, (n) => n.role === 'status')).toHaveLength(0)
+
+  // Deleting again and selecting another slide clears the notice.
+  click(findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Delete 1')[0]!)
+  await nextTick()
+  expect(textContent(findAll(root, (n) => n.role === 'status')[0])).toBe('Deleted 1')
+
+  editor.select([thirdSlide])
+  await nextTick()
+  expect(findAll(root, (n) => n.role === 'status')).toHaveLength(0)
+
+  cleanup()
+})
+
+test('Duplicate is disabled for protected instance children alone or mixed with ordinary layers, but enabled for the instance itself', async () => {
+  const { root, editor, graph, page, cleanup } = mountActions()
+  const component = graph.createNode('COMPONENT', page.id, { name: 'Card', width: 200, height: 100 })
+  graph.createNode('TEXT', component.id, { name: 'Label', text: 'Buy', width: 80, height: 24 })
+  const instance = graph.createInstance(component.id, page.id)!
+  const protectedChild = graph.getChildren(instance.id)[0]!
+  const ordinary = graph.createNode('RECTANGLE', page.id, { name: 'Badge', width: 60, height: 30 })
+
+  editor.select([protectedChild.id])
+  await nextTick()
+  let duplicateButton = findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Duplicate Label')[0]!
+  expect(Boolean(duplicateButton.disabled)).toBe(true)
+  expect(duplicateButton['aria-description']).toBe('Can’t duplicate inside an instance')
+
+  editor.select([ordinary.id, protectedChild.id])
+  await nextTick()
+  duplicateButton = findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Duplicate 2 layers')[0]!
+  const deleteButton = findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Delete 2 layers')[0]!
+  expect(Boolean(duplicateButton.disabled)).toBe(true)
+  expect(duplicateButton['aria-description']).toBe('Can’t duplicate inside an instance')
+  expect(Boolean(deleteButton.disabled)).toBe(false)
+
+  editor.select([instance.id])
+  await nextTick()
+  duplicateButton = findAll(root, (n) => n.tag === 'button' && String(n['aria-label']).startsWith('Duplicate '))[0]!
+  expect(Boolean(duplicateButton.disabled)).toBe(false)
+
+  editor.select([instance.id, ordinary.id])
+  await nextTick()
+  duplicateButton = findAll(root, (n) => n.tag === 'button' && n['aria-label'] === 'Duplicate 2 layers')[0]!
+  expect(Boolean(duplicateButton.disabled)).toBe(false)
 
   cleanup()
 })

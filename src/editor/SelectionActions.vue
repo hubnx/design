@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { useEditor, useSelectionState } from '../engine/index.ts'
+import { endEdits, useEditor, useSelectionState } from '../engine/index.ts'
 import { isLocked } from '../engine/easy.ts'
 
 const editor = useEditor()
@@ -17,7 +17,7 @@ const actionError = ref<{ label: string; spoken: string; fn: () => void; returnF
 
 // Check selectedCount first in every computed so empty-selection test fakes need no extra editor methods.
 const showActions = computed(() => selectedCount.value > 0 && !editor.state.editingTextId)
-const showDeleted = computed(() => selectedCount.value === 0 && deletedName.value !== null)
+const showDeleted = computed(() => deletedName.value !== null && !editor.state.editingTextId)
 const isSingle = computed(() => selectedCount.value === 1)
 const targetName = computed(() =>
   selectedCount.value === 1 ? (selectedNode.value?.name || 'layer') : `${selectedCount.value} layers`,
@@ -39,6 +39,21 @@ const lockReason = computed(() => {
   if (groupLocked.value) return 'Locked by its group'
   return isSingle.value ? 'Unlock layer first' : 'Selection includes a locked layer'
 })
+// OpenPencil declines duplicating a selection when any top-level layer sits inside a locked instance scope.
+const duplicateBlocked = computed(() => {
+  if (selectedCount.value === 0 || anyLocked.value || typeof editor.acceptsChildren !== 'function') return false
+  void editor.state.sceneVersion
+  const selected = editor.state.selectedIds
+  for (const id of selected) {
+    const node = editor.graph.getNode(id)
+    if (!node || (node.parentId && selected.has(node.parentId))) continue
+    if (!editor.acceptsChildren(node.parentId ?? editor.state.currentPageId)) return true
+  }
+  return false
+})
+const duplicateReason = computed(() =>
+  lockReason.value ?? (duplicateBlocked.value ? 'Can’t duplicate inside an instance' : undefined),
+)
 
 const selectionKey = computed(() => JSON.stringify([...editor.state.selectedIds].sort()))
 
@@ -47,7 +62,7 @@ function clearDeleted() {
   deletedName.value = null
 }
 
-watch([selectionKey, anyLocked, groupLocked, () => editor.state.editingTextId], () => {
+watch([selectionKey, anyLocked, groupLocked, duplicateBlocked, () => editor.state.editingTextId], () => {
   if (editor.state.selectedIds.size > 0) clearDeleted()
   actionError.value = null
 }, { flush: 'sync' })
@@ -90,20 +105,35 @@ function retry() {
 
 function duplicate() {
   run('duplicate', `duplicate ${targetName.value}`, () => {
+    endEdits(editor)
     editor.duplicateSelected()
     duplicateButton.value?.focus()
   })
 }
 
-function bringForward() { run('bring forward', `bring ${targetName.value} forward`, () => editor.bringForward(), () => forwardButton.value) }
-function sendBackward() { run('send backward', `send ${targetName.value} backward`, () => editor.sendBackward(), () => backwardButton.value) }
+function bringForward() {
+  run('bring forward', `bring ${targetName.value} forward`, () => {
+    endEdits(editor)
+    editor.bringForward()
+  }, () => forwardButton.value)
+}
+function sendBackward() {
+  run('send backward', `send ${targetName.value} backward`, () => {
+    endEdits(editor)
+    editor.sendBackward()
+  }, () => backwardButton.value)
+}
 function toggleLock() {
   const action = selfLocked.value ? 'unlock' : 'lock'
-  run(action, `${action} ${targetName.value}`, () => editor.toggleLock(), () => lockButton.value)
+  run(action, `${action} ${targetName.value}`, () => {
+    endEdits(editor)
+    editor.toggleLock()
+  }, () => lockButton.value)
 }
 
 function remove() {
   run('delete', `delete ${targetName.value}`, () => {
+    endEdits(editor)
     // Capture ids and names before deleteSelected removes them, then verify the engine recorded a delete.
     const before = [...editor.state.selectedIds].map((id) => ({ id, name: editor.graph.getNode(id)?.name || 'layer' }))
     const undoBefore = editor.undo.peekUndo()
@@ -113,10 +143,10 @@ function remove() {
       const node = editor.graph.getNode(id)
       return !node || node.deletedFrom.length > 0
     })
-    if (step === undoBefore || removed.length === 0 || editor.state.selectedIds.size > 0) return
+    if (step === undoBefore || removed.length === 0) return
     deletedStep = step
     deletedName.value = removed.length === 1 ? removed[0]!.name : `${removed.length} layers`
-    // Move focus to Undo before the Delete button unmounts so focus never drops to document.body.
+    // Move focus to Undo so it never drops to document.body when Delete unmounts.
     void nextTick(() => { if (showDeleted.value) undoButton.value?.focus() })
   })
 }
@@ -138,8 +168,8 @@ function undoDelete() {
 <template>
   <div v-if="showActions || showDeleted" class="selection-actions" role="group" aria-label="Layer actions">
     <template v-if="showActions">
-      <button ref="duplicateButton" type="button" class="button-secondary" :disabled="anyLocked"
-        :aria-label="`Duplicate ${targetName}`" :aria-description="lockReason" @click="duplicate">
+      <button ref="duplicateButton" type="button" class="button-secondary" :disabled="anyLocked || duplicateBlocked"
+        :aria-label="`Duplicate ${targetName}`" :aria-description="duplicateReason" @click="duplicate">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
         <span>Duplicate</span>
       </button>
@@ -167,7 +197,7 @@ function undoDelete() {
       </button>
       <span v-if="groupLocked" class="selection-hint">Locked by its group</span>
     </template>
-    <template v-else-if="showDeleted">
+    <template v-if="showDeleted">
       <span role="status">Deleted {{ deletedName }}</span>
       <button ref="undoButton" type="button" class="button-quiet" :aria-label="`Undo delete ${deletedName}`" @click="undoDelete">Undo</button>
     </template>
