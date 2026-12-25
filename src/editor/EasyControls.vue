@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, editField, isLocked, startText, type FieldInput } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
@@ -93,6 +93,7 @@ function editText(id: string) { runBarAction({ action: 'edit', id }) }
 defineExpose({ editText, addText })
 
 // Save can happen before blur. Publish each input but undo the whole visit to a field.
+const panelId = useId()
 let fieldSession = 0
 function enterField() {
   fieldSession++
@@ -126,7 +127,7 @@ function runBarAction(request: BarAction) {
       } else {
         // Only the canvas editor checks for the outlines it needs to redraw a path.
         if (node.textPathData || node.text === request.text || hidden(node.id)) return
-        editField(editor, node, request, `text-field-${fieldSession}`)
+        editField(editor, node, request, `text-field-${panelId}-${fieldSession}`)
       }
     }
   } catch (error) {

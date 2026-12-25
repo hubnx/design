@@ -1212,33 +1212,101 @@ test('a panel edit in an imported file unbinds only the words in the same Undo s
   expect(layer).toMatchObject({ text: 'Market', boundVariables: { fontSize: original.fontSize } })
 })
 
+async function componentPanel() {
+  const { editor, page, root, button } = await mountWithText()
+  const { graph } = editor
+  const card = graph.createNode('COMPONENT', page.id, { name: 'Card', width: 200, height: 80 })
+  const headline = graph.createNode('TEXT', card.id, { name: 'Headline', text: 'Big Sale' })
+  const instance = graph.createInstance(card.id, page.id)!
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+
+  async function editAndReopen(target: 'component' | 'instance') {
+    await engine.openFigBytes(editor, await engine.serializeDocument(editor))
+    click(button('Text'))
+    await nextTick()
+    const field = findAll(root, node => node.tag === 'textarea')[target === 'instance' ? 1 : 0]!
+    ;(field.onFocus as () => void)()
+    for (const value of ['Market', 'Market day']) {
+      ;(field.onInput as (event: object) => void)({ target: { value, selectionStart: value.length }, inputType: 'insertText' })
+      await nextTick()
+    }
+    await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+    return reopened.graph
+  }
+  return { editor, graph, card, headline, instance, editAndReopen }
+}
+
+test('editing inherited text in the panel persists the unbind on just that instance', async () => {
+  const { editor, graph, headline, instance, editAndReopen } = await componentPanel()
+  const word = graph.createVariable('Headline', 'STRING', graph.createCollection('Brand').id, headline.text)
+  editor.bindVariable(headline.id, 'text', word.id)
+  const saved = await editAndReopen('instance')
+  const copy = saved.getChildren(instance.id)[0]!
+  expect(copy.text).toBe('Market day')
+  expect(copy.boundVariables.text).toBeUndefined()
+  expect(saved.getNode(headline.id)!.text).toBe('Big Sale')
+  expect(saved.getNode(headline.id)!.boundVariables.text).toBeDefined()
+
+  const layer = editor.graph.getChildren(instance.id)[0]!
+  editor.undoAction()
+  expect(layer.text).toBe('Big Sale')
+  expect(layer.boundVariables.text).toBeDefined()
+  editor.redoAction()
+  expect(layer.text).toBe('Market day')
+  expect(layer.boundVariables.text).toBeUndefined()
+})
+
+test('editing a main component in the panel saves its text property default with the headline', async () => {
+  const { editor, card, headline, instance, editAndReopen } = await componentPanel()
+  editor.exposeComponentProperty(headline.id, 'TEXT', 'Headline')
+  const saved = await editAndReopen('component')
+  expect(saved.getNode(headline.id)!.text).toBe('Market day')
+  expect(saved.getNode(card.id)!.componentPropertyDefinitions[0]!.defaultValue).toBe('Market day')
+  expect(saved.getChildren(instance.id)[0]!.text).toBe('Market day')
+
+  const component = editor.graph.getNode(card.id)!
+  editor.undoAction()
+  expect(editor.graph.getNode(headline.id)!.text).toBe('Big Sale')
+  expect(component.componentPropertyDefinitions[0]!.defaultValue).toBe('Big Sale')
+  editor.redoAction()
+  expect(component.componentPropertyDefinitions[0]!.defaultValue).toBe('Market day')
+})
+
+const longWord = 'a'.repeat(200)
+const backspaces = Array.from(longWord, (_, i) => 'Big ' + longWord.slice(0, -i - 1))
 test.each([
-  { deletion: 'selected word', values: ['Big '] },
-  { deletion: 'grouped backspaces', values: ['Big Sal', 'Big Sa', 'Big S', 'Big '] },
-])('native Undo of $deletion in the focused field restores the underline through save and reopen', async ({ values }) => {
+  { deletion: 'selected word', word: 'Sale', values: ['Big '] },
+  { deletion: 'grouped backspaces', word: 'Sale', values: ['Big Sal', 'Big Sa', 'Big S', 'Big '] },
+  { deletion: '200 grouped backspaces', word: longWord, values: backspaces },
+  { deletion: '200 grouped backspaces after typing', word: longWord, values: backspaces, prefix: 'Old ' },
+])('native Undo of $deletion in the focused field restores the underline through save and reopen', async ({ word, values, prefix = 'Big ' }) => {
   const { editor, page, root, button, ignore } = await mountWithText()
-  const styleRuns = [{ start: 4, length: 4, style: { textDecoration: 'UNDERLINE' as const } }]
-  const layer = editor.graph.createNode('TEXT', page.id, { text: 'Big Sale', styleRuns })
+  const text = 'Big ' + word
+  const styleRuns = [{ start: 4, length: word.length, style: { textDecoration: 'UNDERLINE' as const } }]
+  const layer = editor.graph.createNode('TEXT', page.id, { text: prefix + word, styleRuns })
   click(button('Text'))
   await nextTick()
   const field = findAll(root, node => node.tag === 'textarea')[0]!
   ;(field.onFocus as () => void)()
-  const input = async (value: string, inputType: string) => {
-    Object.assign(field, { value, selectionStart: value.length })
+  const input = async (value: string, inputType: string, selectionStart = value.length) => {
+    Object.assign(field, { value, selectionStart })
     ;(field.onInput as (event: object) => void)({ target: field, inputType })
     await nextTick()
   }
+  if (layer.text !== text) await input(text, 'insertText', 3)
+  expect(layer.styleRuns).toEqual(styleRuns)
   for (const value of values) await input(value, 'deleteContentBackward')
   expect(layer.styleRuns).toEqual([])
   expect(ignore({ key: 'z', ctrlKey: true, target: { tagName: 'TEXTAREA' } } as unknown as KeyboardEvent)).toBe(true)
-  await input('Big Sale', 'historyUndo')
+  await input(text, 'historyUndo')
   const reopened = engine.createDesignEditor().editor
   onTestFinished(() => reopened.dispose())
   await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
-  expect(reopened.graph.getNode(layer.id)).toMatchObject({ text: 'Big Sale', styleRuns })
+  expect(reopened.graph.getNode(layer.id)).toMatchObject({ text, styleRuns })
   await input('Big ', 'historyRedo')
   expect(layer).toMatchObject({ text: 'Big ', styleRuns: [] })
-  await input('Big Sale', 'historyUndo')
+  await input(text, 'historyUndo')
   expect(layer.styleRuns).toEqual(styleRuns)
 })
 

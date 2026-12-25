@@ -42,7 +42,8 @@ function fieldState({ text, styleRuns, textParagraphs, boundVariables }: SceneNo
 }
 
 export type FieldInput = { text: string; caret: number; inputType: string }
-type FieldHistory = { states: ReturnType<typeof fieldState>[]; index: number }
+type FieldState = ReturnType<typeof fieldState>
+type FieldHistory = { states: FieldState[]; index: number; group?: string; groupStart?: FieldState }
 const fieldHistory = new WeakMap<SceneNode, FieldHistory>()
 
 function historyFor(node: SceneNode): FieldHistory | undefined {
@@ -64,15 +65,32 @@ export function editField(editor: Editor, node: SceneNode, { text, caret, inputT
   let restore = -1
   if (history && inputType === 'historyUndo') restore = history.states.findLastIndex((state, i) => i < history.index && state.text === text)
   if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.text === text)
-  const changes = history?.states[restore] ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
-  editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => editor.updateNode(node.id, changes))
+  const restored = history?.states[restore]
+  editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
+    // The graph records a per-field override on the instance, including an explicit unbind.
+    const binding = restored?.boundVariables.text
+    if (binding) editor.graph.bindVariable(node.id, 'text', binding)
+    else if (node.boundVariables.text) editor.graph.unbindVariable(node.id, 'text')
+    const changes = restored ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
+    editor.updateNode(node.id, changes)
+
+    const propertyId = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')?.propertyId
+    if (!propertyId) return
+    const owner = editor.getComponentPropertyAuthoring(node.id)?.owners.find(component =>
+      component.componentPropertyDefinitions.some(definition => definition.id === propertyId))
+    if (owner) editor.setComponentPropertyDefault(owner.id, propertyId, text)
+  })
   if (history) {
+    const group = `${coalesceKey}:${inputType}`
     if (restore < 0) {
       const { states, index } = history
+      // A browser can undo a whole run of backspaces. Evict an intermediate value before its start.
+      if (group !== history.group) history.groupStart = states[index]
       states.length = index + 1
       states.push(fieldState(node))
-      if (states.length > DEFAULT_HISTORY_LIMIT) states.shift()
+      if (states.length > DEFAULT_HISTORY_LIMIT) states.splice(states[0] === history.groupStart ? 1 : 0, 1)
     }
+    history.group = group
     history.index = restore < 0 ? history.states.length - 1 : restore
     fieldHistory.set(node, history)
   }

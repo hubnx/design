@@ -189,6 +189,30 @@ test('a panel that takes some of the canvas leaves a design shown whole, and a v
   expect(editor.state).toMatchObject({ zoom: 4, panX, panY })
 })
 
+test('switching to Designer and back keeps the two field visits in separate Undo steps', async () => {
+  const { graph, page, root, button, click } = mountEditor()
+  const title = graph.createNode('TEXT', page.id, { text: 'Headline' })
+  const date = graph.createNode('TEXT', page.id, { text: 'Saturday' })
+  const edit = (before: string, value: string) => {
+    const field = findAll(root, node => node.tag === 'textarea' && node.value === before)[0]!
+    ;(field.onFocus as () => void)()
+    ;(field.onInput as (event: object) => void)({ target: { value, selectionStart: value.length }, inputType: 'insertText' })
+  }
+  click(button('Text'))
+  await nextTick()
+  edit(title.text, 'Market')
+  click(button('Designer'))
+  await nextTick()
+  click(button('Easy'))
+  await nextTick()
+  edit(date.text, 'Sunday')
+  await nextTick()
+  expect(date.text).toBe('Sunday')
+  click(button('Undo'))
+  expect(date.text).toBe('Saturday')
+  expect(title.text).toBe('Market')
+})
+
 test('switching Easy <-> Designer keeps one editor, one canvas mount, page, selection, zoom and Undo', async () => {
   const { editor, graph, storage, button, click } = mountEditor()
   const zoomSpy = vi.spyOn(editor, 'zoomToFit')
