@@ -1,5 +1,6 @@
 import type { Editor } from '@open-pencil/core'
 import type { SceneNode } from '@open-pencil/scene-graph'
+import { layersOf } from './easy.ts'
 
 export type LayerRow = {
   id: string
@@ -24,7 +25,7 @@ export function listLayers(editor: Editor): LayerRow[] {
   const rows: LayerRow[] = []
 
   function visit(parentId: string, depth: number, lockedByAncestor: boolean) {
-    const children = graph.getChildren(parentId)
+    const children = layersOf(editor, parentId)
     for (let index = children.length - 1; index >= 0; index--) {
       const node = children[index]!
       const { id, name, visible, locked } = node

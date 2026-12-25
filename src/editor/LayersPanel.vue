@@ -27,22 +27,25 @@ function focusName(index: number) {
 }
 
 function selectLayer(id: string, { shiftKey }: MouseEvent | KeyboardEvent) {
-  if (shiftKey) editor.select([id], shiftKey)
-  else editor.select([id])
+  run(id, shiftKey ? 'extend' : 'select')
 }
 
-type Action = 'visibility' | 'lock'
+type Action = 'visibility' | 'lock' | 'select' | 'extend'
 const failure = ref<{ id: string; action: Action } | null>(null)
 onUnmounted(editor.onEditorEvent('graph:replaced', () => { failure.value = null }))
 
-function toggle(id: string, action: Action, focusNameAfter?: number) {
+function run(id: string, action: Action, focusNameAfter?: number) {
   failure.value = null
   try {
     endEdits(editor)
+    // Finishing a new, empty text removes its row.
+    if (!editor.graph.getNode(id)) return closeButton.value?.focus()
     if (action === 'visibility') editor.toggleNodeVisibility(id)
-    else editor.toggleNodeLock(id)
+    else if (action === 'lock') editor.toggleNodeLock(id)
+    else editor.select([id], action === 'extend')
   } catch (error) {
-    console.error('design.layers.toggle_failed', error)
+    if (action === 'select' || action === 'extend') console.error('design.layers.select_failed')
+    else console.error('design.layers.toggle_failed', error)
     failure.value = { id, action }
     return
   }
@@ -72,7 +75,7 @@ function toggle(id: string, action: Action, focusNameAfter?: number) {
               <span class="panel-hint">{{ row.kind }}</span>
             </button>
             <button type="button" class="icon-button" :aria-label="row.visibilityLabel" :title="row.visibilityLabel"
-              :aria-pressed="row.visible" @click="toggle(row.id, 'visibility')">
+              :aria-pressed="row.visible" @click="run(row.id, 'visibility')">
               <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <g v-if="row.visible">
                   <path d="M2.062 12.348a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 19.876 0a1 1 0 0 1 0 .696a10.75 10.75 0 0 1-19.876 0"/>
@@ -87,7 +90,7 @@ function toggle(id: string, action: Action, focusNameAfter?: number) {
             <button type="button" class="icon-button" :aria-label="row.lockLabel" :title="row.lockLabel"
               :aria-pressed="row.lockPressed" :disabled="row.inheritedOnly"
               :aria-description="row.inheritedOnly ? 'Locked by its group' : undefined"
-              @click="toggle(row.id, 'lock', row.lockedByAncestor ? index : undefined)">
+              @click="run(row.id, 'lock', row.lockedByAncestor ? index : undefined)">
               <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
                 <path v-if="row.lockPressed" d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -99,7 +102,7 @@ function toggle(id: string, action: Action, focusNameAfter?: number) {
             <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
             <span>Couldn’t change that layer.</span>
             <button type="button" class="button-quiet" :aria-label="`Retry changing ${row.name}`"
-              @click="toggle(row.id, failure.action, index)">Retry</button>
+              @click="run(row.id, failure.action, index)">Retry</button>
           </div>
         </li>
       </ul>

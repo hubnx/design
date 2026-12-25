@@ -59,7 +59,8 @@ function addText(action: ToolAction, point?: Point) {
 }
 
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
-defineExpose({ editText, addText })
+const layersOpen = ref(false)
+defineExpose({ editText, addText, layersOpen })
 
 function runBarAction(request: BarAction) {
   const { action } = request
@@ -121,7 +122,7 @@ function runBarAction(request: BarAction) {
     </section>
   </div>
   <div class="easy-selection-bar" role="region" aria-label="Selection" @keydown.esc.stop="focusCanvas(editor)">
-    <LayersButton />
+    <LayersButton v-model="layersOpen" />
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
       <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>

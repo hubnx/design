@@ -30,6 +30,7 @@ export function mountComponent(component: Component) {
   const noop = () => {}
 
   const renderer = createRenderer<Node, Node>({
+    querySelector: selector => findAll(root, node => '#' + node.id === selector)[0] ?? null,
     createElement(tag) {
       const node: Node = {
         tag, children: [], focus: noop, scrollIntoView: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),

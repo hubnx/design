@@ -8,7 +8,7 @@ import { bundledIcons } from './icons.ts'
 import { renderJSX } from './templates.ts'
 
 export { provideEditor, useEditor } from '@open-pencil/vue'
-export { CanvasRoot, CanvasSurface } from '@open-pencil/vue/canvas'
+export { CanvasRoot, CanvasSurface, useCanvasInput } from '@open-pencil/vue/canvas'
 export { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { downloadDimensions, exportDesign, isRaster, waitForFonts, type DesignExportOptions, type DownloadFormat } from './export.ts'

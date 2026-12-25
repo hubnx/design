@@ -1,5 +1,5 @@
 import type { Editor } from '../engine/index.ts'
-import { isLocked, picturePaint } from '../engine/easy.ts'
+import { isLocked, picturePaint, skipLocked } from '../engine/easy.ts'
 import { isPhoneViewport } from './viewport.ts'
 
 // OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
@@ -68,6 +68,13 @@ export function installEasyInput(
     if (hit.type === 'TEXT' && (!isPhone() || prior === hit.id)) options.editText(hit.id)
   }
 
+  function startSelection(event: MouseEvent | TouchEvent) {
+    if (!canInspect(editor, enabled)) return false
+    // The engine checks only each layer's own lock when it tests handles, even on a modified press.
+    if (skipLocked(editor)) editor.clearSelection()
+    return !modified(event)
+  }
+
   const onMouseDown = (event: Event) => {
     const e = event as MouseEvent
     if (pending?.kind === 'touch') return
@@ -75,7 +82,7 @@ export function installEasyInput(
     const adds = picksPlace()
     // The middle button pans. The engine's Text tool would take any other for a click.
     if (adds && e.button !== 1) take(e)
-    if (e.button !== 0 || !adds && (modified(e) || !canInspect(editor, enabled))) return
+    if (e.button !== 0 || !adds && !startSelection(e)) return
     pending = { kind: 'mouse', x: e.clientX, y: e.clientY, prior: soleSelectedId(editor), adds }
   }
   const onMouseMove = (event: Event) => {
@@ -94,7 +101,7 @@ export function installEasyInput(
     const e = event as TouchEvent
     const adds = e.touches.length === 1 && picksPlace()
     if (adds) take(e)
-    else if (e.touches.length !== 1 || modified(e) || !canInspect(editor, enabled)) { pending = null; return }
+    else if (e.touches.length !== 1 || !startSelection(e)) { pending = null; return }
     const t = e.touches[0]!
     pending = { kind: 'touch', id: t.identifier, x: t.clientX, y: t.clientY, prior: soleSelectedId(editor), adds }
   }

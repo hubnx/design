@@ -30,6 +30,14 @@ test('parents precede children and siblings run front to back at every depth', (
   expect(listLayers(editor).filter(row => row.selected).map(row => row.id)).toEqual([text.id])
 })
 
+test('a first-on-top auto-layout frame lists its first child in front', () => {
+  const { editor, graph, page } = createDesignEditor()
+  const frame = graph.createNode('FRAME', page.id, { name: 'Stack', layoutMode: 'VERTICAL', itemReverseZIndex: true })
+  graph.createNode('RECTANGLE', frame.id, { name: 'Front' })
+  graph.createNode('RECTANGLE', frame.id, { name: 'Back' })
+  expect(listLayers(editor).map(row => row.name)).toEqual(['Stack', 'Front', 'Back'])
+})
+
 test('the quote slide lists Quotation above the earlier Speaker portrait', async () => {
   const { editor, graph, page } = createDesignEditor()
   useLocalFonts()

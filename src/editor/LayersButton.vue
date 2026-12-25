@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, useTemplateRef } from 'vue'
+import { useTemplateRef } from 'vue'
 import LayersPanel from './LayersPanel.vue'
 
-const open = ref(false)
+const open = defineModel<boolean>({ default: false })
 const button = useTemplateRef<HTMLButtonElement>('button')
 
 function close() {

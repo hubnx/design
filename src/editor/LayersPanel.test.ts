@@ -1,7 +1,11 @@
 // @vitest-environment vue-client
-import { createRenderer, h, nextTick } from 'vue'
+import { createRenderer, effectScope, h, nextTick, shallowRef } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor, provideEditor } from '../engine/index.ts'
+import { createStagePair } from '../../tests/helpers/stage-pair.ts'
+import { createDesignEditor, provideEditor, useCanvasInput } from '../engine/index.ts'
+import { startText } from '../engine/easy.ts'
+import { installEasyInput } from './easy-input.ts'
+import { switchFocus } from './focus.ts'
 import LayersButton from './LayersButton.vue'
 
 type KeyHandler = (event: Partial<KeyboardEvent>) => void
@@ -86,6 +90,15 @@ function mount() {
   return { editor, graph, page, dock, opener, button }
 }
 
+function mountWithText() {
+  const panel = mount()
+  const { editor } = panel
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  editor.removeCanvasRenderer(renderer)
+  return panel
+}
+
 test('rows follow stacking order, arrow keys move focus and Shift adds or removes obscured layers', async () => {
   const { editor, graph, page, dock, opener, button } = mount()
   const headline = graph.createNode('TEXT', page.id, { name: 'Headline' })
@@ -108,6 +121,85 @@ test('rows follow stacking order, arrow keys move focus and Shift adds or remove
   expect([...editor.state.selectedIds]).toEqual([cover.id, headline.id])
   press(button('Cover'), ' ', { shiftKey: true })
   expect([...editor.state.selectedIds]).toEqual([headline.id])
+})
+
+test.each(['mouse', 'touch'])('a %s drag on a child’s corner respects its frame lock and leaves history alone', async input => {
+  const { editor, graph, page, opener, button } = mount()
+  const frame = graph.createNode('FRAME', page.id, { name: 'Slide', width: 500, height: 400 })
+  const child = graph.createNode('RECTANGLE', frame.id, { name: 'Card', x: 50, y: 50, width: 100, height: 100 })
+  const { stage, canvas, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
+  vi.stubGlobal('window', new EventTarget())
+  // The engine turns a touch into a mouse event. Node has only the base Event.
+  vi.stubGlobal('MouseEvent', class extends Event {
+    constructor(type: string, { bubbles, ...init }: MouseEventInit) { super(type, { bubbles }); Object.assign(this, init, { detail: 1 }) }
+  })
+  const scope = effectScope()
+  const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing })
+  onTestFinished(() => { stop(); scope.stop(); vi.unstubAllGlobals() })
+  const noLabel = () => null
+  scope.run(() => useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
+  const drag = () => {
+    if (input === 'touch') {
+      const finger = { identifier: 1, clientX: 150, clientY: 150 }
+      const moved = { ...finger, clientX: 190, clientY: 190 }
+      fire('touchstart', { touches: [finger] })
+      fire('touchmove', { touches: [moved] })
+      fire('touchend', { touches: [], changedTouches: [moved] })
+      return
+    }
+    fire('mousedown', { button: 0, detail: 1, clientX: 150, clientY: 150 })
+    fire('mousemove', { buttons: 1, clientX: 190, clientY: 190 })
+    fire('mouseup', { button: 0, clientX: 190, clientY: 190 })
+  }
+  await click(opener)
+  await click(button('Lock Slide'))
+  await click(button('Card'))
+  expect(editor.getSelectedNode()?.id).toBe(child.id)
+  const lockStep = editor.undo.peekUndo()
+  drag()
+  expect(child).toMatchObject({ width: 100, height: 100 })
+  expect(editor.undo.peekUndo()).toBe(lockStep)
+
+  await click(button('Unlock Slide'))
+  await click(button('Card'))
+  drag()
+  expect(child).toMatchObject({ width: 140, height: 140 })
+  editor.undoAction()
+  expect(child).toMatchObject({ width: 100, height: 100 })
+})
+
+test('choosing a caption ends the heading edit before F6 returns focus to the canvas', async () => {
+  const { editor, graph, page, opener, button } = mountWithText()
+  const heading = graph.createNode('TEXT', page.id, { name: 'Heading', text: 'Title' })
+  const caption = graph.createNode('TEXT', page.id, { name: 'Caption' })
+  editor.startTextEditing(heading.id)
+  expect(editor.textEditor!.isActive).toBe(true)
+  await click(opener)
+  await click(button('Caption'))
+  const focus = vi.fn()
+  vi.stubGlobal('document', {
+    activeElement: { matches: () => false },
+    querySelector: (selector: string) => ({ focus: () => focus(selector) }),
+  })
+  onTestFinished(() => vi.unstubAllGlobals())
+  switchFocus(editor)
+  expect(focus).toHaveBeenCalledWith('.canvas-stage canvas')
+  expect(editor.getSelectedNode()?.id).toBe(caption.id)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(editor.textEditor!.isActive).toBe(false)
+})
+
+test('leaving an empty text draft through its own row does not select a discarded layer', async () => {
+  const { editor, graph, dock, opener, button } = mountWithText()
+  startText(editor, { x: 50, y: 50 })
+  const draft = editor.state.editingTextId!
+  await click(opener)
+  const close = vi.mocked(button('Close Layers panel').focus!)
+  close.mockClear()
+  await click(findAll(dock, 'button').find(node => node.class === 'button-quiet layer-name')!)
+  expect(graph.getNode(draft)?.id).toBeUndefined()
+  expect(editor.state.selectedIds.has(draft)).toBe(false)
+  expect(close).toHaveBeenCalled()
 })
 
 test('the eye and lock change the named layer with one undo step each', async () => {
@@ -176,10 +268,7 @@ test('a failed toggle logs its cause and Retry repeats that action on the same l
 })
 
 test.each(['Hide', 'Lock'])('%s comes after typing in the undo history', async action => {
-  const { editor, graph, page, opener, button } = mount()
-  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
-  editor.removeCanvasRenderer(renderer)
+  const { editor, graph, page, opener, button } = mountWithText()
   const layer = graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Before' })
   editor.startTextEditing(layer.id)
   editor.textEditor!.selectAll()
