@@ -153,7 +153,7 @@ function runBarAction(request: BarAction) {
         <span class="rail-caption">{{ tool }}</span>
       </button>
     </nav>
-    <ElementsPanel v-if="openPanel === 'Elements'" :canvas-ready="canvasReady" @close="closePanel" />
+    <ElementsPanel v-if="openPanel === 'Elements'" :key="design" :canvas-ready="canvasReady" @close="closePanel" />
     <section v-else-if="openPanel && openPanel !== 'Layers'" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
       <div class="panel-header">
         <h2 id="easy-panel-title">{{ openPanel }}</h2>

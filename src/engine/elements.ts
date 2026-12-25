@@ -1,10 +1,16 @@
 // Shapes, frames and bundled Lucide icons dropped onto the canvas, each as one undoable step.
 import type { Editor } from '@open-pencil/core'
 import { iconColor, placeIcon } from '@open-pencil/core/icons'
-import type { Fill, NodeType, SceneNode, Stroke, StrokeCap } from '@open-pencil/scene-graph'
+import type { Fill, NodeType, SceneGraph, SceneNode, Stroke, StrokeCap } from '@open-pencil/scene-graph'
 import { WHITE } from '@open-pencil/scene-graph/constants'
+import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
+import { isPointInNode } from '@open-pencil/scene-graph/hit-test'
 import { readIcon } from '@open-pencil/scene-graph/icons'
+import Matrix from '@open-pencil/scene-graph/matrix'
+import { clipsChildren } from '@open-pencil/scene-graph/node-defaults'
 import type { Color } from '@open-pencil/scene-graph/primitives'
+import { claimSlotContent, slotScope } from '@open-pencil/scene-graph/slots'
+import { bundledIcons } from './icons.ts'
 
 export type ShapeKind = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'triangle' | 'star' | 'line' | 'arrow'
 export type FrameKind = 'phone' | 'browser' | 'photo-print'
@@ -61,34 +67,52 @@ export function elementColor(editor: Editor, containerId?: string): Color {
   return { ...ELEMENT_ACCENT }
 }
 
+function containsVisiblePoint(graph: SceneGraph, pageId: string, nodeId: string, point: CanvasPoint): boolean {
+  if (!isPointInNode(graph, nodeId, point.x, point.y)) return false
+  let current = graph.getNode(nodeId)
+  while (current && current.id !== pageId) {
+    if (current.locked || !current.visible) return false
+    if (current.id !== nodeId && clipsChildren(current) && !isPointInNode(graph, current.id, point.x, point.y)) return false
+    current = current.parentId ? graph.getNode(current.parentId) : undefined
+  }
+  return current?.id === pageId
+}
+
 function placement(editor: Editor, width: number, height: number, at?: CanvasPoint) {
   const viewport = editor.getViewportSize()
   const point = at ?? editor.screenToCanvas(viewport.width / 2, viewport.height / 2)
   const pageId = editor.state.currentPageId
   let parentId = pageId
   const entered = editor.state.enteredContainerId
-  if (entered && editor.graph.getNode(entered) && !editor.graph.closest(entered, (node) => node.locked)) {
-    parentId = entered
+  const enteredTarget = entered && editor.graph.getNode(entered) ? editor.acceptingParent(entered) : null
+  if (enteredTarget && enteredTarget !== pageId && editor.acceptsChildren(enteredTarget)
+    && containsVisiblePoint(editor.graph, pageId, enteredTarget, point)) {
+    parentId = enteredTarget
   } else {
     const children = editor.graph.getChildren(pageId)
     for (let i = children.length - 1; i >= 0; i--) {
       const child = children[i]!
-      if (child.type !== 'FRAME' || !child.visible || child.locked || readIcon(child) || child.width < width || child.height < height) continue
-      const pos = editor.graph.getAbsolutePosition(child.id)
-      if (point.x >= pos.x && point.x <= pos.x + child.width && point.y >= pos.y && point.y <= pos.y + child.height) { parentId = child.id; break }
+      if (child.type !== 'FRAME' || !child.visible || child.locked || readIcon(child)
+        || !editor.acceptsChildren(child.id) || child.width < width || child.height < height) continue
+      if (isPointInNode(editor.graph, child.id, point.x, point.y)) { parentId = child.id; break }
     }
   }
-  const origin = parentId === pageId ? { x: 0, y: 0 } : editor.graph.getAbsolutePosition(parentId)
-  const parent = editor.graph.getNode(parentId)
+  const parent = parentId === pageId ? undefined : editor.graph.getNode(parentId)
+  const toParent = parent && Matrix.invert(getWorldMatrix(parent, editor.graph))
+  const local = toParent ? Matrix.mapPoint(toParent, point) : point
   return {
-    parentId, x: Math.round(point.x - origin.x - width / 2), y: Math.round(point.y - origin.y - height / 2),
-    layoutPositioning: (parent && parent.layoutMode !== 'NONE' ? 'ABSOLUTE' : undefined) as 'ABSOLUTE' | undefined,
+    parentId: toParent ? parentId : pageId,
+    x: Math.round(local.x - width / 2), y: Math.round(local.y - height / 2),
+    layoutPositioning: (toParent && parent && parent.layoutMode !== 'NONE' ? 'ABSOLUTE' : undefined) as 'ABSOLUTE' | undefined,
   }
 }
 
-function commitNode(editor: Editor, label: string, ownStep: boolean, create: () => SceneNode): string {
+function commitNode(editor: Editor, label: string, ownStep: boolean, parentId: string, create: (parentId: string) => SceneNode): string {
   const id = editor.recordEdit({ label: `Add ${label}`, selection: 'restore', ownStep }, () => {
-    const node = create()
+    const resolvedParent = editor.acceptsChildren(parentId) ? parentId : editor.acceptingParent(parentId)
+    const scope = slotScope(editor.graph, resolvedParent)
+    if (scope.kind === 'slot') claimSlotContent(editor.graph, scope)
+    const node = create(resolvedParent)
     editor.select([node.id])
     return node.id
   })
@@ -152,7 +176,7 @@ function insertGeometry(editor: Editor, meta: { label: string; width: number; he
     name: meta.label, x: target.x, y: target.y, width: meta.width, height: meta.height,
     ...(target.layoutPositioning ? { layoutPositioning: target.layoutPositioning } : {}),
   }
-  return commitNode(editor, meta.label, false, () => make(elementColor(editor, target.parentId), base, target.parentId))
+  return commitNode(editor, meta.label, false, target.parentId, (parentId) => make(elementColor(editor, parentId), base, parentId))
 }
 
 export const insertShape = (editor: Editor, kind: ShapeKind, at?: CanvasPoint): string =>
@@ -164,27 +188,87 @@ export const insertFrame = (editor: Editor, kind: FrameKind, at?: CanvasPoint): 
 export async function insertIcon(editor: Editor, name: string, at?: CanvasPoint): Promise<string | null> {
   editor.commitTextEdit(); editor.setTool('SELECT')
   const graph = editor.graph
-  const target = placement(editor, ELEMENT_ICON_SIZE, ELEMENT_ICON_SIZE, at)
-  const color = elementColor(editor, target.parentId)
+  const pageId = editor.state.currentPageId
+  const viewport = editor.getViewportSize()
+  const point = at ?? editor.screenToCanvas(viewport.width / 2, viewport.height / 2)
   const icon = (await editor.iconProvider.icons([name], ELEMENT_ICON_SIZE)).get(name)
   if (!icon || !icon.paths.length) throw new Error(`Icon “${name}” not found`)
-  if (editor.graph !== graph) return null
-  return commitNode(editor, iconLabel(name), true, () => {
-    const parentId = editor.graph.getNode(target.parentId) ? target.parentId : editor.state.currentPageId
-    return placeIcon(editor.graph, parentId, icon, {
+  if (editor.graph !== graph || editor.state.currentPageId !== pageId) return null
+  const target = placement(editor, ELEMENT_ICON_SIZE, ELEMENT_ICON_SIZE, point)
+  const color = elementColor(editor, target.parentId)
+  return commitNode(editor, iconLabel(name), true, target.parentId, (parentId) =>
+    placeIcon(editor.graph, parentId, icon, {
       size: ELEMENT_ICON_SIZE, color,
       overrides: { x: target.x, y: target.y, ...(target.layoutPositioning && parentId === target.parentId ? { layoutPositioning: target.layoutPositioning } : {}) },
-    })
-  })
+    }))
 }
 
 export const insertElement = (editor: Editor, request: ElementRequest, at?: CanvasPoint): Promise<string | null> | string =>
   request.kind === 'shape' ? insertShape(editor, request.id, at)
     : request.kind === 'frame' ? insertFrame(editor, request.id, at) : insertIcon(editor, request.id, at)
 
+type LucideJson = { icons: Record<string, unknown>; aliases?: Record<string, { parent: string }> }
+type SearchEntry = { name: string; parts: Set<string>; tagWords: Set<string>; terms: string }
+const defaultIconSearch = bundledIcons.search
+// @iconify-json/lucide ships an empty metadata.json without Lucide's per-icon tags, so keep common tags here.
+const ICON_TAGS: Readonly<Record<string, string>> = {
+  heart: 'love like favorite romance emotion', mail: 'email envelope inbox message letter contact',
+  'mail-open': 'email envelope read inbox', 'mail-plus': 'email compose new', 'mail-check': 'email sent',
+  house: 'home building residence', star: 'favorite rating review', check: 'done tick ok confirm yes',
+  x: 'close cancel cross dismiss', plus: 'add new create', minus: 'subtract remove',
+  phone: 'call telephone contact mobile', 'map-pin': 'location address place marker gps',
+  calendar: 'date schedule event', clock: 'time watch hour alarm', camera: 'photo picture snapshot',
+  image: 'photo picture gallery media', sun: 'light day weather bright', moon: 'night dark sleep',
+  cloud: 'weather sky storage', flame: 'fire hot trending', award: 'trophy prize badge medal winner',
+  bookmark: 'save favorite read later', globe: 'world web internet earth', search: 'find magnify lookup',
+  trash: 'delete bin remove garbage', user: 'person account profile avatar', users: 'people team group',
+  'shopping-cart': 'shop buy store checkout', 'shopping-bag': 'shop buy retail',
+  'credit-card': 'pay payment money billing', 'dollar-sign': 'money price cost cash',
+  music: 'audio song note sound', play: 'video start media', lock: 'secure private password security',
+  shield: 'security protect safe', bell: 'notification alert alarm', 'message-circle': 'chat comment talk',
+  'share-2': 'share social forward', download: 'save export', upload: 'import send',
+  settings: 'gear cog preferences config', sparkles: 'magic shine highlight', gift: 'present birthday reward',
+  coffee: 'drink cafe cup', utensils: 'food restaurant eat dining', car: 'auto drive vehicle',
+  plane: 'flight travel trip airplane', 'graduation-cap': 'education school study',
+  briefcase: 'work job business office', 'chart-bar': 'graph analytics stats', smile: 'happy emoji face',
+  'thumbs-up': 'like approve yes', zap: 'lightning fast energy bolt', tag: 'label price category',
+  link: 'url chain hyperlink', 'file-text': 'document doc page note', folder: 'directory files',
+  send: 'submit paper-plane message', compass: 'explore navigate', flag: 'report milestone',
+  crown: 'king royal vip', leaf: 'nature eco plant', wifi: 'internet network wireless',
+  printer: 'print paper', scissors: 'cut trim', pencil: 'edit write draw', eye: 'view show visible',
+  info: 'about details', 'circle-question-mark': 'help question faq support',
+  'triangle-exclamation-point': 'warning caution danger alert',
+}
+let lucideIndex: Promise<SearchEntry[]> | undefined
+const loadLucideIndex = () => (lucideIndex ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } })
+  .then((module) => (module.default ?? module) as LucideJson)
+  .then((set) => {
+    const aliases = new Map<string, string[]>()
+    for (const [alias, { parent }] of Object.entries(set.aliases ?? {})) aliases.set(parent, [...(aliases.get(parent) ?? []), alias])
+    return Object.keys(set.icons).map((name) => {
+      const extra = [...(aliases.get(name) ?? []), ...(ICON_TAGS[name]?.split(' ') ?? [])]
+      return { name, parts: new Set(name.split('-')), tagWords: new Set(extra.flatMap((token) => token.split('-'))), terms: [name, ...extra].join(' ') }
+    })
+  })
+  .catch((error) => { lucideIndex = undefined; throw error }))
+
 export async function searchIcons(editor: Editor, query: string, limit = 64): Promise<{ icons: string[]; total: number }> {
   const term = query.trim()
   if (!term) return { icons: [...FEATURED_ICONS], total: FEATURED_ICONS.length }
-  const result = await editor.iconProvider.search(term, { prefix: 'lucide', limit })
-  return { icons: result.icons, total: result.total }
+  if (editor.iconProvider !== bundledIcons || editor.iconProvider.search !== defaultIconSearch) {
+    const result = await editor.iconProvider.search(term, { prefix: 'lucide', limit })
+    return { icons: result.icons, total: result.total }
+  }
+  const words = term.toLowerCase().split(/[\s-]+/).filter(Boolean)
+  const joined = words.join('-')
+  const score = (entry: SearchEntry) =>
+    entry.name === joined ? 0
+      : entry.name.startsWith(joined) ? 1
+        : words.every((word) => entry.parts.has(word)) ? 2
+          : words.every((word) => entry.parts.has(word) || entry.tagWords.has(word)) ? 3
+            : words.every((word) => entry.name.includes(word)) ? 4 : 5
+  const matches = (await loadLucideIndex())
+    .filter((entry) => words.every((word) => entry.terms.includes(word)))
+    .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name))
+  return { icons: matches.slice(0, limit).map(({ name }) => `lucide:${name}`), total: matches.length }
 }

@@ -3,7 +3,11 @@
 // following selection or accent colour, with search over bundled icons and zero network requests.
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { createDesignEditor, provideEditor } from './index.ts'
+import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
+import Matrix from '@open-pencil/scene-graph/matrix'
+import { createSlotProperty, ownsSlotContent } from '@open-pencil/scene-graph/slots'
+import { createDesignEditor, openFigBytes, provideEditor, serializeDocument, useEditorKeyboard } from './index.ts'
+import { bundledIcons } from './icons.ts'
 import {
   ELEMENT_ACCENT, FRAMES, SHAPES, insertFrame, insertIcon, insertShape, searchIcons,
   type FrameKind, type ShapeKind,
@@ -127,17 +131,111 @@ describe('shapes, frames and icons engine insertion', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  test('search finds "arrow", "heart" and Lucide aliases from the local bundle without fetching', async () => {
+  test('search finds "arrow", "heart", Lucide aliases and tags ("love", "email") without fetching', async () => {
     const { editor } = createDesignEditor()
     const arrows = await searchIcons(editor, 'arrow')
     const hearts = await searchIcons(editor, 'heart')
     const homes = await searchIcons(editor, 'home')
+    const loves = await searchIcons(editor, 'love')
+    const emails = await searchIcons(editor, 'email')
 
     expect(arrows.icons.some((name) => name.includes('arrow'))).toBe(true)
     expect(arrows.icons[0]).toMatch(/^lucide:arrow/)
     expect(hearts.icons[0]).toBe('lucide:heart')
     expect(homes.icons).toContain('lucide:house')
+    expect(loves.icons).toContain('lucide:heart')
+    expect(loves.icons[0]).toBe('lucide:heart')
+    expect(emails.icons).toContain('lucide:mail')
+    expect(emails.icons[0]).toBe('lucide:mail')
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test('shared icon provider keeps all 2,226 browsable Lucide icons intact', async () => {
+    const all = await bundledIcons.browse('lucide')
+    expect(all.length).toBe(2226)
+    expect(all).toContain('lucide:music')
+    expect(all).toContain('lucide:smile')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test('entered component instances respect slot restrictions and claim editable slots across save and reopen', async () => {
+    const { editor, graph, page } = createDesignEditor()
+    editor.setViewportSize(800, 600)
+    const component = graph.createNode('COMPONENT', page.id, { name: 'Card', x: 0, y: 0, width: 320, height: 320 })
+    const header = graph.createNode('FRAME', component.id, { name: 'Header', x: 0, y: 0, width: 320, height: 80 })
+    const slotDefFrame = graph.createNode('FRAME', component.id, { name: 'Body', x: 0, y: 80, width: 320, height: 240 })
+    const slotDef = createSlotProperty(graph, slotDefFrame.id, 'slot-body')!
+    const instance = graph.createInstance(component.id, page.id, { x: 400, y: 100 })!
+    const [instHeader, instSlot] = graph.getChildren(instance.id) as [typeof header, typeof slotDefFrame]
+
+    // Entering the instance itself or its locked non-slot child must not insert inside the instance.
+    editor.state.enteredContainerId = instance.id
+    const outsideFromInstance = insertShape(editor, 'rectangle', { x: 560, y: 200 })
+    expect(graph.getNode(outsideFromInstance)!.parentId).toBe(page.id)
+
+    editor.state.enteredContainerId = instHeader.id
+    const outsideFromLockedChild = insertShape(editor, 'ellipse', { x: 560, y: 140 })
+    expect(graph.getNode(outsideFromLockedChild)!.parentId).toBe(page.id)
+
+    // Entering the editable slot claims it and persists across save/reopen; undo restores the slot.
+    editor.state.enteredContainerId = instSlot.id
+    const insideSlot = insertShape(editor, 'star', { x: 560, y: 260 })
+    expect(graph.getNode(insideSlot)!.parentId).toBe(instSlot.id)
+    expect(ownsSlotContent(graph, instSlot, slotDef.id)).toBe(true)
+
+    const bytes = await serializeDocument(editor)
+    const reopened = createDesignEditor()
+    expect(await openFigBytes(reopened.editor, bytes)).toBe(true)
+    const reopenedStars = [...reopened.editor.graph.nodes.values()].filter((node) => node.type === 'STAR')
+    expect(reopenedStars).toHaveLength(1)
+    expect(reopened.editor.graph.getNode(reopenedStars[0]!.parentId!)?.name).toBe('Body')
+
+    editor.undoAction()
+    expect(graph.getNode(insideSlot)).toBeUndefined()
+    expect(ownsSlotContent(graph, instSlot, slotDef.id)).toBe(false)
+  })
+
+  test('dropping outside an entered clipping frame lands visibly outside it instead of clipped inside', () => {
+    const { editor, graph, page } = createDesignEditor()
+    editor.setViewportSize(800, 600)
+    const phoneId = insertFrame(editor, 'phone', { x: 200, y: 300 })
+    const phone = graph.getNode(phoneId)!
+    expect(phone.clipsContent).toBe(true)
+    editor.state.enteredContainerId = phoneId
+
+    // Drop well outside the phone frame's bounds (phone covers x: 70..330, y: 40..560).
+    const outsideId = insertShape(editor, 'rectangle', { x: 600, y: 300 })
+    const outside = graph.getNode(outsideId)!
+    expect(outside.parentId).toBe(page.id)
+    expect(outside.x).toBe(600 - 80)
+    expect(outside.y).toBe(300 - 60)
+
+    // Drop inside the entered phone frame still lands inside it.
+    const insideId = insertShape(editor, 'ellipse', { x: 200, y: 300 })
+    expect(graph.getNode(insideId)!.parentId).toBe(phoneId)
+  })
+
+  test('placement inside rotated and reflected frames lands at the release point in world coordinates', async () => {
+    const { editor, graph, page } = createDesignEditor()
+    editor.setViewportSize(800, 600)
+
+    const rotated = graph.createNode('FRAME', page.id, { x: 100, y: 100, width: 400, height: 400, rotation: 90 })
+    const dropA = { x: 420, y: 180 }
+    const shapeId = insertShape(editor, 'rectangle', dropA)
+    const shape = graph.getNode(shapeId)!
+    expect(shape.parentId).toBe(rotated.id)
+    const shapeCenter = Matrix.mapPoint(getWorldMatrix(shape, graph), { x: shape.width / 2, y: shape.height / 2 })
+    expect(Math.abs(shapeCenter.x - dropA.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(shapeCenter.y - dropA.y)).toBeLessThanOrEqual(1)
+
+    const flipped = graph.createNode('FRAME', page.id, { x: 600, y: 100, width: 400, height: 400, flipX: true, flipY: true })
+    const dropB = { x: 680, y: 420 }
+    const iconId = await insertIcon(editor, 'lucide:heart', dropB)
+    const icon = graph.getNode(iconId!)!
+    expect(icon.parentId).toBe(flipped.id)
+    const iconCenter = Matrix.mapPoint(getWorldMatrix(icon, graph), { x: icon.width / 2, y: icon.height / 2 })
+    expect(Math.abs(iconCenter.x - dropB.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(iconCenter.y - dropB.y)).toBeLessThanOrEqual(1)
   })
 })
 
@@ -150,7 +248,12 @@ function findAll(root: VNodeMock, predicate: (node: VNodeMock) => boolean): VNod
   return out
 }
 
-function mountPanel(canvasRect = { left: 100, top: 50 }) {
+function textOf(node: VNodeMock | undefined): string {
+  if (!node) return ''
+  return (node.text ?? '') + node.children.map(textOf).join('')
+}
+
+function mountPanel(canvasRect = { left: 100, top: 50 }, withKeyboard = false) {
   const { editor, page } = createDesignEditor()
   editor.setViewportSize(800, 600)
   const canvasListeners = new Map<string, Set<EventListener>>()
@@ -164,12 +267,29 @@ function mountPanel(canvasRect = { left: 100, top: 50 }) {
     },
     removeEventListener(type: string, fn: EventListener) { canvasListeners.get(type)?.delete(fn) },
   }
-  vi.stubGlobal('document', { getElementById: (id: string) => (id === 'canvas' ? canvasHost : null) })
+  const windowListeners = new Map<string, Set<EventListener>>()
+  class FakeButton {}
+  vi.stubGlobal('HTMLButtonElement', FakeButton)
+  vi.stubGlobal('HTMLInputElement', class {})
+  vi.stubGlobal('HTMLTextAreaElement', class {})
+  vi.stubGlobal('HTMLElement', class {})
+  vi.stubGlobal('window', {
+    addEventListener(type: string, fn: EventListener) {
+      const set = windowListeners.get(type) ?? new Set()
+      set.add(fn)
+      windowListeners.set(type, set)
+    },
+    removeEventListener(type: string, fn: EventListener) { windowListeners.get(type)?.delete(fn) },
+  })
+  vi.stubGlobal('document', { getElementById: (id: string) => (id === 'canvas' ? canvasHost : null), activeElement: null })
 
   const root: VNodeMock = { tag: 'root', children: [] }
   const onClose = vi.fn()
   const renderer = createRenderer<VNodeMock, VNodeMock>({
-    createElement: (tag) => ({ tag, children: [], addEventListener() {}, removeEventListener() {} }),
+    createElement: (tag) => {
+      const base = tag === 'button' ? Object.assign(new FakeButton(), { tag, children: [] }) : { tag, children: [] }
+      return Object.assign(base, { addEventListener() {}, removeEventListener() {} }) as VNodeMock
+    },
     patchProp(el, key, _, value) { el[key] = value },
     setElementText(el, text) { el.text = text },
     createText: (text) => ({ text, children: [] }),
@@ -198,10 +318,16 @@ function mountPanel(canvasRect = { left: 100, top: 50 }) {
     },
   })
 
+  const KeyboardProbe = defineComponent({
+    setup() {
+      useEditorKeyboard({ active: () => true })
+      return () => h(ElementsPanel, { canvasReady: true, onClose })
+    },
+  })
   const Host = defineComponent({
     setup() {
       provideEditor(editor)
-      return () => h(ElementsPanel, { canvasReady: true, onClose })
+      return () => h(withKeyboard ? KeyboardProbe : ElementsPanel, withKeyboard ? {} : { canvasReady: true, onClose })
     },
   })
   const app = renderer.createApp(Host)
@@ -209,18 +335,46 @@ function mountPanel(canvasRect = { left: 100, top: 50 }) {
 
   const section = (title: string) => findAll(root, (node) => node.tag === 'section' && node['aria-label'] === title)[0]!
   const button = (label: string, within: VNodeMock = root) =>
-    findAll(within, (node) => node.tag === 'button' && node['aria-label'] === label)[0]!
+    findAll(within, (node) => node.tag === 'button' && (node['aria-label'] === label || textOf(node).trim() === label))[0]!
   const dispatchCanvas = (type: string, event: Record<string, unknown>) => {
     for (const fn of canvasListeners.get(type) ?? []) fn(event as unknown as Event)
   }
-  return { app, editor, page, root, section, button, dispatchCanvas, onClose }
+  const pressEnter = (target: VNodeMock) => {
+    const path: VNodeMock[] = []
+    for (let cur: VNodeMock | undefined = target; cur; cur = cur.parent as VNodeMock | undefined) path.push(cur)
+    let defaultPrevented = false
+    let stopped = false
+    const event = {
+      key: 'Enter', code: 'Enter', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+      target, composedPath: () => path,
+      get defaultPrevented() { return defaultPrevented },
+      preventDefault() { defaultPrevented = true },
+      stopPropagation() { stopped = true },
+    }
+    for (const fn of windowListeners.get('keydown') ?? []) fn(event as unknown as Event)
+    for (const node of path) {
+      if (stopped) break
+      if (typeof node.onKeydown === 'function') (node.onKeydown as (e: unknown) => void)(event)
+    }
+    expect(defaultPrevented).toBe(false)
+    expect(target.tag).toBe('button')
+    expect(target.type).toBe('button')
+    expect(Boolean(target.disabled)).toBe(false)
+    ;(target.onClick as (e: { detail: number }) => void)({ detail: 0 })
+  }
+  return { app, editor, page, root, section, button, dispatchCanvas, pressEnter, onClose }
 }
 
 describe('ElementsPanel click, keyboard, search and drag', () => {
   test('click, Enter and drag insert shapes, icons and frames undoably with bundled search previews', async () => {
-    const { app, editor, page, root, section, button, dispatchCanvas, onClose } = mountPanel()
+    const { app, editor, page, root, section, button, dispatchCanvas, pressEnter, onClose } = mountPanel({ left: 100, top: 50 }, true)
     try {
       await vi.waitFor(() => expect(button('Heart', section('Icons'))).toBeDefined(), { timeout: 10_000 })
+
+      // Search input has a visible <label> that stays present while typing.
+      const searchLabel = findAll(root, (node) => node.tag === 'label' && textOf(node).includes('Search elements'))[0]
+      expect(searchLabel).toBeDefined()
+      expect(findAll(searchLabel!, (node) => node.tag === 'input' && node.type === 'search')).toHaveLength(1)
 
       // Click inserts shape centred in the viewport.
       ;(button('Rectangle', section('Shapes')).onClick as (e: { detail: number }) => void)({ detail: 1 })
@@ -228,8 +382,8 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
       editor.undoAction()
       expect(editor.graph.getChildren(page.id)).toHaveLength(0)
 
-      // Keyboard activation (Enter on button triggers click with detail === 0) inserts frame centred in the viewport.
-      ;(button('Phone', section('Frames')).onClick as (e: { detail: number }) => void)({ detail: 0 })
+      // Enter key on a focused native button passes through editor keyboard and panel without interception.
+      pressEnter(button('Phone', section('Frames')))
       expect(editor.getSelectedNode()).toMatchObject({ type: 'FRAME', name: 'Phone', x: 270, y: 40 })
       editor.undoAction()
       expect(editor.graph.getChildren(page.id)).toHaveLength(0)
@@ -297,6 +451,62 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
       await nextTick()
       expect(onClose).toHaveBeenCalledOnce()
       expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('malformed or invalid external drag payloads are ignored without throwing', async () => {
+    const { app, page, dispatchCanvas } = mountPanel()
+    try {
+      for (const raw of ['{not json', JSON.stringify({ kind: 'shape', id: 'unknown' }), JSON.stringify({ kind: 'evil', id: 'x' })]) {
+        const preventDefault = vi.fn()
+        const stopPropagation = vi.fn()
+        expect(() => dispatchCanvas('drop', {
+          dataTransfer: { types: ['application/x-hubnx-element'], getData: () => raw },
+          clientX: 250, clientY: 200, preventDefault, stopPropagation,
+        })).not.toThrow()
+        expect(preventDefault).not.toHaveBeenCalled()
+      }
+      expect(page.childIds).toHaveLength(0)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('icon search and preview failures clear stale or blank tiles and offer Retry', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { app, editor, root, section, button } = mountPanel()
+    try {
+      await vi.waitFor(() => expect(button('Heart', section('Icons'))).toBeDefined(), { timeout: 10_000 })
+
+      // Preview failure clears blank icon tiles and shows an alert with Retry that recovers.
+      const previewsSpy = vi.spyOn(editor.iconProvider, 'previews').mockRejectedValueOnce(new Error('preview failed'))
+      const searchInput = findAll(root, (node) => node.tag === 'input' && node.type === 'search')[0]!
+      ;(searchInput.onInput as (event: { target: { value: string } }) => void)({ target: { value: 'arrow' } })
+      await vi.waitFor(() => {
+        expect(section('Icons')).toBeUndefined()
+        const alert = findAll(root, (node) => node.role === 'alert')[0]
+        expect(alert).toBeDefined()
+        expect(textOf(alert)).toContain('Couldn’t load icons.')
+      }, { timeout: 10_000 })
+
+      previewsSpy.mockRestore()
+      ;(button('Retry', findAll(root, (node) => node.role === 'alert')[0]!).onClick as () => void)()
+      await vi.waitFor(() => {
+        expect(findAll(root, (node) => node.role === 'alert')).toHaveLength(0)
+        expect(findAll(section('Icons'), (node) => node.tag === 'button').length).toBeGreaterThan(0)
+      }, { timeout: 10_000 })
+
+      // Search failure clears stale icon tiles and shows Retry.
+      const searchSpy = vi.spyOn(editor.iconProvider, 'search').mockRejectedValueOnce(new Error('search failed'))
+      ;(searchInput.onInput as (event: { target: { value: string } }) => void)({ target: { value: 'star' } })
+      await vi.waitFor(() => {
+        expect(section('Icons')).toBeUndefined()
+        expect(textOf(findAll(root, (node) => node.role === 'alert')[0])).toContain('Couldn’t load icons.')
+      }, { timeout: 10_000 })
+      searchSpy.mockRestore()
+      expect(consoleError).toHaveBeenCalled()
     } finally {
       app.unmount()
     }

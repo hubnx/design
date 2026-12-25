@@ -18,6 +18,7 @@ const iconLimit = ref(ICON_PAGE)
 const icons = shallowRef<string[]>([])
 const iconTotal = ref(0)
 const previews = shallowRef<ReadonlyMap<string, string>>(new Map())
+const iconsError = ref<string | null>(null)
 const panelError = ref<{ request: ElementRequest; at?: CanvasPoint; message: string } | null>(null)
 let dragItem: ElementRequest | null = null
 let searchVersion = 0
@@ -57,16 +58,25 @@ const sections = computed(() => {
 
 async function refreshIcons() {
   const version = ++searchVersion
+  iconsError.value = null
   try {
     const found = await searchIcons(editor, query.value, iconLimit.value)
     if (version !== searchVersion) return
-    icons.value = found.icons; iconTotal.value = found.total
     const missing = found.icons.filter((name) => !previews.value.has(name))
     if (missing.length) {
       const drawn = await editor.iconProvider.previews(missing)
-      if (version === searchVersion) previews.value = new Map([...previews.value, ...drawn])
+      if (version !== searchVersion) return
+      if (!drawn.size) throw new Error('No icon previews loaded')
+      previews.value = new Map([...previews.value, ...drawn])
     }
-  } catch (error) { console.error('design.easy.icons_search_failed', error) }
+    icons.value = found.icons.filter((name) => previews.value.has(name))
+    iconTotal.value = found.total
+  } catch (error) {
+    if (version !== searchVersion) return
+    console.error('design.easy.icons_search_failed', error)
+    icons.value = []; iconTotal.value = 0
+    iconsError.value = 'Couldn’t load icons.'
+  }
 }
 watch(query, () => { iconLimit.value = ICON_PAGE; void refreshIcons() }, { immediate: true })
 
@@ -85,6 +95,17 @@ function startDrag(event: DragEvent, request: ElementRequest) {
   if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData(ELEMENT_MIME, JSON.stringify(request)) }
 }
 
+function parseElementRequest(raw: string): ElementRequest | null {
+  try {
+    const data = JSON.parse(raw) as { kind?: unknown; id?: unknown } | null
+    if (!data || typeof data !== 'object' || typeof data.id !== 'string') return null
+    if (data.kind === 'shape' && SHAPES.some((s) => s.id === data.id)) return { kind: 'shape', id: data.id as ShapeKind }
+    if (data.kind === 'frame' && FRAMES.some((f) => f.id === data.id)) return { kind: 'frame', id: data.id as FrameKind }
+    if (data.kind === 'icon' && data.id.trim().length > 0 && data.id.length <= 128) return { kind: 'icon', id: data.id }
+    return null
+  } catch { return null }
+}
+
 let stopDrop: (() => void) | undefined
 onMounted(() => {
   const host = typeof document !== 'undefined' ? document.getElementById('canvas') : null
@@ -96,7 +117,7 @@ onMounted(() => {
   }
   const onDrop = (event: DragEvent) => {
     const raw = !dragItem ? event.dataTransfer?.getData(ELEMENT_MIME) : null
-    const request = dragItem ?? (raw ? JSON.parse(raw) as ElementRequest : null)
+    const request = dragItem ?? (raw ? parseElementRequest(raw) : null)
     dragItem = null
     if (!request || !props.canvasReady) return
     event.preventDefault(); event.stopPropagation()
@@ -119,11 +140,18 @@ onUnmounted(() => { dragItem = null; stopDrop?.() })
       </button>
     </div>
     <div class="panel-body">
-      <input :value="query" type="search" class="elements-search" aria-label="Search elements" placeholder="Search shapes, icons, frames" @input="query = ($event.target as HTMLInputElement).value" />
+      <label class="elements-search-field">Search elements
+        <input :value="query" type="search" class="elements-search" placeholder="Shapes, icons, frames" @input="query = ($event.target as HTMLInputElement).value" />
+      </label>
       <div v-if="panelError" class="inline-error" role="alert">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
         <span>{{ panelError.message }}</span>
         <button type="button" class="button-quiet" @click="place(panelError.request, panelError.at)">Retry</button>
+      </div>
+      <div v-if="iconsError" class="inline-error" role="alert">
+        <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
+        <span>{{ iconsError }}</span>
+        <button type="button" class="button-quiet" @click="refreshIcons">Retry</button>
       </div>
       <section v-for="section in sections" :key="section.id" class="elements-section" :aria-label="section.title">
         <h3>{{ section.title }}</h3>
@@ -139,12 +167,13 @@ onUnmounted(() => { dragItem = null; stopDrop?.() })
         </div>
         <button v-if="section.more" type="button" class="button-secondary panel-action" @click="iconLimit += ICON_PAGE; void refreshIcons()">Show more</button>
       </section>
-      <p v-if="!sections.length" class="panel-hint">No elements match “{{ query.trim() }}”.</p>
+      <p v-if="!sections.length && !iconsError" class="panel-hint elements-empty">No elements match “{{ query.trim() }}”.</p>
     </div>
   </section>
 </template>
 
 <style scoped>
+.elements-search-field { display: grid; gap: var(--space-1); font-weight: var(--weight-medium); }
 .elements-search { width: 100%; min-height: var(--height-control); padding: var(--space-0) var(--space-3); border: var(--stroke-width) solid var(--edge); border-radius: var(--radius); background: var(--page); color: var(--ink); box-sizing: border-box; font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui); }
 .elements-section { display: flex; flex-direction: column; gap: var(--space-2); }
 .elements-section h3 { margin: var(--space-0); color: var(--muted); font-size: var(--text-dense); font-weight: var(--weight-semibold); }
@@ -156,7 +185,7 @@ onUnmounted(() => { dragItem = null; stopDrop?.() })
 .element-tile:disabled { color: var(--muted); background: var(--surface-2); box-shadow: none; cursor: not-allowed; }
 .shape-glyph, .element-glyph :deep(svg) { width: var(--icon-bar); height: var(--icon-bar); display: block; flex: 0 0 auto; }
 .frame-tile { justify-content: space-between; text-align: center; }
-.frame-label { overflow-wrap: anywhere; }
+.frame-label, .elements-empty { overflow-wrap: anywhere; }
 @media (max-width: 899px), (max-height: 499px) and (orientation: landscape), (pointer: coarse) {
   .elements-search { min-height: var(--touch-min); font-size: var(--text-phone-input); }
 }
