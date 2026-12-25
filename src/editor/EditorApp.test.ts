@@ -1,4 +1,5 @@
 // @vitest-environment vue-client
+import '../engine/test-assets.ts'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
@@ -1212,6 +1213,15 @@ test('a panel edit in an imported file unbinds only the words in the same Undo s
   expect(layer).toMatchObject({ text: 'Market', boundVariables: { fontSize: original.fontSize } })
 })
 
+function focusField(field: ReturnType<typeof findAll>[number]) {
+  ;(field.onFocus as () => void)()
+  return async (value: string, inputType = 'insertText', selectionStart = value.length) => {
+    Object.assign(field, { value, selectionStart })
+    ;(field.onInput as (event: object) => void)({ target: field, inputType })
+    await nextTick()
+  }
+}
+
 async function componentPanel() {
   const { editor, page, root, button } = await mountWithText()
   const { graph } = editor
@@ -1221,27 +1231,29 @@ async function componentPanel() {
   const reopened = engine.createDesignEditor().editor
   onTestFinished(() => reopened.dispose())
 
-  async function editAndReopen(target: 'component' | 'instance') {
+  async function edit(target: 'component' | 'instance') {
     await engine.openFigBytes(editor, await engine.serializeDocument(editor))
     click(button('Text'))
     await nextTick()
     const field = findAll(root, node => node.tag === 'textarea')[target === 'instance' ? 1 : 0]!
-    ;(field.onFocus as () => void)()
-    for (const value of ['Market', 'Market day']) {
-      ;(field.onInput as (event: object) => void)({ target: { value, selectionStart: value.length }, inputType: 'insertText' })
-      await nextTick()
-    }
+    const input = focusField(field)
+    await input('Market')
+    await input('Market day')
+    return input
+  }
+  async function reopen() {
     await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
     return reopened.graph
   }
-  return { editor, graph, card, headline, instance, editAndReopen }
+  return { editor, graph, card, headline, instance, edit, reopen }
 }
 
 test('editing inherited text in the panel persists the unbind on just that instance', async () => {
-  const { editor, graph, headline, instance, editAndReopen } = await componentPanel()
+  const { editor, graph, headline, instance, edit, reopen } = await componentPanel()
   const word = graph.createVariable('Headline', 'STRING', graph.createCollection('Brand').id, headline.text)
   editor.bindVariable(headline.id, 'text', word.id)
-  const saved = await editAndReopen('instance')
+  await edit('instance')
+  const saved = await reopen()
   const copy = saved.getChildren(instance.id)[0]!
   expect(copy.text).toBe('Market day')
   expect(copy.boundVariables.text).toBeUndefined()
@@ -1258,9 +1270,10 @@ test('editing inherited text in the panel persists the unbind on just that insta
 })
 
 test('editing a main component in the panel saves its text property default with the headline', async () => {
-  const { editor, card, headline, instance, editAndReopen } = await componentPanel()
+  const { editor, card, headline, instance, edit, reopen } = await componentPanel()
   editor.exposeComponentProperty(headline.id, 'TEXT', 'Headline')
-  const saved = await editAndReopen('component')
+  await edit('component')
+  const saved = await reopen()
   expect(saved.getNode(headline.id)!.text).toBe('Market day')
   expect(saved.getNode(card.id)!.componentPropertyDefinitions[0]!.defaultValue).toBe('Market day')
   expect(saved.getChildren(instance.id)[0]!.text).toBe('Market day')
@@ -1273,14 +1286,64 @@ test('editing a main component in the panel saves its text property default with
   expect(component.componentPropertyDefinitions[0]!.defaultValue).toBe('Market day')
 })
 
+test('editing an assigned instance headline survives a main font change and reopening', async () => {
+  const { editor, card, headline, instance, edit, reopen } = await componentPanel()
+  const property = editor.exposeComponentProperty(headline.id, 'TEXT', 'Headline')!
+  editor.setInstanceComponentProperty(instance.id, property, 'Assigned')
+  await edit('instance')
+  const assignment = () => Object.values(editor.graph.getNode(instance.id)!.componentPropertyAssignments)
+  const copy = () => editor.graph.getChildren(instance.id)[0]!
+  expect(copy().text).toBe('Market day')
+  editor.updateNode(headline.id, { fontSize: 40 })
+  editor.graph.syncInstances(card.id)
+  expect(copy()).toMatchObject({ text: 'Market day', fontSize: 40 })
+  expect(assignment()).toEqual(['Market day'])
+  const saved = await reopen()
+  expect(saved.getChildren(instance.id)[0]!.text).toBe('Market day')
+  expect(Object.values(saved.getNode(instance.id)!.componentPropertyAssignments)).toEqual(['Market day'])
+  expect(saved.getNode(card.id)!.componentPropertyDefinitions[0]!.defaultValue).toBe('Big Sale')
+  editor.undoAction()
+  expect(assignment()).toEqual(['Assigned'])
+  expect(copy().text).toBe('Assigned')
+  editor.redoAction()
+  expect(assignment()).toEqual(['Market day'])
+})
+
+test.each(['plain', 'variable'])('native Undo returns a %s headline to inheritance and keeps other instance overrides', async kind => {
+  const { editor, graph, card, headline, instance, edit, reopen } = await componentPanel()
+  if (kind === 'variable') {
+    const word = graph.createVariable('Headline', 'STRING', graph.createCollection('Brand').id, headline.text)
+    editor.bindVariable(headline.id, 'text', word.id)
+  }
+  editor.updateNode(graph.getChildren(instance.id)[0]!.id, { fontSize: 36 })
+  const input = await edit('instance')
+  await input('Big Sale', 'historyUndo')
+  if (kind === 'variable') {
+    await input('Market day', 'historyRedo')
+    expect(editor.graph.getChildren(instance.id)[0]!.text).toBe('Market day')
+    await input('Big Sale', 'historyUndo')
+    expect(editor.graph.getChildren(instance.id)[0]!.boundVariables.text).toBeDefined()
+    editor.graph.unbindVariable(headline.id, 'text')
+  }
+  editor.updateNode(headline.id, { text: 'New sale', fontSize: 48 })
+  editor.graph.syncInstances(card.id)
+  expect(editor.graph.getChildren(instance.id)[0]).toMatchObject({ text: 'New sale', fontSize: 36 })
+  const saved = await reopen()
+  expect(saved.getChildren(instance.id)[0]).toMatchObject({ text: 'New sale', fontSize: 36 })
+  saved.updateNode(headline.id, { text: 'Tomorrow' })
+  saved.syncInstances(card.id)
+  expect(saved.getChildren(instance.id)[0]!.text).toBe('Tomorrow')
+})
+
 const longWord = 'a'.repeat(200)
 const backspaces = Array.from(longWord, (_, i) => 'Big ' + longWord.slice(0, -i - 1))
 test.each([
   { deletion: 'selected word', word: 'Sale', values: ['Big '] },
   { deletion: 'grouped backspaces', word: 'Sale', values: ['Big Sal', 'Big Sa', 'Big S', 'Big '] },
   { deletion: '200 grouped backspaces', word: longWord, values: backspaces },
+  { deletion: '200 grouped backspaces then a paste', word: longWord, values: backspaces, paste: 'New' },
   { deletion: '200 grouped backspaces after typing', word: longWord, values: backspaces, prefix: 'Old ' },
-])('native Undo of $deletion in the focused field restores the underline through save and reopen', async ({ word, values, prefix = 'Big ' }) => {
+])('native Undo of $deletion in the focused field restores the underline through save and reopen', async ({ word, values, prefix = 'Big ', paste }) => {
   const { editor, page, root, button, ignore } = await mountWithText()
   const text = 'Big ' + word
   const styleRuns = [{ start: 4, length: word.length, style: { textDecoration: 'UNDERLINE' as const } }]
@@ -1288,15 +1351,14 @@ test.each([
   click(button('Text'))
   await nextTick()
   const field = findAll(root, node => node.tag === 'textarea')[0]!
-  ;(field.onFocus as () => void)()
-  const input = async (value: string, inputType: string, selectionStart = value.length) => {
-    Object.assign(field, { value, selectionStart })
-    ;(field.onInput as (event: object) => void)({ target: field, inputType })
-    await nextTick()
-  }
+  const input = focusField(field)
   if (layer.text !== text) await input(text, 'insertText', 3)
   expect(layer.styleRuns).toEqual(styleRuns)
   for (const value of values) await input(value, 'deleteContentBackward')
+  if (paste) {
+    await input('Big ' + paste, 'insertFromPaste')
+    await input('Big ', 'historyUndo')
+  }
   expect(layer.styleRuns).toEqual([])
   expect(ignore({ key: 'z', ctrlKey: true, target: { tagName: 'TEXTAREA' } } as unknown as KeyboardEvent)).toBe(true)
   await input(text, 'historyUndo')

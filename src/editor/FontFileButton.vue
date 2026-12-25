@@ -39,7 +39,7 @@ async function listFonts() {
 </script>
 
 <template>
-  <input ref="input" type="file" accept=".ttf,.otf,.woff,.woff2" hidden @change="openFile">
+  <input ref="input" type="file" aria-label="Open font file" accept=".ttf,.otf,.woff,.woff2" hidden @change="openFile">
   <button type="button" class="button-secondary" @click="input?.click()">Open font file</button>
   <details v-if="!compact && userFontFamilies.length">
     <summary class="button-secondary">Fonts saved in this browser ({{ userFontFamilies.length }})</summary>

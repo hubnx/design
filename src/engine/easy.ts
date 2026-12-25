@@ -8,9 +8,12 @@ import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
+import { findInstanceAncestor } from '@open-pencil/scene-graph/instances'
+import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
 import { DEFAULT_HISTORY_LIMIT } from '@open-pencil/scene-graph/undo'
+import { variableBindingOwner } from '@open-pencil/scene-graph/variables'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
@@ -37,45 +40,76 @@ function manualChanges(node: SceneNode, changes: Partial<SceneNode>, followed: (
   return changes
 }
 
-function fieldState({ text, styleRuns, textParagraphs, boundVariables }: SceneNode) {
-  return { text, styleRuns, textParagraphs, boundVariables }
+const bindingFields = ['boundVariables', bindingOverrideField('text')]
+const textFields = ['text', 'styleRuns', 'textParagraphs', 'width', 'height', ...bindingFields]
+
+function fieldState(graph: SceneGraph, node: SceneNode, instance?: SceneNode) {
+  const { text, styleRuns, textParagraphs, boundVariables } = node
+  const inherited = new Map<string, string[]>()
+  function remember(owner: SceneNode, fields: string[]) {
+    inherited.set(owner.id, fields.filter(field => !hasInstanceOverride(owner.instanceOverrides, owner.id, node.id, field)))
+  }
+  if (instance) {
+    remember(instance, textFields)
+    // A binding on a nested copy is also recorded on its outer instance.
+    const owner = variableBindingOwner(graph, node)
+    if (owner !== instance) remember(owner, bindingFields)
+  }
+  return { changes: { text, styleRuns, textParagraphs, boundVariables }, inherited, groupStart: false }
 }
 
 export type FieldInput = { text: string; caret: number; inputType: string }
 type FieldState = ReturnType<typeof fieldState>
-type FieldHistory = { states: FieldState[]; index: number; group?: string; groupStart?: FieldState }
+type FieldHistory = { states: FieldState[]; index: number; group?: string }
 const fieldHistory = new WeakMap<SceneNode, FieldHistory>()
 
-function historyFor(node: SceneNode): FieldHistory | undefined {
+function historyFor(graph: SceneGraph, node: SceneNode, instance?: SceneNode): FieldHistory | undefined {
   const history = fieldHistory.get(node)
-  const current = history?.states[history.index]
+  const current = history?.states[history.index]?.changes
   // Undo from the toolbar or formatting on the canvas can change the same layer.
   if (current && current.text === node.text && current.styleRuns === node.styleRuns &&
       current.textParagraphs === node.textParagraphs && current.boundVariables === node.boundVariables) return history
   fieldHistory.delete(node)
-  if (node.styleRuns.length || node.textParagraphs.length || 'text' in node.boundVariables) {
-    return { states: [fieldState(node)], index: 0 }
+  if (instance || node.styleRuns.length || node.textParagraphs.length || 'text' in node.boundVariables) {
+    return { states: [fieldState(graph, node, instance)], index: 0 }
+  }
+}
+
+// updateNode claims the fields it writes even when Undo returns them to their inherited values.
+function restoreInheritance(graph: SceneGraph, node: SceneNode, state: FieldState) {
+  for (const [id, fields] of state.inherited) {
+    const owner = graph.getNode(id)
+    if (!owner) continue
+    graph.willChangeNode(owner)
+    for (const field of fields) deleteInstanceOverride(owner.instanceOverrides, id, node.id, field)
+    graph.updateNode(id, { instanceOverrides: owner.instanceOverrides })
   }
 }
 
 // The browser groups keystrokes itself. Match the value it restored to the formatting
 // it had then, even when several inputs made up one native Undo or Redo.
 export function editField(editor: Editor, node: SceneNode, { text, caret, inputType }: FieldInput, coalesceKey: string) {
-  const history = historyFor(node)
+  const instance = findInstanceAncestor(editor.graph, node.id)
+  const history = historyFor(editor.graph, node, instance)
   let restore = -1
-  if (history && inputType === 'historyUndo') restore = history.states.findLastIndex((state, i) => i < history.index && state.text === text)
-  if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.text === text)
+  if (history && inputType === 'historyUndo') restore = history.states.findLastIndex((state, i) => i < history.index && state.changes.text === text)
+  if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.changes.text === text)
   const restored = history?.states[restore]
   editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
     // The graph records a per-field override on the instance, including an explicit unbind.
-    const binding = restored?.boundVariables.text
+    const binding = restored?.changes.boundVariables.text
     if (binding) editor.graph.bindVariable(node.id, 'text', binding)
     else if (node.boundVariables.text) editor.graph.unbindVariable(node.id, 'text')
-    const changes = restored ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
+    const changes = restored?.changes ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
     editor.updateNode(node.id, changes)
+    if (restored) restoreInheritance(editor.graph, node, restored)
 
     const propertyId = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')?.propertyId
     if (!propertyId) return
+    if (instance) {
+      if (propertyId in instance.componentPropertyAssignments) editor.setInstanceComponentProperty(instance.id, propertyId, text)
+      return
+    }
     const owner = editor.getComponentPropertyAuthoring(node.id)?.owners.find(component =>
       component.componentPropertyDefinitions.some(definition => definition.id === propertyId))
     if (owner) editor.setComponentPropertyDefault(owner.id, propertyId, text)
@@ -84,11 +118,13 @@ export function editField(editor: Editor, node: SceneNode, { text, caret, inputT
     const group = `${coalesceKey}:${inputType}`
     if (restore < 0) {
       const { states, index } = history
-      // A browser can undo a whole run of backspaces. Evict an intermediate value before its start.
-      if (group !== history.group) history.groupStart = states[index]
+      if (group !== history.group) states[index]!.groupStart = true
       states.length = index + 1
-      states.push(fieldState(node))
-      if (states.length > DEFAULT_HISTORY_LIMIT) states.splice(states[0] === history.groupStart ? 1 : 0, 1)
+      // Undo can cross several groups. Discard intermediate keystrokes before group boundaries.
+      if (states.length === DEFAULT_HISTORY_LIMIT) {
+        states.splice(Math.max(0, states.findIndex(state => !state.groupStart)), 1)
+      }
+      states.push(fieldState(editor.graph, node, instance))
     }
     history.group = group
     history.index = restore < 0 ? history.states.length - 1 : restore
