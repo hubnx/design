@@ -5,8 +5,10 @@ import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
+import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { createSlotProperty, ownsSlotContent } from '@open-pencil/scene-graph/slots'
-import { createDesignEditor, openFigBytes, provideEditor, serializeDocument, useEditorKeyboard } from './index.ts'
+import { PNG } from 'pngjs'
+import { createDesignEditor, exportDesign, openFigBytes, provideEditor, serializeDocument, useEditorKeyboard } from './index.ts'
 import { bundledIcons } from './icons.ts'
 import {
   ELEMENT_ACCENT, FRAMES, SHAPES, insertFrame, insertIcon, insertShape, searchIcons,
@@ -147,6 +149,9 @@ describe('shapes, frames and icons engine insertion', () => {
     expect(loves.icons[0]).toBe('lucide:heart')
     expect(emails.icons).toContain('lucide:mail')
     expect(emails.icons[0]).toBe('lucide:mail')
+    const emailSearch = await searchIcons(editor, 'email search')
+    expect(emailSearch.icons).toContain('lucide:mail-search')
+    expect(emailSearch.icons[0]).toBe('lucide:mail-search')
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -237,6 +242,123 @@ describe('shapes, frames and icons engine insertion', () => {
     expect(Math.abs(iconCenter.x - dropB.x)).toBeLessThanOrEqual(1)
     expect(Math.abs(iconCenter.y - dropB.y)).toBeLessThanOrEqual(1)
   })
+
+  test('inserting an element ends an unfinished vector edit in its own undo step so undoing the insertion keeps the path change across reopen', async () => {
+    const { editor, graph } = createDesignEditor()
+    editor.setViewportSize(800, 600)
+
+    const heartId = await insertIcon(editor, 'lucide:heart')
+    const path = graph.getChildren(heartId!)[0]!
+    const initialVertices = path.vectorNetwork!.vertices.length
+    expect(initialVertices).toBeGreaterThan(2)
+
+    editor.enterNodeEditMode(path.id)
+    editor.nodeEditSelectVertex(0, false)
+    editor.nodeEditDeleteSelected()
+    expect(editor.state.nodeEditState?.vertices).toHaveLength(initialVertices - 1)
+
+    const starId = insertShape(editor, 'star')
+    expect(editor.state.nodeEditState).toBeNull()
+    expect(editor.undo.peekUndo()?.label).toBe('Add Star')
+
+    editor.undoAction()
+    expect(graph.getNode(starId)).toBeUndefined()
+    expect(graph.getNode(path.id)?.vectorNetwork?.vertices).toHaveLength(initialVertices - 1)
+
+    const bytes = await serializeDocument(editor)
+    const reopened = createDesignEditor()
+    expect(await openFigBytes(reopened.editor, bytes)).toBe(true)
+    const reopenedPath = [...reopened.editor.graph.nodes.values()].find((node) => node.type === 'VECTOR')!
+    expect(reopenedPath.vectorNetwork?.vertices).toHaveLength(initialVertices - 1)
+  })
+
+  test.each([
+    ['browser', 'star'],
+    ['photo-print', 'heart'],
+  ] as const)('after adding %s on a blank Instagram post, dragging %s onto unused white space stays visible in exported PNG', async (frameKind, elementKind) => {
+    const { editor, graph } = createDesignEditor()
+    editor.setViewportSize(1080, 1080)
+    editor.createShape('FRAME', 0, 0, 1080, 1080)
+    insertFrame(editor, frameKind, { x: 540, y: 540 })
+
+    const before = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 0.25 })).data as Uint8Array))
+    const placedId = elementKind === 'star'
+      ? insertShape(editor, 'star', { x: 120, y: 120 })
+      : (await insertIcon(editor, 'lucide:heart', { x: 120, y: 120 }))!
+    const placed = graph.getNode(placedId)!
+    const placedColor = elementKind === 'star'
+      ? placed.fills[0]?.color
+      : graph.getChildren(placed.id)[0]?.strokes[0]?.color
+    expect(placedColor).toEqual(ELEMENT_ACCENT)
+
+    const after = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 0.25 })).data as Uint8Array))
+    let changedPixels = 0
+    for (let i = 0; i < before.data.length; i += 4) {
+      if (before.data[i] !== after.data[i] || before.data[i + 1] !== after.data[i + 1] || before.data[i + 2] !== after.data[i + 2]) changedPixels++
+    }
+    expect(changedPixels).toBeGreaterThan(0)
+  })
+
+  test('decorative frames preserve their custom stroke tint instead of copying their white fill even on a blank page', () => {
+    const { editor, graph, page } = createDesignEditor()
+    editor.setViewportSize(800, 600)
+    const teal = { r: 0.1, g: 0.6, b: 0.7, a: 1 }
+    const seed = graph.createNode('RECTANGLE', page.id, {
+      x: 0, y: 0, width: 40, height: 40,
+      fills: [{ type: 'SOLID', color: teal, opacity: 1, visible: true }],
+    })
+    editor.select([seed.id])
+    insertFrame(editor, 'browser', { x: 200, y: 200 })
+
+    const starId = insertShape(editor, 'star', { x: 680, y: 450 })
+    expect(graph.getNode(starId)!.fills[0]?.color).toEqual(teal)
+  })
+
+  test('insertions into a First on top auto-layout frame land on top of existing opaque layers', async () => {
+    const { editor, graph, page } = createDesignEditor()
+    editor.setViewportSize(800, 600)
+    const frame = graph.createNode('FRAME', page.id, {
+      x: 0, y: 0, width: 400, height: 400, layoutMode: 'VERTICAL', itemReverseZIndex: true,
+    })
+    const cover = graph.createNode('RECTANGLE', frame.id, {
+      name: 'Cover', x: 0, y: 0, width: 400, height: 400,
+      fills: [{ type: 'SOLID', color: { r: 0.2, g: 0.2, b: 0.2, a: 1 }, opacity: 1, visible: true }],
+    })
+
+    const starId = insertShape(editor, 'star', { x: 200, y: 200 })
+    expect(graph.getNode(starId)!.parentId).toBe(frame.id)
+    expect(paintOrder(frame).at(-1)).toBe(starId)
+    expect(frame.childIds[0]).toBe(starId)
+
+    const heartId = (await insertIcon(editor, 'lucide:heart', { x: 200, y: 200 }))!
+    expect(graph.getNode(heartId)!.parentId).toBe(frame.id)
+    expect(paintOrder(frame).at(-1)).toBe(heartId)
+    expect(frame.childIds[0]).toBe(heartId)
+
+    editor.undoAction()
+    expect(paintOrder(frame).at(-1)).toBe(starId)
+    editor.undoAction()
+    expect(frame.childIds).toEqual([cover.id])
+  })
+
+  test('bundled Lucide provider clears a rejected initial import so Retry loads previews after recovery', async () => {
+    let fail = true
+    vi.resetModules()
+    vi.doMock('@iconify-json/lucide/icons.json', async (importOriginal) => {
+      if (fail) throw new Error('Lucide chunk offline')
+      return importOriginal()
+    })
+    try {
+      const { bundledIcons: freshIcons } = await import('./icons.ts')
+      await expect(freshIcons.previews(['lucide:heart'])).rejects.toThrow()
+      fail = false
+      const loaded = await freshIcons.previews(['lucide:heart'])
+      expect(loaded.get('lucide:heart')).toContain('<svg')
+    } finally {
+      vi.doUnmock('@iconify-json/lucide/icons.json')
+      vi.resetModules()
+    }
+  })
 })
 
 type VNodeMock = { tag?: string; text?: string; children: VNodeMock[]; [key: string]: unknown }
@@ -268,11 +390,13 @@ function mountPanel(canvasRect = { left: 100, top: 50 }, withKeyboard = false) {
     removeEventListener(type: string, fn: EventListener) { canvasListeners.get(type)?.delete(fn) },
   }
   const windowListeners = new Map<string, Set<EventListener>>()
-  class FakeButton {}
+  class FakeElement {}
+  class FakeButton extends FakeElement {}
+  vi.stubGlobal('Element', FakeElement)
   vi.stubGlobal('HTMLButtonElement', FakeButton)
-  vi.stubGlobal('HTMLInputElement', class {})
-  vi.stubGlobal('HTMLTextAreaElement', class {})
-  vi.stubGlobal('HTMLElement', class {})
+  vi.stubGlobal('HTMLInputElement', class extends FakeElement {})
+  vi.stubGlobal('HTMLTextAreaElement', class extends FakeElement {})
+  vi.stubGlobal('HTMLElement', class extends FakeElement {})
   vi.stubGlobal('window', {
     addEventListener(type: string, fn: EventListener) {
       const set = windowListeners.get(type) ?? new Set()
@@ -318,9 +442,10 @@ function mountPanel(canvasRect = { left: 100, top: 50 }, withKeyboard = false) {
     },
   })
 
+  const openLayer = vi.fn()
   const KeyboardProbe = defineComponent({
     setup() {
-      useEditorKeyboard({ active: () => true })
+      useEditorKeyboard({ active: () => true, shortcuts: [{ id: 'open-layer', keys: 'Enter', run: openLayer }] })
       return () => h(ElementsPanel, { canvasReady: true, onClose })
     },
   })
@@ -356,18 +481,17 @@ function mountPanel(canvasRect = { left: 100, top: 50 }, withKeyboard = false) {
       if (stopped) break
       if (typeof node.onKeydown === 'function') (node.onKeydown as (e: unknown) => void)(event)
     }
-    expect(defaultPrevented).toBe(false)
-    expect(target.tag).toBe('button')
-    expect(target.type).toBe('button')
-    expect(Boolean(target.disabled)).toBe(false)
-    ;(target.onClick as (e: { detail: number }) => void)({ detail: 0 })
+    if (!defaultPrevented && target instanceof FakeButton && target.type === 'button' && !target.disabled && target.tabindex !== '-1') {
+      ;(target.onClick as (e: { detail: number }) => void)({ detail: 0 })
+    }
+    return { defaultPrevented }
   }
-  return { app, editor, page, root, section, button, dispatchCanvas, pressEnter, onClose }
+  return { app, editor, page, root, section, button, dispatchCanvas, pressEnter, openLayer, onClose }
 }
 
 describe('ElementsPanel click, keyboard, search and drag', () => {
   test('click, Enter and drag insert shapes, icons and frames undoably with bundled search previews', async () => {
-    const { app, editor, page, root, section, button, dispatchCanvas, pressEnter, onClose } = mountPanel({ left: 100, top: 50 }, true)
+    const { app, editor, page, root, section, button, dispatchCanvas, pressEnter, openLayer, onClose } = mountPanel({ left: 100, top: 50 }, true)
     try {
       await vi.waitFor(() => expect(button('Heart', section('Icons'))).toBeDefined(), { timeout: 10_000 })
 
@@ -382,8 +506,12 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
       editor.undoAction()
       expect(editor.graph.getChildren(page.id)).toHaveLength(0)
 
-      // Enter key on a focused native button passes through editor keyboard and panel without interception.
-      pressEnter(button('Phone', section('Frames')))
+      // Editor keyboard intercepts Enter on non-button targets, but lets focused native tile buttons activate.
+      expect(pressEnter({ tag: 'div', children: [] }).defaultPrevented).toBe(true)
+      expect(openLayer).toHaveBeenCalledOnce()
+      openLayer.mockClear()
+      expect(pressEnter(button('Phone', section('Frames'))).defaultPrevented).toBe(false)
+      expect(openLayer).not.toHaveBeenCalled()
       expect(editor.getSelectedNode()).toMatchObject({ type: 'FRAME', name: 'Phone', x: 270, y: 40 })
       editor.undoAction()
       expect(editor.graph.getChildren(page.id)).toHaveLength(0)

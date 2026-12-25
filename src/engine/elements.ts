@@ -10,7 +10,9 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { clipsChildren } from '@open-pencil/scene-graph/node-defaults'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 import { claimSlotContent, slotScope } from '@open-pencil/scene-graph/slots'
-import { bundledIcons } from './icons.ts'
+import { endEdits } from './document-io.ts'
+import { putOnTop } from './easy.ts'
+import { bundledIcons, loadLucide } from './icons.ts'
 
 export type ShapeKind = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'triangle' | 'star' | 'line' | 'arrow'
 export type FrameKind = 'phone' | 'browser' | 'photo-print'
@@ -45,9 +47,19 @@ export const FEATURED_ICONS: readonly string[] = [
 const solid = (color: Color, opacity = 1): Fill => ({ type: 'SOLID', color: { ...color }, opacity, visible: true })
 const stroke = (color: Color, weight = 4, cap: StrokeCap = 'NONE'): Stroke =>
   ({ type: 'SOLID', color: { ...color }, opacity: 1, visible: true, weight, align: 'CENTER', cap })
-const solidColor = (paints: readonly { type: string; visible: boolean; color: Color }[]): Color | null => {
-  const paint = paints.find((item) => item.visible && item.type === 'SOLID')
+const solidColor = (paints: readonly { type: string; visible: boolean; color: Color; opacity?: number }[], minAlpha = 0): Color | null => {
+  const paint = paints.find((item) => item.visible && item.type === 'SOLID' && (item.opacity ?? 1) * (item.color.a ?? 1) > minAlpha)
   return paint ? { ...paint.color, a: 1 } : null
+}
+const sameColor = (a: Color, b: Color) =>
+  Math.abs(a.r - b.r) < 0.02 && Math.abs(a.g - b.g) < 0.02 && Math.abs(a.b - b.b) < 0.02
+
+function containerBackground(graph: SceneGraph, containerId?: string): Color | null {
+  for (let node = containerId ? graph.getNode(containerId) : undefined; node && node.type !== 'CANVAS'; node = node.parentId ? graph.getNode(node.parentId) : undefined) {
+    const fill = solidColor(node.fills, 0.5)
+    if (fill) return fill
+  }
+  return null
 }
 
 export function iconLabel(name: string): string {
@@ -57,14 +69,18 @@ export function iconLabel(name: string): string {
 
 export function elementColor(editor: Editor, containerId?: string): Color {
   const selected = editor.getSelectedNode()
+  const background = containerBackground(editor.graph, containerId)
+  const visible = (color: Color | null) => (color && (!background || !sameColor(color, background)) ? color : null)
   if (selected) {
     const tinted = readIcon(selected) ? iconColor(editor.graph, selected) : null
-    if (tinted) return { ...tinted, a: 1 }
-    // Skip the target container's own background fill so new elements stay visible on it.
-    const found = (selected.id === containerId ? null : solidColor(selected.fills)) ?? solidColor(selected.strokes)
+    if (tinted) return visible({ ...tinted, a: 1 }) ?? visible({ ...ELEMENT_ACCENT }) ?? { ...WHITE }
+    // Skip fills that match the target container's background, and white decorative frames that carry their colour on strokes.
+    const fill = selected.id === containerId ? null : visible(solidColor(selected.fills))
+    const strokeColor = visible(solidColor(selected.strokes))
+    const found = selected.type === 'FRAME' && fill && sameColor(fill, WHITE) && strokeColor ? strokeColor : (fill ?? strokeColor)
     if (found) return found
   }
-  return { ...ELEMENT_ACCENT }
+  return visible({ ...ELEMENT_ACCENT }) ?? { ...WHITE }
 }
 
 function containsVisiblePoint(graph: SceneGraph, pageId: string, nodeId: string, point: CanvasPoint): boolean {
@@ -113,6 +129,7 @@ function commitNode(editor: Editor, label: string, ownStep: boolean, parentId: s
     const scope = slotScope(editor.graph, resolvedParent)
     if (scope.kind === 'slot') claimSlotContent(editor.graph, scope)
     const node = create(resolvedParent)
+    putOnTop(editor, [node.id])
     editor.select([node.id])
     return node.id
   })
@@ -170,7 +187,7 @@ function createFrameNode(editor: Editor, kind: FrameKind, color: Color, base: Pa
 
 function insertGeometry(editor: Editor, meta: { label: string; width: number; height: number }, at: CanvasPoint | undefined,
   make: (color: Color, base: Partial<SceneNode>, parentId: string) => SceneNode): string {
-  editor.commitTextEdit(); editor.setTool('SELECT')
+  endEdits(editor); editor.setTool('SELECT')
   const target = placement(editor, meta.width, meta.height, at)
   const base: Partial<SceneNode> = {
     name: meta.label, x: target.x, y: target.y, width: meta.width, height: meta.height,
@@ -186,7 +203,6 @@ export const insertFrame = (editor: Editor, kind: FrameKind, at?: CanvasPoint): 
   insertGeometry(editor, FRAMES.find((frame) => frame.id === kind)!, at, (color, base, parentId) => createFrameNode(editor, kind, color, base, parentId))
 
 export async function insertIcon(editor: Editor, name: string, at?: CanvasPoint): Promise<string | null> {
-  editor.commitTextEdit(); editor.setTool('SELECT')
   const graph = editor.graph
   const pageId = editor.state.currentPageId
   const viewport = editor.getViewportSize()
@@ -194,11 +210,11 @@ export async function insertIcon(editor: Editor, name: string, at?: CanvasPoint)
   const icon = (await editor.iconProvider.icons([name], ELEMENT_ICON_SIZE)).get(name)
   if (!icon || !icon.paths.length) throw new Error(`Icon “${name}” not found`)
   if (editor.graph !== graph || editor.state.currentPageId !== pageId) return null
+  endEdits(editor); editor.setTool('SELECT')
   const target = placement(editor, ELEMENT_ICON_SIZE, ELEMENT_ICON_SIZE, point)
-  const color = elementColor(editor, target.parentId)
   return commitNode(editor, iconLabel(name), true, target.parentId, (parentId) =>
     placeIcon(editor.graph, parentId, icon, {
-      size: ELEMENT_ICON_SIZE, color,
+      size: ELEMENT_ICON_SIZE, color: elementColor(editor, parentId),
       overrides: { x: target.x, y: target.y, ...(target.layoutPositioning && parentId === target.parentId ? { layoutPositioning: target.layoutPositioning } : {}) },
     }))
 }
@@ -207,7 +223,6 @@ export const insertElement = (editor: Editor, request: ElementRequest, at?: Canv
   request.kind === 'shape' ? insertShape(editor, request.id, at)
     : request.kind === 'frame' ? insertFrame(editor, request.id, at) : insertIcon(editor, request.id, at)
 
-type LucideJson = { icons: Record<string, unknown>; aliases?: Record<string, { parent: string }> }
 type SearchEntry = { name: string; parts: Set<string>; tagWords: Set<string>; terms: string }
 const defaultIconSearch = bundledIcons.search
 // @iconify-json/lucide ships an empty metadata.json without Lucide's per-icon tags, so keep common tags here.
@@ -225,14 +240,14 @@ const ICON_TAGS: Readonly<Record<string, string>> = {
   'shopping-cart': 'shop buy store checkout', 'shopping-bag': 'shop buy retail',
   'credit-card': 'pay payment money billing', 'dollar-sign': 'money price cost cash',
   music: 'audio song note sound', play: 'video start media', lock: 'secure private password security',
-  shield: 'security protect safe', bell: 'notification alert alarm', 'message-circle': 'chat comment talk',
+  shield: 'security protect safe', bell: 'notification alert alarm', message: 'chat comment talk',
   'share-2': 'share social forward', download: 'save export', upload: 'import send',
   settings: 'gear cog preferences config', sparkles: 'magic shine highlight', gift: 'present birthday reward',
   coffee: 'drink cafe cup', utensils: 'food restaurant eat dining', car: 'auto drive vehicle',
   plane: 'flight travel trip airplane', 'graduation-cap': 'education school study',
-  briefcase: 'work job business office', 'chart-bar': 'graph analytics stats', smile: 'happy emoji face',
+  briefcase: 'work job business office', chart: 'graph analytics stats', smile: 'happy emoji face',
   'thumbs-up': 'like approve yes', zap: 'lightning fast energy bolt', tag: 'label price category',
-  link: 'url chain hyperlink', 'file-text': 'document doc page note', folder: 'directory files',
+  link: 'url chain hyperlink', file: 'document doc page note', folder: 'directory files',
   send: 'submit paper-plane message', compass: 'explore navigate', flag: 'report milestone',
   crown: 'king royal vip', leaf: 'nature eco plant', wifi: 'internet network wireless',
   printer: 'print paper', scissors: 'cut trim', pencil: 'edit write draw', eye: 'view show visible',
@@ -240,14 +255,15 @@ const ICON_TAGS: Readonly<Record<string, string>> = {
   'triangle-exclamation-point': 'warning caution danger alert',
 }
 let lucideIndex: Promise<SearchEntry[]> | undefined
-const loadLucideIndex = () => (lucideIndex ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } })
-  .then((module) => (module.default ?? module) as LucideJson)
+const loadLucideIndex = () => (lucideIndex ??= loadLucide()
   .then((set) => {
     const aliases = new Map<string, string[]>()
     for (const [alias, { parent }] of Object.entries(set.aliases ?? {})) aliases.set(parent, [...(aliases.get(parent) ?? []), alias])
     return Object.keys(set.icons).map((name) => {
-      const extra = [...(aliases.get(name) ?? []), ...(ICON_TAGS[name]?.split(' ') ?? [])]
-      return { name, parts: new Set(name.split('-')), tagWords: new Set(extra.flatMap((token) => token.split('-'))), terms: [name, ...extra].join(' ') }
+      const parts = name.split('-')
+      const partTags = parts.flatMap((part) => (part !== name && ICON_TAGS[part] ? ICON_TAGS[part]!.split(' ') : []))
+      const extra = [...(aliases.get(name) ?? []), ...(ICON_TAGS[name]?.split(' ') ?? []), ...partTags]
+      return { name, parts: new Set(parts), tagWords: new Set(extra.flatMap((token) => token.split('-'))), terms: [name, ...extra].join(' ') }
     })
   })
   .catch((error) => { lucideIndex = undefined; throw error }))
@@ -269,6 +285,6 @@ export async function searchIcons(editor: Editor, query: string, limit = 64): Pr
             : words.every((word) => entry.name.includes(word)) ? 4 : 5
   const matches = (await loadLucideIndex())
     .filter((entry) => words.every((word) => entry.terms.includes(word)))
-    .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name))
+    .sort((a, b) => score(a) - score(b) || a.parts.size - b.parts.size || a.name.localeCompare(b.name))
   return { icons: matches.slice(0, limit).map(({ name }) => `lucide:${name}`), total: matches.length }
 }

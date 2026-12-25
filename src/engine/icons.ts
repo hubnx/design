@@ -2,9 +2,12 @@
 // someone opens the icon picker or places an icon, so it adds nothing to the first load.
 import { createIconifyProvider, type IconProvider } from '@open-pencil/core/icons'
 
-type IconifyJson = { prefix: string; icons: Record<string, unknown>; aliases?: Record<string, unknown>; width?: number; height?: number; info?: { name?: string; total?: number; license?: { title?: string } } }
+export type IconifyJson = { prefix: string; icons: Record<string, unknown>; aliases?: Record<string, { parent: string }>; width?: number; height?: number; info?: { name?: string; total?: number; license?: { title?: string } } }
 let lucide: Promise<IconifyJson> | undefined
-const loadLucide = () => (lucide ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } }).then((module) => (module.default ?? module) as IconifyJson))
+export const loadLucide = () =>
+  (lucide ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } })
+    .then((module) => (module.default ?? module) as IconifyJson)
+    .catch((error) => { lucide = undefined; throw error }))
 
 export const bundledIcons: IconProvider = createIconifyProvider({
   async fetchCollection(prefix, iconNames) {
