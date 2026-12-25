@@ -78,6 +78,10 @@ test.each([
   'function run(x = Function(body)) { var Function = local }',
   'switch (Function(body)) { case 1: let Function }',
   'let frame; if (worker) frame = self; else frame = window; frame.eval(body)',
+  'const root = typeof window === "undefined" ? self : window; new root.Function("return 1")',
+  'const root = flag ? local : self; root.eval(body)',
+  'const key = "eval"; window[key](body)',
+  'const o = { type: Function }; o.type(body)',
 ])('finds one global read in %s', (code) => {
   expect(textToCode(code)).toHaveLength(1)
 })
@@ -92,6 +96,11 @@ test.each([
   'const suffix = ")"; const task = prefix + suffix; function f(suffix) { window.top.setTimeout(task) }',
   String.raw`window["\x73etInterval"]("tick()")`,
   'function schedule() { setTimeout(task) } const task = "tick()"',
+  'const { setTimeout } = window; setTimeout("tick()", 0)',
+  'const { setInterval: repeat } = self; repeat("tick()", 1000)',
+  'const delay = window.setTimeout; delay("tick()", 0)',
+  'const delay = setTimeout; delay("tick()", 0)',
+  'const { task } = { task: "tick()" }; setInterval(task, 1000)',
 ])('finds a possible text timer in %s', (code) => {
   expect(textToCode(code)).toHaveLength(1)
 })
@@ -120,6 +129,43 @@ test.each([
   expect(textToCode(code)).toEqual([])
 })
 
+test('reassigning a global alias leaves only its earlier global call', () => {
+  expect(textToCode('let target = window; target.eval(first); target = local; target.eval(body)'))
+    .toEqual(['target.eval(first)'])
+})
+
+test('a possible overwrite keeps the global path and a saved alias keeps its value', () => {
+  expect(textToCode(`
+    let target = window
+    const saved = target
+    if (flag) target = local
+    target.eval(first)
+    target = local
+    target.eval(second)
+    saved.eval(third)
+  `)).toEqual(['target.eval(first)', 'saved.eval(third)'])
+})
+
+test('timer aliases respect their declaring scope, local overrides and callbacks', () => {
+  expect(textToCode(`
+    const { setTimeout: later } = window
+    later(run, 0)
+    function schedule(later) { later("local()", 0) }
+    { const { setTimeout: later } = local; later("local()", 0) }
+    later("tick()", 0)
+  `)).toEqual(['later("tick()", 0)'])
+})
+
+test('a function can use global aliases and destructured constants declared below it', () => {
+  expect(textToCode(`
+    function run() { root.eval(body); later(task, 0) }
+    let root = window
+    const { setTimeout: later } = root
+    const { task } = { task: "tick()" }
+    run()
+  `)).toEqual(['root.eval(body)', 'later(task, 0)'])
+})
+
 test('only the complete Undici binding is excused, once', () => {
   const id = '/app/node_modules/undici/lib/web/webidl/index.js'
   const binding = 'Function.call.bind(Function.prototype[Symbol.hasInstance])'
@@ -128,6 +174,15 @@ test('only the complete Undici binding is excused, once', () => {
   for (const change of ['Function.call(null, body)', 'Function.call.bind(null, body)', `${binding}(body)`]) {
     expect(newPlaces([[id, change]])).toEqual([`${id}: ${change}`])
   }
+})
+
+test.each(['RovingFocus/RovingFocusGroup', 'Tree/TreeRoot'])('only the as prop type list is excused in %s', (module) => {
+  const id = `/app/node_modules/reka-ui/dist/${module}.js`
+  const types = 'type: [\n\t\t\t\tString,\n\t\t\t\tObject,\n\t\t\t\tFunction\n\t\t\t]'
+  const props = `({ as: { ${types}, required: false } })`
+  expect(newPlaces([[id, props]])).toEqual([])
+  expect(newPlaces([[id, `${props}; ${props}; call(Function)`]])).toEqual([`${id}: ${types}`, `${id}: Function`])
+  expect(newPlaces([[id, props.replace('Function', 'Function(body)')]])).toEqual([`${id}: Function(body)`])
 })
 
 test('a computed name must be fixed and a prop type must be a bare Function', () => {

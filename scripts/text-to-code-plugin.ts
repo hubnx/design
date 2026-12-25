@@ -27,6 +27,8 @@ const directCaller = `function(name,types,owner,invoke,target){
   }
 }`
 
+const asPropTypes = 'type: [\n\t\t\t\tString,\n\t\t\t\tObject,\n\t\t\t\tFunction\n\t\t\t]'
+
 /**
  * The shipped places that hold such code and never need it: the module, the text at the place, and why. Each line excuses
  * one place, so the same text a second time, or in another module, stops the build.
@@ -40,6 +42,8 @@ const known: ReadonlyArray<readonly [module: string, text: string, why: string]>
   ['elkjs/lib/elk.bundled.js', '$wnd.Function', 'the compiler’s table of class names, never called'],
   ['elkjs/lib/elk-worker.min.js', '$wnd.Function', 'the same in its worker'],
   ['undici/lib/web/webidl/index.js', 'Function.call.bind(Function.prototype[Symbol.hasInstance])', 'binds Function.prototype’s own call'],
+  ['reka-ui/dist/RovingFocus/RovingFocusGroup.js', asPropTypes, 'Vue checks the as prop against these component types'],
+  ['reka-ui/dist/Tree/TreeRoot.js', asPropTypes, 'the same as prop on the layer tree'],
 ]
 
 type Node = { type: string; start: number; end: number; [key: string]: any }
@@ -47,37 +51,61 @@ const makers = new Set(['eval', 'Function'])
 const timers = new Set(['setTimeout', 'setInterval'])
 const globals = new Set(['window', 'globalThis', 'self', 'global', 'top', 'parent', 'frames'])
 
-/** Only fixed names count. A name assembled at runtime is outside this guard. */
-function propertyName(node: Node): string | undefined {
-  const key = node.property ?? node.key
-  if (!node.computed && key?.type === 'Identifier') return key.name
-  if (key?.type === 'Literal') return key.value
-  if (key?.type === 'TemplateLiteral' && !key.expressions.length) return key.quasis[0].value.cooked
+// A scope inherits its enclosing bindings. Only a constant keeps its initializer and the scope it was written in.
+type Scope = { [name: string]: { init?: Node; scope: Scope; global?: boolean; timer?: boolean } }
+
+function constant(node: Node, scope: Scope) {
+  const seen = new Set<Node>()
+  while (node.type === 'Identifier' && !seen.has(node)) {
+    const binding = scope[node.name]
+    if (!binding?.init) break
+    seen.add(node)
+    node = binding.init
+    scope = binding.scope
+  }
+  return { node, scope }
 }
 
-// A scope inherits its enclosing bindings. Only a constant keeps its initializer and the scope it was written in.
-type Scope = { [name: string]: { init?: Node; scope: Scope; global?: boolean } }
+/** Only fixed names count. A name assembled at runtime is outside this guard. */
+function propertyName(node: Node, scope: Scope): string | undefined {
+  let key = node.property ?? node.key
+  if (!key) return
+  if (!node.computed && key.type === 'Identifier') return key.name
+  if (key.type === 'Identifier') key = constant(key, scope).node
+  if (key.type === 'Literal') return key.value
+  if (key.type === 'TemplateLiteral' && !key.expressions.length) return key.quasis[0].value.cooked
+}
 
-function globalObject(node: Node, scope: Scope, seen = new Set<Node>()): boolean {
-  if (node.type === 'ChainExpression') return globalObject(node.expression, scope, seen)
-  if (node.type === 'MemberExpression') return globals.has(propertyName(node) ?? '') && globalObject(node.object, scope, seen)
+function objectProperty(source: Node, name: string, scope: Scope) {
+  const object = constant(source, scope)
+  if (object.node.type !== 'ObjectExpression') return
+  const property = object.node.properties.findLast((p: Node) => propertyName(p, object.scope) === name)
+  if (property) return { init: property.value as Node, scope: object.scope }
+}
+
+function isGlobal(node: Node, scope: Scope, kind: 'global' | 'timer' = 'global', seen = new Set<Node>()): boolean {
+  if (seen.has(node)) return false
+  seen.add(node)
+  const matches = (value: Node) => isGlobal(value, scope, kind, seen)
+  if (node.type === 'ChainExpression') return matches(node.expression)
+  if (node.type === 'ConditionalExpression') return matches(node.consequent) || matches(node.alternate)
+  if (node.type === 'LogicalExpression') return matches(node.left) || matches(node.right)
+  const names = kind === 'global' ? globals : timers
+  if (node.type === 'MemberExpression') return names.has(propertyName(node, scope) ?? '') && isGlobal(node.object, scope, 'global', seen)
   if (node.type !== 'Identifier') return false
   const binding = scope[node.name]
-  if (!binding) return globals.has(node.name)
-  if (binding.global) return true
-  if (!binding.init || seen.has(binding.init)) return false
-  seen.add(binding.init)
-  return globalObject(binding.init, binding.scope, seen)
+  if (!binding) return names.has(node.name)
+  return binding[kind] ?? (!!binding.init && isGlobal(binding.init, binding.scope, kind, seen))
 }
 
 /** Asking what something is, or a name that isn't the global at all, turns nothing into code. */
-function harmless(node: Node, parent: Node): boolean {
+function harmless(node: Node, parent: Node, scope: Scope): boolean {
   switch (parent.type) {
     case 'BinaryExpression': return true
     case 'UnaryExpression': return parent.operator === 'typeof'
-    case 'MemberExpression': return parent.object === node ? propertyName(parent) === 'prototype' : !parent.computed
+    case 'MemberExpression': return parent.object === node ? propertyName(parent, scope) === 'prototype' : !parent.computed
     case 'Property':
-      if (parent.value === node) return propertyName(parent) === 'type' && node.type === 'Identifier' && node.name === 'Function'
+      if (parent.value === node) return propertyName(parent, scope) === 'type' && node.type === 'Identifier' && node.name === 'Function'
       return !parent.computed
     case 'MethodDefinition': case 'PropertyDefinition': return parent.key === node && !parent.computed
     case 'ImportSpecifier': return parent.imported === node
@@ -104,27 +132,42 @@ function isText(node: Node | undefined, scope: Scope, seen = new Set<Node>()): b
 export function textToCode(code: string): string[] {
   if (!/\b(?:eval|Function|setTimeout|setInterval)\b|\\/.test(code)) return []
   const found: string[] = []
-  // A later declaration can shadow an earlier read. Defer only the possible findings until all scopes are filled.
-  const aliases: Array<() => void> = []
+  // A function can refer to declarations below it. Seed those bindings after scope discovery,
+  // then replay the initializers alongside assignments and reads in source order.
+  const declarations: Array<() => void> = []
   const checks: Array<() => void> = []
   const report = (place: Node) => found.push(code.slice(place.start, place.end))
 
   // ELK, for example, assigns its local $wnd from window, global or self.
-  function readPattern(pattern: Node, source: Node, scope: Scope) {
-    if (pattern.type === 'AssignmentPattern') pattern = pattern.left
-    if (pattern.type === 'Identifier') aliases.push(() => {
+  function readPattern(
+    pattern: Node, source: Node, scope: Scope, write: 'const' | 'assign' | 'possible', phase: 'declare' | 'check' = 'check',
+  ) {
+    if (pattern.type === 'Identifier') {
       const binding = scope[pattern.name]
-      if (binding && globalObject(source, scope)) binding.global = true
-    })
+      if (!binding) return
+      // A nested function or a conditional write may never run. Only a definite write replaces an alias.
+      const possible = write === 'possible' || binding.scope !== scope
+      binding.global = isGlobal(source, scope) || (possible && binding.global)
+      binding.timer = isGlobal(source, scope, 'timer') || (possible && binding.timer)
+      return
+    }
     if (pattern.type !== 'ObjectPattern') return
     for (const property of pattern.properties) {
-      const name = propertyName(property)
-      if (name && makers.has(name)) checks.push(() => { if (globalObject(source, scope)) report(property) })
-      if (name && globals.has(name)) readPattern(property.value, source, scope)
+      const name = propertyName(property, scope)
+      if (!name) continue
+      const target = property.value.type === 'AssignmentPattern' ? property.value.left : property.value
+      if (phase === 'check' && makers.has(name) && isGlobal(source, scope)) report(property)
+      if (globals.has(name)) readPattern(target, source, scope, write, phase)
+      if (target.type !== 'Identifier' || !scope[target.name]) continue
+      if (timers.has(name)) scope[target.name].timer = isGlobal(source, scope)
+      if (write === 'const') {
+        const value = objectProperty(source, name, scope)
+        if (value) scope[target.name] = value
+      }
     }
   }
 
-  function visit(node: Node, parent: Node, outer: Scope, functionScope: Scope, place: Node) {
+  function visit(node: Node, parent: Node, outer: Scope, functionScope: Scope, place: Node, grandparent?: Node) {
     let scope = outer
     const bind = (pattern: Parameters<typeof extractIdentifiers>[0], target: Scope = scope) => {
       if (pattern) for (const id of extractIdentifiers(pattern)) target[id.name] = { scope }
@@ -138,14 +181,15 @@ export function textToCode(code: string): string[] {
         break
       case 'CatchClause': scope = Object.create(scope); bind(node.param); break
       case 'ImportDeclaration': for (const specifier of node.specifiers) bind(specifier.local); break
-      case 'VariableDeclarator':
+      case 'VariableDeclarator': {
         bind(node.id, parent.kind === 'var' ? functionScope : scope)
-        if (node.id.type === 'Identifier' && parent.kind === 'const') scope[node.id.name].init = node.init
-        else if (node.init) readPattern(node.id, node.init, scope)
+        if (!node.init) break
+        const write = parent.kind === 'const' ? 'const' : 'assign'
+        if (node.id.type === 'Identifier' && write === 'const') scope[node.id.name].init = node.init
+        else declarations.push(() => readPattern(node.id, node.init, scope, write, 'declare'))
+        checks.push(() => readPattern(node.id, node.init, scope, write))
         break
-      case 'AssignmentExpression': case 'AssignmentPattern':
-        if (!node.operator || node.operator === '=') readPattern(node.left, node.right, scope)
-        break
+      }
     }
     if (node.params) {
       scope = Object.create(scope)
@@ -153,25 +197,39 @@ export function textToCode(code: string): string[] {
       for (const param of node.params) bind(param)
     }
 
-    const name = node.type === 'MemberExpression' ? propertyName(node) : node.type === 'Identifier' && node.name
     const called = (parent.type === 'CallExpression' || parent.type === 'NewExpression') && parent.callee === node
-    if (name && (makers.has(name) ? !harmless(node, parent) : timers.has(name) && called)) {
+    const member = node.type === 'MemberExpression'
+    if (member || (node.type === 'Identifier' && (called || makers.has(node.name)))) {
       checks.push(() => {
-        if (node.type === 'Identifier' ? name in scope : !globalObject(node.object, scope)) return
-        if (makers.has(name) || isText(parent.arguments[0], scope)) report(called ? parent : place)
+        const name = member ? propertyName(node, scope) : node.name
+        if (makers.has(name) && !harmless(node, parent, scope)) {
+          if (member ? !isGlobal(node.object, scope) : name in scope) return
+          if (parent.type === 'ArrayExpression' && grandparent?.type === 'Property') report(grandparent)
+          else report(called ? parent : place)
+        } else if (called && name === 'type' && member) {
+          // Vue prop declarations store Function as metadata. Calling that value still constructs code.
+          const value = objectProperty(node.object, name, scope)
+          if (value?.init.type === 'Identifier' && value.init.name === 'Function' && !('Function' in value.scope)) report(parent)
+        } else if (called && (!member || timers.has(name)) && isText(parent.arguments[0], scope) && isGlobal(node, scope, 'timer')) {
+          report(parent)
+        }
       })
     }
     for (const value of Object.values(node)) {
       for (const child of Array.isArray(value) ? value : [value]) if (typeof child?.type === 'string') {
         const chain = child === node.object || child === node.callee
-        visit(child, node, child === node.discriminant ? outer : scope, functionScope, chain ? place : child)
+        visit(child, node, child === node.discriminant ? outer : scope, functionScope, chain ? place : child, parent)
       }
+    }
+    if (node.type === 'AssignmentPattern' || (node.type === 'AssignmentExpression' && node.operator === '=')) {
+      const direct = parent.type === 'ExpressionStatement' && (grandparent?.type === 'Program' || grandparent?.type === 'BlockStatement')
+      checks.push(() => readPattern(node.left, node.right, scope, direct ? 'assign' : 'possible'))
     }
   }
   const program = parseAst(code) as unknown as Node
   const root = Object.create(null)
   visit(program, program, root, root, program)
-  for (const mark of aliases) mark()
+  for (const declare of declarations) declare()
   for (const check of checks) check()
   return found
 }
