@@ -125,6 +125,56 @@ test.each([image, { ...solid(255), type: 'GRADIENT_LINEAR' as const }])(
     expect(auditDesign(graph, page.id).contrast.map(row => row.nodeId)).toEqual([before.id, beside.id])
   })
 
+test.each([16, 255])('text at grey %i uses the black rectangle behind it inside a white frame', grey => {
+  const { graph, page } = createDesignEditor()
+  const frame = graph.createNode('FRAME', page.id, { fills: [solid(255)], width: 400 })
+  graph.createNode('RECTANGLE', frame.id, { x: 50, width: 200, fills: [solid(0)] })
+  const text = graph.createNode('TEXT', frame.id, { x: 75, text: 'Sale', fills: [solid(grey)] })
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast.map(row => row.nodeId)).toEqual(grey === 255 ? [] : [text.id])
+  if (grey === 16) expect(contrast[0]!.ratio).toBeCloseTo(1.1, 2)
+})
+
+test('a solid can hide a picture, but a partly covered text has no single background', () => {
+  const { graph, page } = createDesignEditor()
+  const frame = graph.createNode('FRAME', page.id, { fills: [solid(255)], width: 500 })
+  graph.createNode('RECTANGLE', frame.id, { fills: [image] })
+  graph.createNode('RECTANGLE', frame.id, { width: 200, fills: [solid(0)] })
+  const group = graph.createNode('GROUP', frame.id)
+  const covered = graph.createNode('TEXT', group.id, { text: 'Dark', fills: [solid(0)] })
+  graph.createNode('TEXT', frame.id, { x: 150, text: 'Across', fills: [solid(255)] })
+  const beside = graph.createNode('TEXT', frame.id, { x: 250, text: 'Beside', fills: [solid(255)] })
+  expect(auditDesign(graph, page.id).contrast.map(row => row.nodeId)).toEqual([covered.id, beside.id])
+})
+
+test('character fills and sizes determine contrast once per text, including fully styled sentences', () => {
+  const { graph, page } = createDesignEditor()
+  const frame = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  const pale = { fills: [solid(204)] }
+  const first = graph.createNode('TEXT', frame.id, { text: 'A duck.', styleRuns: [{ start: 0, length: 7, style: pale }] })
+  const mixed = graph.createNode('TEXT', frame.id, { text: 'A duck.', fontSize: 24, styleRuns: [
+    { start: 1, length: 1, style: pale },
+    { start: 2, length: 4, style: { fontSize: 14, fills: [solid(144)] } },
+    { start: 6, length: 1, style: pale },
+  ] })
+  const { contrast } = auditDesign(graph, page.id)
+  expect(contrast.map(row => row.nodeId)).toEqual([first.id, mixed.id])
+  expect(contrast[0]!.ratio).toBeCloseTo(1.61, 2)
+  expect(contrast[1]!.required).toBe(4.5)
+})
+
+test.each([100, 75])('only the part of a picture at x=%i inside a clipping ancestor affects the audit', x => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { width: 300, fills: [solid(255)] })
+  const frame = graph.createNode('FRAME', paper.id, { width: 100, clipsContent: true })
+  const group = graph.createNode('GROUP', frame.id)
+  const picture = graph.createNode('RECTANGLE', group.id, { x, fills: [image] })
+  const beside = graph.createNode('TEXT', paper.id, { x: 100, text: 'Beside', fills: [solid(204)] })
+  const { pictures, contrast } = auditDesign(graph, page.id)
+  expect(pictures.map(row => row.nodeId)).toEqual(x === 100 ? [] : [picture.id])
+  expect(contrast.map(row => row.nodeId)).toEqual([beside.id])
+})
+
 test('group opacity applies to both the lettering and its local background', () => {
   const { graph, page } = createDesignEditor()
   const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })

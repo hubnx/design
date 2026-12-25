@@ -5,7 +5,7 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { createDesignEditor, openFigBytes, serializeDocument, type SceneNode } from './index.ts'
+import { auditDesign, createDesignEditor, getAltText, openFigBytes, serializeDocument, setAltText, type SceneNode } from './index.ts'
 import { addOnTop, addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText, viewportCentre } from './easy.ts'
 import { createLayerClipboard } from './clipboard.ts'
 import { fontCatalogue } from './font-catalogue.ts'
@@ -181,6 +181,25 @@ test.each([
   expect(slot).toMatchObject(after)
   expect(text).toEqual(sibling)
   expect(group).toEqual(parent)
+})
+
+test.each([{ text: 'The old cover' }, { decorative: true }])('replacing a picture clears %j in the same undo step', async description => {
+  const { editor, graph, group, select } = fixture()
+  pictureSized(1, 1)
+  const other = [{ pluginId: 'another', key: 'alt-text', value: 'Keep' }]
+  const picture = graph.createNode('RECTANGLE', group.id, { fills: [photo], pluginData: other })
+  setAltText(editor, picture.id, description)
+  const before = getAltText(picture)
+  const missing = () => auditDesign(graph, editor.state.currentPageId).pictures.map(row => row.nodeId)
+  expect(missing()).not.toContain(picture.id)
+  await select(picture.id).replacePicture(file)
+  expect(missing()).toContain(picture.id)
+  expect(picture.pluginData).toEqual(other)
+  editor.undoAction()
+  expect(picture.fills).toEqual([photo])
+  expect(getAltText(picture)).toEqual(before)
+  editor.redoAction()
+  expect(missing()).toContain(picture.id)
 })
 
 test('bad bytes, a decode error or a stale target store nothing and keep Redo', async () => {
@@ -435,6 +454,25 @@ test('what is added or redone while a text is typed is no part of it, and Undo t
   editor.redoAction()
   editor.commitTextEdit()
   expect([inside(), steps()]).toEqual([['Open'], ['Add text']])
+})
+
+test('discarding empty Easy text keeps a picture description as a single undo step', () => {
+  const { editor, graph, design, steps } = typist()
+  const picture = graph.createNode('RECTANGLE', design.id, { fills: [photo] })
+  startText(editor)
+  const empty = editor.state.editingTextId!
+  setAltText(editor, picture.id, { text: 'A' }, 'description')
+  setAltText(editor, picture.id, { text: 'A duck' }, 'description')
+  expect(editor.state.editingTextId).toBe(empty)
+  editor.commitTextEdit()
+  expect(graph.getNode(empty)).toBeUndefined()
+  expect(getAltText(picture).text).toBe('A duck')
+  expect(steps()).toEqual(['Update alt text'])
+  editor.undoAction()
+  expect(getAltText(picture).text).toBe('')
+  editor.redoAction()
+  expect(getAltText(picture).text).toBe('A duck')
+  expect(graph.getNode(empty)).toBeUndefined()
 })
 
 test('a font, size and colour chosen before the first letter are those of the words then typed', async () => {

@@ -18,6 +18,7 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
+import { altTextData } from './alt-text.ts'
 import { pictureCovers } from './picture-cover.ts'
 
 export { localFonts } from './user-fonts.ts'
@@ -530,7 +531,9 @@ export function easySelection(editor: Editor, id: string) {
         ...stillFramePaint(imageHash), opacity: picture.opacity, blendMode: picture.blendMode,
       }
       const index = fills.indexOf(picture)
-      commit(`Replace picture ${file.name}`, () => ({ fills: fills.with(index, paint) }), field => field.startsWith(`fills/${index}/`))
+      commit(`Replace picture ${file.name}`, node => ({
+        fills: fills.with(index, paint), pluginData: altTextData(node, {}),
+      }), field => field.startsWith(`fills/${index}/`))
     },
   }
 }
