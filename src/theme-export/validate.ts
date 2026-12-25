@@ -48,13 +48,15 @@ function checkReference(label: string, path: unknown, files: ThemeFiles, errors:
   return true
 }
 
-const activeElement = /<(?:[^<>\s/:]+:)?(?:script|style|foreignObject|animate\w*|set|discard)\b/i
-const activeAttribute = /[\s/:](?:on[\w-]+|xml:base)\s*=/i
-// Only fragment references stay in the SVG. Keep quoted and unquoted values
-// disjoint so a long run of spaces can only be consumed one way.
-const externalReference = /(?:\b(?:href|src)\s*=|\burl\s*\()\s*(?:["']\s*[^#\s]|[^#\s"'])/i
-// Reject declarations and escapes that can change what the renderer sees.
-const indirectContent = /<!DOCTYPE|<\?xml-stylesheet|@import|&#|\\|\0/i
+// A namespace or an HTML parent can give elements inside the SVG HTML behaviour.
+const activeElement = /<(?:[^<>\s/:]+:)?(?:script|style|foreignObject|animate\w*|set|discard|iframe|object|meta|img|embed|link|base|audio|video|source|track)\b/i
+// Inline HTML can start the next attribute immediately after a closing quote.
+const activeAttribute = /[\s/:'"](?:on[\w-]+|xml:base|style|srcdoc|data|http-equiv|srcset)\s*=/i
+// Only ASCII whitespace can precede a local fragment. Keep quoted and unquoted
+// values disjoint so a long run of spaces can only be consumed one way.
+const externalReference = /(?:\b(?:href|src)\s*=|\burl\s*\()[ \t\r\n\f]*(?:["'][ \t\r\n\f]*[^# \t\r\n\f]|[^# \t\r\n\f"'])/i
+// image-set accepts string URLs without url(). Reject indirect markup too.
+const indirectContent = /<!DOCTYPE|<\?xml-stylesheet|@import|\bimage-set\s*\(|&(?:#|lt;|gt;)|\\|\0/i
 
 function inertSvg(contents: string | Uint8Array) {
   let svg: string
@@ -132,8 +134,12 @@ function checkRatio(pair: string, ratio: number, minimum: number, errors: string
   errors.push(`${pair} is ${value}:1${end}, needs ${minimum}:1`)
 }
 
-function checkSchemes(values: Fields, errors: string[]) {
+function checkSchemes(values: unknown = {}, errors: string[]) {
   const text: Record<string, string> = {}
+  if (!isObject(values)) {
+    errors.push('theme.json: schemes must be an object')
+    return text
+  }
   for (const name of schemes) {
     const scheme = values[name]
     if (name === 'dark' && scheme === undefined) continue
@@ -248,7 +254,7 @@ export function validateTheme(files: ThemeFiles, pictures: Pictures = {}): Resul
   checkFiles(files, errors)
   if (isObject(theme.fonts)) checkFonts(theme.fonts, files, errors)
   else if (theme.fonts !== undefined) errors.push('theme.json: fonts must be an object')
-  const text = checkSchemes(isObject(theme.schemes) ? theme.schemes : {}, errors)
+  const text = checkSchemes(theme.schemes, errors)
   let sizes: Fields = {}
   if (isObject(theme.sizes)) sizes = theme.sizes
   else if (theme.sizes !== undefined) errors.push('theme.json: sizes must be an object')
