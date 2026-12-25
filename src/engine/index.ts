@@ -3,7 +3,7 @@
 import { reactive } from 'vue'
 import { createDefaultEditorState, createEditor, type Editor } from '@open-pencil/core'
 import { SceneGraph } from '@open-pencil/scene-graph'
-import { keepFontsOnOurSite } from './fonts.ts'
+import { restoreUserFonts } from './user-fonts.ts'
 import { bundledIcons } from './icons.ts'
 import { renderJSX } from './templates.ts'
 
@@ -23,7 +23,7 @@ export type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 /** An editor on an empty document, drawing with our own fonts and icons only. */
 export function createDesignEditor() {
-  keepFontsOnOurSite()
+  void restoreUserFonts()
   const graph = new SceneGraph()
   const page = graph.getPages()[0]
   if (!page) throw new Error('Expected an initial page')

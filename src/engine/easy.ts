@@ -1,9 +1,9 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
-import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToFill, colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
+import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
@@ -11,10 +11,9 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
-import { fontCatalogue } from './font-catalogue.ts'
 import { pictureCovers } from './picture-cover.ts'
 
-export const localFonts = [DEFAULT_FONT_FAMILY, ...Object.keys(fontCatalogue).sort()]
+export { localFonts } from './user-fonts.ts'
 export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
 export function isLocked(editor: Editor, id: string) {
@@ -313,8 +312,12 @@ export function easySelection(editor: Editor, id: string) {
   // Each stretch of characters keeps its weight and slant, as near as the new family has them.
   function inFamily(family: string, faces: FamilyFace[], text: SceneNode) {
     const nearest = (weight: number, slant: boolean) => {
-      const { weight: fontWeight, italic } = nearestFamilyFace(faces, weight, slant) ?? { weight, italic: slant }
-      return { fontWeight, italic }
+      const face = nearestFamilyFace(faces, weight, slant)
+      if (!face) return { fontWeight: weight, italic: slant }
+      const { weight: fontWeight, italic, style } = face
+      // Weight and slant alone would ask for Regular even when the file names its face Book.
+      return style === standardStyleName(fontWeight, italic)
+        ? { fontWeight, italic } : { fontWeight, italic, fontStyle: style }
     }
     const changes = editor.layerChanges(id, { fontFamily: family, fontStyle: null, fontVariations: [] })
     const styleRuns = changes.styleRuns?.map(run => {

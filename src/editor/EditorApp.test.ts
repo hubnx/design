@@ -6,10 +6,14 @@ import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
+import { fontFile } from '../../tests/helpers/font-file.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
+
+// The engine checks for a browser once, when its modules load.
+vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
 
 const state = vi.hoisted(() => ({
   listeners: new Map<string, Set<HistoryListener>>(),
@@ -33,7 +37,7 @@ const editor = vi.hoisted(() => ({
     pencilState: null
     hostRestrictions: { readOnly: boolean }
   },
-  graph: { closest: () => undefined },
+  graph: { closest: () => undefined, getNode: () => undefined },
   runTextEditStep: (change: () => void) => change(),
   flushNudge: () => {},
   undo: {
@@ -474,9 +478,8 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
 // Loaded with the file, outside any test's time limit: on a busy Mac the engine alone takes most of a minute.
 const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
 
-async function mountWithText(search = '') {
+async function mountWithText(search = '', design = engine.createDesignEditor()) {
   resetFixture()
-  const design = engine.createDesignEditor()
   const { editor, page } = design
   // Initialise the engine's text editor without a drawing surface in Node.
   const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
@@ -852,4 +855,176 @@ test('a failed text edit’s Retry goes with its design, whose layer ids the nex
   await nextTick()
   expect(error()).toBe('')
   expect(button('Retry')).toBeUndefined()
+})
+
+function stubFontImport() {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  vi.stubGlobal('FontFace', class { async load() { return this } })
+  vi.stubGlobal('document', { fonts: new Set() })
+}
+
+test('a missing face names the font, offers Open font file and clears when the file is picked', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { editor, root, button } = await mountWithText()
+  stubFontImport()
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { graph, page } = engine.createDesignEditor()
+  graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Titillium Web', fontWeight: 900 })
+  editor.replaceGraph(graph)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Titillium Web Black. Font missing.'), { timeout: 10_000 })
+  expect(button('Open font file')).toBeDefined()
+  expect(button('Use fonts on this computer')).toBeUndefined()
+  const input = findAll(root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
+  const canvas = { focus: vi.fn() }
+  Object.assign(document, { activeElement: button('Open font file'), querySelector: () => canvas })
+  const banner = input.parent as Node
+  banner.contains = (node: Node) => banner.children.includes(node)
+  markRaw(input).files = [new File([readFileSync('public/fonts/titilliumweb/TitilliumWeb-Black.ttf')], 'renamed.ttf')]
+  await (input.onChange as () => Promise<void>)()
+  await vi.waitFor(() => expect(textContent(root)).not.toContain('Font missing.'), { timeout: 10_000 })
+  expect(canvas.focus).toHaveBeenCalledOnce()
+})
+
+async function chooseFamily({ editor, page, root, button }: Awaited<ReturnType<typeof mountWithText>>,
+  family: string, picker: 'Font' | 'Text' = 'Font') {
+  const text = editor.graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Inter',
+    styleRuns: [{ start: 1, length: 2, style: { fontWeight: 700, fontSize: 24 } }] })
+  editor.select([text.id])
+  selectedNode.value = text
+  selectedCount.value = 1
+  await nextTick()
+  const font = findAll(root, node => node.tag === 'select')[0]!
+  const options = findAll(font, node => node.tag === 'option' && !node.disabled).map(textContent)
+  expect(options).toContain(family)
+  expect(new Set(options).size).toBe(options.length)
+  const change = font.onChange as (event: object) => void
+  if (picker === 'Text') click(button(family))
+  else change({ target: { value: family } })
+  await vi.waitFor(() => expect(text.fontFamily).toBe(family), { timeout: 10_000 })
+  expect(button(family).disabled).toBe(false)
+  return text
+}
+
+test('a file outside the catalogue can be applied from Font after opening it in Text', async () => {
+  const design = await mountWithText()
+  stubFontImport()
+  click(design.button('Text'))
+  await nextTick()
+  const input = findAll(design.root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
+  markRaw(input).files = [fontFile('public/fonts/bebasneue/BebasNeue-Regular.ttf', { 'Bebas Neue': 'Local Sans' })]
+  await (input.onChange as () => Promise<void>)()
+  expect(textContent(design.root)).toContain('Local Sans is saved in this browser.')
+  await chooseFamily(design, 'Local Sans')
+})
+
+test.each(['Font', 'Text'] as const)('%s applies an imported family whose only face is Book', async picker => {
+  const design = await mountWithText()
+  stubFontImport()
+  const { addUserFont } = await import('../engine/user-fonts.ts')
+  const family = await addUserFont(fontFile('public/fonts/bebasneue/BebasNeue-Regular.ttf', {
+    'Bebas Neue': 'Local Book', Regular: 'Book',
+  }))
+  expect(family).toBe('Local Book')
+  click(design.button('Text'))
+  await nextTick()
+  const text = await chooseFamily(design, family, picker)
+  expect(text.fontStyle).toBe('Book')
+  expect(text.styleRuns[0]?.style).toMatchObject({ fontStyle: 'Book', fontSize: 24 })
+})
+
+test('the Text panel asks only on a press and Font applies a granted computer family', async () => {
+  const design = await mountWithText()
+  const { button, root } = design
+  const fonts = await import('../engine/user-fonts.ts')
+  const file = fontFile('public/fonts/titilliumweb/TitilliumWeb-Regular.ttf', {
+    'Titillium Web': 'Example Sans',
+  })
+  const read = vi.spyOn(file, 'arrayBuffer')
+  const queryLocalFonts = vi.fn(async () => [
+    { family: 'Example Sans', style: 'Regular', fullName: 'Example Sans Regular', postscriptName: 'ExampleSans-Regular',
+      blob: async () => file },
+    { family: 'Inter', style: 'SemiBold', fullName: 'Inter SemiBold', postscriptName: 'Inter-SemiBold',
+      blob: async () => fontFile('node_modules/@open-pencil/core/assets/Inter-SemiBold.ttf', {}) },
+  ])
+  Object.assign(window, { queryLocalFonts })
+  onTestFinished(() => { fonts.computerFontFamilies.value = [] })
+  click(button('Text'))
+  await nextTick()
+  expect(queryLocalFonts).not.toHaveBeenCalled()
+  click(button('Use fonts on this computer'))
+  await vi.waitFor(() => expect(textContent(root)).toContain('Example Sans'), { timeout: 10_000 })
+  expect(queryLocalFonts).toHaveBeenCalledOnce()
+  expect(read).not.toHaveBeenCalled()
+  await chooseFamily(design, 'Example Sans')
+  expect(read).toHaveBeenCalled()
+})
+
+test('opening a template reports its unavailable font without an edit', async () => {
+  const { templateTree } = await import('../engine/template-tree.ts')
+  const { getTemplate } = await import('../templates/catalogue.ts')
+  const id = 'flyer/bake-sale-flyer'
+  vi.spyOn(getTemplate(id)!, 'loadTree').mockResolvedValue(templateTree('<Text font="Missing Template">Title</Text>'))
+  load.mockImplementationOnce(engine.loadTemplateIntoGraph)
+  const { root } = await mountWithText('?template=' + id)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Missing Template Regular. Font missing.'), { timeout: 10_000 })
+})
+
+test('mounting an existing design checks its fonts immediately', async () => {
+  const design = engine.createDesignEditor()
+  design.graph.createNode('TEXT', design.page.id, { text: 'Title', fontFamily: 'Missing Title' })
+  const { root } = await mountWithText('', design)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Missing Title Regular. Font missing.'), { timeout: 10_000 })
+})
+
+test('a history event before the page is set does not try to check the graph', async () => {
+  resetFixture()
+  const { app, ready } = mount('')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  ready()
+  await nextTick()
+  for (const listener of state.listeners.get('history:changed') ?? []) listener()
+  await nextTick()
+  await nextTick()
+  expect(log).not.toHaveBeenCalledWith('design.font.check_failed', expect.anything())
+})
+
+test('the missing font banner keeps the file picker and leaves the computer list in Text', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const { computerFontFamilies } = await import('../engine/user-fonts.ts')
+  onTestFinished(() => { computerFontFamilies.value = [] })
+  editor.graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Missing Heading' })
+  computerFontFamilies.value = ['Installed Example']
+  await vi.waitFor(() => expect(button('Open font file')).toBeDefined(), { timeout: 10_000 })
+  expect(textContent(root)).not.toContain('Installed Example')
+  click(button('Text'))
+  await nextTick()
+  expect(textContent(root)).toContain('Installed Example')
+})
+
+test('an edit during a font check still repaints when the latest check finishes', async () => {
+  const { editor } = await mountWithText()
+  const fonts = await import('../engine/user-fonts.ts')
+  const check = fonts.missingFonts
+  const pending = Promise.withResolvers<void>()
+  onTestFinished(() => { pending.resolve(); fonts.computerFontFamilies.value = [] })
+  const checks = vi.spyOn(fonts, 'missingFonts').mockImplementationOnce(async (...args) => {
+    await pending.promise
+    return check(...args)
+  })
+  const invalidateAllPictures = vi.fn()
+  vi.spyOn(editor, 'renderer', 'get').mockReturnValue({ invalidateAllPictures } as typeof editor.renderer)
+  const repaint = vi.spyOn(editor, 'requestRepaint')
+  fonts.computerFontFamilies.value = ['Installed Example']
+  await nextTick()
+  expect(checks).toHaveBeenCalledOnce()
+  editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  await nextTick()
+  expect(checks).toHaveBeenCalledTimes(2)
+  pending.resolve()
+  await Promise.all(checks.mock.results.map(result => result.value))
+  await nextTick()
+  expect(invalidateAllPictures).toHaveBeenCalledOnce()
+  expect(repaint).toHaveBeenCalledOnce()
 })

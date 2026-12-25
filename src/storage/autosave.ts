@@ -4,6 +4,7 @@ import {
   blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
   type Editor, type OpenableFile,
 } from '../engine/index.ts'
+import { figFontNotice } from '../engine/user-fonts.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
 import { createBrowserStore, type BrowserStore } from './browser-store.ts'
@@ -51,9 +52,11 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const initialTitle = cleanTitle(options.initialTitle ?? editor.state.documentName ?? 'Untitled')
   editor.state.documentName = initialTitle
 
+  const notices = reactive<{ design: string | null; fonts?: string }>({ design: null })
   const state = reactive<AutosaveState>({
     phase: 'loading', id: null, title: initialTitle, job: options.initialJob ?? null,
-    loadError: null, saveError: null, openError: null, exportErrors: [], status: 'idle', notice: null, persistent: null, filesSaved: 0,
+    loadError: null, saveError: null, openError: null, exportErrors: [], status: 'idle', persistent: null, filesSaved: 0,
+    get notice() { return [notices.design, notices.fonts].filter(Boolean).join(' ') || null },
   })
 
   let revision = 0, titleVersion = 0, savedTitleVersion = 0
@@ -160,7 +163,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
           state.title = copyTitle
           editor.state.documentName = copyTitle
         }
-        state.notice = `Saved as “${copyTitle}” because another tab updated the original.`
+        notices.design = `Saved as “${copyTitle}” because another tab updated the original.`
       } else {
         state.id = targetId; revision = result.meta.revision
       }
@@ -222,7 +225,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   /** Opens the design this page was asked for. Once one is on the canvas, only Open replaces it, after saving it. */
   async function restore(id: string): Promise<boolean> {
     if (disposed || holdsDesign) return false
-    clearTimers(); state.loadError = null; state.openError = null; state.notice = null
+    clearTimers(); state.loadError = null; state.openError = null; dismissNotice()
     const wanted = startLoad()
     return enqueue(async () => {
       try {
@@ -236,7 +239,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!await openFigBytes(editor, stored.bytes, { source: 'autosave', wanted })) return false
         state.id = urlId = stored.meta.id; state.title = stored.meta.name; state.job = stored.meta.job
         editor.state.documentName = stored.meta.name; revision = stored.meta.revision
-        state.notice = blankPageNotice(editor, stored.meta.name, true)
+        notices.design = blankPageNotice(editor, stored.meta.name, true)
         savedSceneVersion = editor.state.sceneVersion; savedTitleVersion = titleVersion
         state.status = 'saved'; holdsDesign = true
         // The canvas can fail as a design is put on it. The design has its own id all the same, and takes no edits.
@@ -281,7 +284,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       clearTimers()
       const nextTitle = titleFromOpenFile(file.name)
       state.id = null; state.title = nextTitle; state.job = null; state.loadError = null
-      state.notice = blankPageNotice(editor, nextTitle)
+      notices.fonts = undefined
+      notices.design = blankPageNotice(editor, nextTitle)
       editor.state.documentName = nextTitle
       revision = 0
       holdsDesign = true
@@ -370,6 +374,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
         const bytes = disposed ? null : await serializeDocument(item, true)
         if (!bytes || disposed) return false
+        const fonts = figFontNotice(item.graph)
         if (handle) {
           const writable = await handle.createWritable()
           try { await writable.write(bytes); await writable.close() }
@@ -379,6 +384,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         }
         forgetExports(({ graph }, id) => graph === item.graph && id <= known)
         state.filesSaved++
+        if (!disposed && item.graph === editor.graph) notices.fonts = fonts
         return true
       } catch (error) {
         return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
@@ -397,7 +403,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const commitTitle = () => { state.title = cleanTitle(state.title) }
   const saveNow = () => (!canSave() ? queue : (keepPath(), clearTimers(), enqueueSave(true)))
   const flush = () => (!canSave() || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
-  const dismissNotice = () => { state.notice = null }
+  const dismissNotice = () => { notices.design = null; notices.fonts = undefined }
   const settled = () => state.status === 'idle' || state.status === 'saved'
 
   const cleanups = [

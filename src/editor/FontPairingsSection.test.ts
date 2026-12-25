@@ -27,7 +27,8 @@ function mount() {
 
 test('the chips and search narrow the list and In this file follows edits and undo', async () => {
   const { editor, root, button, families } = mount()
-  expect(families()).toHaveLength(10)
+  expect(families()).toHaveLength(11)
+  expect(families()).toContain('Noto Naskh Arabic')
   click(button('Popular'))
   await nextTick()
   expect(families()).toHaveLength(6)

@@ -1,10 +1,13 @@
-// Fonts come only from our own site. OpenPencil asks outside font servers for a family it lacks (Google Fonts,
+// Fonts come from this device or our own site. OpenPencil asks outside font servers for a family it lacks (Google Fonts,
 // Bunny, Fontsource, Fontshare); those calls are turned off, and our OFL families answer instead, offered to the
 // engine's one font manager as a host's installed fonts are. That reaches every path that loads a font (the editor,
 // the JSX renderer, the canvas), where the editor's own loadFont option reached only the editor (Gate 0, check 7).
-// Anything else falls back to the engine's bundled fonts (Inter, Caveat), and Inter stands in for what's left.
-import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS, fontManager, standardFace } from '@open-pencil/core/text'
-import { fontCatalogue, type FontFace } from './font-catalogue.ts'
+// Anything else falls back to the engine's bundled fonts, and Inter stands in for what's left.
+import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
+import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS, fontManager, standardFace, type HostFontFamily, type HostFontLoader } from '@open-pencil/core/text'
+import { catalogueFaces, fontCatalogue, type FontFace } from './font-catalogue.ts'
+
+export const siteFonts = [DEFAULT_FONT_FAMILY, ...Object.keys(fontCatalogue).concat('Noto Naskh Arabic').sort()]
 
 const styleWeights: ReadonlyArray<readonly [RegExp, number]> = [
   [/thin|hairline/i, 100], [/extra ?light|ultra ?light/i, 200], [/light/i, 300], [/medium/i, 500],
@@ -30,7 +33,7 @@ export function pickFace(faces: readonly FontFace[], style: string): FontFace | 
 const allWeights = [100, 200, 300, 400, 500, 600, 700, 800, 900]
 
 /** The faces each of our families offers, as the engine's font menus and matching read them. */
-export function familyFaces(faces: readonly FontFace[]) {
+export function familyFaces(faces: readonly Pick<FontFace, 'weight' | 'italic'>[]) {
   return faces.flatMap(({ weight, italic }) => (typeof weight === 'number' ? [weight] :
     allWeights.filter((each) => each >= weight[0] && each <= weight[1])).map((each) => standardFace(each, italic)))
 }
@@ -57,15 +60,23 @@ function download(file: string): Promise<ArrayBuffer | null> {
 }
 
 export async function loadOurFont(family: string, style: string, read = download): Promise<ArrayBuffer | null> {
-  const faces = fontCatalogue[family]
-  const face = faces && pickFace(faces, style)
+  const face = pickFace(catalogueFaces(family), style)
   if (!face) return null
   // Each caller gets its own copy, since the engine may hand the buffer on and detach it.
   return (await read(face.file))?.slice(0) ?? null
 }
 
-export function keepFontsOnOurSite(read = download): void {
+export function setFontFamilies(device: HostFontFamily[]): void {
+  const catalogue = new Map(Object.entries(fontCatalogue).map(([family, faces]) => [family, familyFaces(faces)]))
+  for (const { family, faces } of device) {
+    const other = (catalogue.get(family) ?? []).filter(face => !faces.some(item => item.style === face.style && item.italic === face.italic))
+    catalogue.set(family, [...faces, ...other])
+  }
+  fontManager.setHostFontCatalog(Array.from(catalogue, ([family, faces]) => ({ family, faces })))
+}
+
+export function keepFontsOnOurSite(read = download, device?: HostFontLoader): void {
   fontManager.setOnlineFontProviders(Object.fromEntries(Object.keys(DEFAULT_WEB_FONT_PROVIDER_SETTINGS).map((id) => [id, false])))
-  fontManager.setHostFontCatalog(Object.entries(fontCatalogue).map(([family, faces]) => ({ family, faces: familyFaces(faces) })))
-  fontManager.setHostFontLoader((family, style) => loadOurFont(family, style, read))
+  setFontFamilies([])
+  fontManager.setHostFontLoader(async (family, style) => await device?.(family, style) ?? loadOurFont(family, style, read))
 }

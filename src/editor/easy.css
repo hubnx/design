@@ -82,6 +82,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .selection-dimensions { color: var(--muted); font-variant-numeric: var(--font-numeric); }
 
 .easy-field, .easy-size { display: inline-flex; align-items: center; gap: var(--space-1); }
+.easy-field select { max-width: var(--width-dock); text-overflow: ellipsis; }
 .easy-field input { box-sizing: border-box; color: var(--ink); background: var(--page); border: var(--stroke-width) solid var(--edge); border-radius: var(--radius); }
 .easy-field input[type="color"] { width: var(--height-control); height: var(--height-control); padding: var(--space-1); cursor: pointer; }
 .easy-size { position: relative; font-size: var(--text-dense); color: var(--muted); }

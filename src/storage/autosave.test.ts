@@ -4,7 +4,7 @@
 // the save picker opens before serializing; and reloading ?doc=<id> restores the design with its title and job.
 import { readFileSync } from 'node:fs'
 import { reactive } from 'vue'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { createDesignEditor, serializeDocument } from '../engine/index.ts'
 import * as engine from '../engine/index.ts'
 import { AUTOSAVE_DEBOUNCE_MS, AUTOSAVE_MAX_WAIT_MS, createAutosaveController } from './autosave.ts'
@@ -295,6 +295,18 @@ describe('loss-proof saving, Open and Save as file', () => {
     const checkB = makeEditor()
     await engine.openFigBytes(checkB, copy!.bytes)
     expect([...checkB.graph.nodes.values()].some((node) => node.text === 'Tab B Edit')).toBe(true)
+
+    // The copy notice must survive Save as file, alongside the fonts this file needs.
+    const { computerFontFamilies } = await import('../engine/user-fonts.ts')
+    computerFontFamilies.value = ['Flyer Sans']
+    onTestFinished(() => { computerFontFamilies.value = [] })
+    editorB.graph.createNode('TEXT', editorB.state.currentPageId, { text: 'Headline', fontFamily: 'Flyer Sans' })
+    window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: vi.fn(), close: vi.fn() }) })
+    expect(await tabB.saveAsFile()).toBe(true)
+    expect(tabB.state.notice).toContain('Summer Flyer (copy)')
+    expect(tabB.state.notice).toContain('Flyer Sans')
+    tabB.dismissNotice()
+    expect(tabB.state.notice).toBeNull()
 
     tabA.dispose()
     tabB.dispose()
