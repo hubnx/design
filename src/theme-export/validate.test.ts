@@ -221,6 +221,43 @@ test.each([
   expect(failures({ ...folder(), [paper]: source })).toMatch(/paper.svg.*inert/)
 })
 
+test.each([
+  '<html xmlns="http://www.w3.org/1999/xhtml"><form action="javascript:alert(1)"><button>Click</button></form></html>',
+  '<svg><p><form action="javascript:alert(1)"><button>Click</button></form></p></svg>',
+  '<svg><p><form><button formaction="javascript:alert(1)">Click</button></form></p></svg>',
+  '<html xmlns="http://www.w3.org/1999/xhtml"><body background="https://evil.example/t.png">x</body></html>',
+  '<svg><table background="https://evil.example/t.png"><tr><td>x</td></tr></table></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg"><a xmlns="http://www.w3.org/1999/xhtml" href="#x" ping="https://evil.example/log">Click</a></svg>',
+  '<g><svg/></g>',
+  '<svg xmlns="http://www.w3.org/1999/xhtml"/>',
+  '<svg xmlns=""/>',
+  '<svg xmlns="http://www.w3.org/2000/svg"><rect xmlns="urn:other"/></svg>',
+  '<svg xmlns:h="http://www.w3.org/1999/xhtml"><h:a href="#x">Click</h:a></svg>',
+  '<svg><a href="#x" ping="https://evil.example/log">Click</a></svg>',
+  '<svg><p/></svg>',
+  '<svg><desc><a href="#x">Click</a></desc></svg>',
+  '<svg><rect/></svg><svg/>',
+])('requires an SVG root and only static SVG content throughout %s', source => {
+  const files = {
+    ...folder(),
+    [paper]: source,
+    [darkPaper]: `<?xml version="1.0"?>
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">
+        <title>Paper &amp; ink</title>
+        <defs><path id="line" d="M0 0L10 10"/></defs>
+        <use xlink:href="#line" stroke="url(#ink)"/>
+      </svg>`,
+  }
+  expect(validateTheme(files, pictures)).toEqual({ ok: false, errors: [`${paper}: SVG must be inert`] })
+})
+
+test.each([
+  '<svg><rect fill="url&lpar;https://evil.example/t.svg#x&rpar;"/></svg>',
+  `<svg><rect cursor="image-set&lpar;'https://evil.example/t.png' 1x&rpar;, auto"/></svg>`,
+])('rejects HTML character references that hide CSS functions in inline SVG %s', source => {
+  expect(failures({ ...folder(), [paper]: source })).toContain(`${paper}: SVG must be inert`)
+})
+
 test.each(['little', 'big'])('checks SVG scripts in %s-endian UTF-16 with a BOM', order => {
   function encode(source: string) {
     const bytes = Buffer.from('\uFEFF' + source, 'utf16le')

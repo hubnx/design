@@ -1,4 +1,5 @@
 import { contrastRatio, pictureChecks, type PictureLuminance } from './contrast.ts'
+import { inertSvg } from './inert-svg.ts'
 
 export type ThemeFiles = Record<string, string | Uint8Array>
 type Pictures = Record<string, PictureLuminance>
@@ -46,33 +47,6 @@ function checkReference(label: string, path: unknown, files: ThemeFiles, errors:
     return false
   }
   return true
-}
-
-// A namespace or an HTML parent can give elements inside the SVG HTML behaviour.
-const activeElement = /<(?:[^<>\s/:]+:)?(?:script|style|foreignObject|animate\w*|set|discard|iframe|object|meta|img|embed|link|base|audio|video|source|track)\b/i
-// Inline HTML can start the next attribute immediately after a closing quote.
-const activeAttribute = /[\s/:'"](?:on[\w-]+|xml:base|style|srcdoc|data|http-equiv|srcset)\s*=/i
-// Only ASCII whitespace can precede a local fragment. Keep quoted and unquoted
-// values disjoint so a long run of spaces can only be consumed one way.
-const externalReference = /(?:\b(?:href|src)\s*=|\burl\s*\()[ \t\r\n\f]*(?:["'][ \t\r\n\f]*[^# \t\r\n\f]|[^# \t\r\n\f"'])/i
-// image-set accepts string URLs without url(). Reject indirect markup too.
-const indirectContent = /<!DOCTYPE|<\?xml-stylesheet|@import|\bimage-set\s*\(|&(?:#|lt;|gt;)|\\|\0/i
-
-function inertSvg(contents: string | Uint8Array) {
-  let svg: string
-  if (typeof contents === 'string') svg = contents
-  else {
-    let encoding = 'utf-8'
-    if (contents[0] === 0xff && contents[1] === 0xfe) encoding = 'utf-16le'
-    if (contents[0] === 0xfe && contents[1] === 0xff) encoding = 'utf-16be'
-    try {
-      svg = new TextDecoder(encoding, { fatal: true }).decode(contents)
-    } catch {
-      return false
-    }
-  }
-  return !indirectContent.test(svg) && !activeElement.test(svg) &&
-    !activeAttribute.test(svg) && !externalReference.test(svg)
 }
 
 function checkFiles(files: ThemeFiles, errors: string[]) {
