@@ -1,15 +1,16 @@
 import { computed, shallowRef } from 'vue'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
+import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import {
   collectGraphFontKeys, describeInstalledFace, documentFontStatus, fontManager, installedFaceStyles,
-  sfntFont, standardFace, type FamilyFace, type HostFontFamily,
+  isVariableFont, sfntFont, standardFace, type FamilyFace, type HostFontFamily,
 } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { faceStyleKey, parseFontStyle } from '@open-pencil/scene-graph/font-style'
 import { finish } from '../storage/browser-store.ts'
 import { familyFaces, keepFontsOnOurSite, setFontFamilies, siteFonts } from './fonts.ts'
 
-interface StoredFont extends HostFontFamily { style: string; file: Blob }
+interface StoredFont extends HostFontFamily { style: string; file: Blob; variable?: boolean }
 export class FontStorageError extends Error {}
 
 async function fontTransaction(mode: IDBTransactionMode) {
@@ -33,6 +34,7 @@ function fontKey(family: string, style: string) { return `${family}|${style}` }
 const files = new Map<string, StoredFont>()
 const byStyle = new Map<string, Blob>()
 export const userFontFamilies = shallowRef<string[]>([])
+export const variableUserFamilies = shallowRef(new Set<string>())
 export const computerFontFamilies = shallowRef<string[]>([])
 export const localFonts = computed(() => [...new Set(siteFonts.concat(userFontFamilies.value, computerFontFamilies.value))])
 const computerOnly = computed(() => new Set(computerFontFamilies.value.filter(family => !siteFonts.includes(family))))
@@ -43,13 +45,17 @@ function remember(fonts: StoredFont[]) {
   for (const font of fonts) files.set(fontKey(font.family, font.style), font)
   const all = [...files.values()]
   byStyle.clear()
-  for (const { family, faces, file } of all) {
+  const variables = new Set<string>()
+  for (const { family, faces, file, variable } of all) {
+    // Older records listed multiple faces per file only for variable fonts.
+    if (variable ?? faces.length > 1) variables.add(family)
     for (const face of faces) {
       if (parseFontStyle(face.style).italic === face.italic) byStyle.set(fontKey(family, face.style), file)
       byStyle.set(fontKey(family, loadKey(face)), file)
     }
   }
   setFontFamilies(all)
+  variableUserFamilies.value = variables
   userFontFamilies.value = [...new Set(all.map(font => font.family))].sort()
 }
 
@@ -107,7 +113,7 @@ export async function addUserFont(file: File): Promise<string> {
   const bytes = await file.arrayBuffer()
   if (typeof FontFace !== 'undefined') await new FontFace('Preview', bytes).load()
   const data = await sfntFont(bytes)
-  const font = { ...await describe(data), file: new Blob([data]) }
+  const font = { ...await describe(data), file: new Blob([data]), variable: isVariableFont(data) }
   await restoreUserFonts()
   try {
     const tx = await fontTransaction('readwrite')
@@ -138,6 +144,7 @@ export async function missingFonts(graph: SceneGraph, page: string) {
 
 export function figFontNotice(graph: SceneGraph) {
   if (!files.size && !computerOnly.value.size) return
+  populateAllFigPages(graph)
   const names = new Set<string>()
   for (const [family, style] of collectGraphFontKeys(graph, [graph.rootId])) {
     if (fileFor(family, style) || computerOnly.value.has(family)) names.add(family)

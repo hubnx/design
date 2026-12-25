@@ -5,7 +5,8 @@ import type { SceneGraph } from '@open-pencil/scene-graph'
 import { lineStepPixels, percentLength } from '@open-pencil/scene-graph/text'
 import { computed } from 'vue'
 import { catalogueFaces } from './font-catalogue.ts'
-import { destination, isLocked, localFonts } from './easy.ts'
+import { destination, isLocked } from './easy.ts'
+import { localFonts, variableUserFamilies } from './user-fonts.ts'
 
 export type FontFilter = 'all' | 'in-file' | 'popular' | 'variable'
 
@@ -13,7 +14,8 @@ const popular = new Set(['Inter', 'Poppins', 'Montserrat', 'DM Sans', 'Playfair 
 const families = computed(() => localFonts.value.toSorted().map(family => ({
   family,
   popular: popular.has(family),
-  isVariable: family === 'Inter' || catalogueFaces(family).some(face => typeof face.weight !== 'number'),
+  isVariable: family === 'Inter' || variableUserFamilies.value.has(family) ||
+    catalogueFaces(family).some(face => typeof face.weight !== 'number'),
 })))
 
 function familiesInFile(graph: SceneGraph) {

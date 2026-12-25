@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createEditor } from '@open-pencil/core'
 import { fontManager, FontManager, fontTableView, sfntFont } from '@open-pencil/core/text'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
+import { fontFile } from '../../tests/helpers/font-file.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { openFigBytes, serializeDocument } from './document-io.ts'
 
@@ -100,6 +101,34 @@ test('.fig keeps the family name without carrying the file and reports it on dow
   expect([...editor.graph.nodes.values()].find(node => node.text === 'Title')?.fontFamily).toBe(family)
   const { warnings } = await exportDesign(editor, { format: 'fig', scope: 'document' })
   expect(warnings).toContainEqual(expect.stringMatching(/Bebas Neue.*stay on this device/))
+  editor.dispose()
+})
+
+test('.fig export warns about an imported font used only on an unopened page', async () => {
+  const { addUserFont } = await import('./user-fonts.ts')
+  const { exportDesign } = await import('./export.ts')
+  const editor = createEditor()
+  const { graph } = editor
+  graph.createNode('TEXT', editor.state.currentPageId, { text: 'Front' })
+  graph.createNode('TEXT', graph.addPage('Back').id, { text: 'Back', fontFamily: await addUserFont(file) })
+  await openFigBytes(editor, await serializeDocument(editor))
+  const first = editor.state.currentPageId
+  expect(editor.graph.getChildren(editor.graph.getPages()[1]!.id)).toHaveLength(0)
+  const { warnings } = await exportDesign(editor, { format: 'fig', scope: 'document' })
+  expect(warnings).toContainEqual(expect.stringMatching(/Bebas Neue.*stay on this device/))
+  expect(editor.state.currentPageId).toBe(first)
+  editor.dispose()
+})
+
+test('Variable includes imported fonts outside the catalogue, even after reload', async () => {
+  const { addUserFont } = await import('./user-fonts.ts')
+  await addUserFont(fontFile('public/fonts/spacegrotesk/SpaceGrotesk[wght].ttf', { 'Space Grotesk': 'Local Grotesk' }))
+  await addUserFont(fontFile('public/fonts/bebasneue/BebasNeue-Regular.ttf', { 'Bebas Neue': 'Local Sans' }))
+  await reloadFonts()
+  const { listFontFamilies } = await import('./font-pairings.ts')
+  const editor = createEditor()
+  const found = listFontFamilies(editor.graph, { filter: 'variable', query: 'Local' })
+  expect(found.map(font => font.family)).toEqual(['Local Grotesk'])
   editor.dispose()
 })
 

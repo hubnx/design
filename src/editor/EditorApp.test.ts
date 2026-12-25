@@ -6,10 +6,14 @@ import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
+import { fontFile } from '../../tests/helpers/font-file.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
 
 type HistoryListener = () => void
+
+// The engine checks for a browser once, when its modules load.
+vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
 
 const state = vi.hoisted(() => ({
   listeners: new Map<string, Set<HistoryListener>>(),
@@ -853,10 +857,16 @@ test('a failed text edit’s Retry goes with its design, whose layer ids the nex
   expect(button('Retry')).toBeUndefined()
 })
 
+function stubFontImport() {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  vi.stubGlobal('FontFace', class { async load() { return this } })
+  vi.stubGlobal('document', { fonts: new Set() })
+}
+
 test('a missing face names the font, offers Open font file and clears when the file is picked', async () => {
   const { readFileSync } = await import('node:fs')
   const { editor, root, button } = await mountWithText()
-  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  stubFontImport()
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const { graph, page } = engine.createDesignEditor()
@@ -867,7 +877,7 @@ test('a missing face names the font, offers Open font file and clears when the f
   expect(button('Use fonts on this computer')).toBeUndefined()
   const input = findAll(root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
   const canvas = { focus: vi.fn() }
-  vi.stubGlobal('document', { activeElement: button('Open font file'), querySelector: () => canvas })
+  Object.assign(document, { activeElement: button('Open font file'), querySelector: () => canvas })
   const banner = input.parent as Node
   banner.contains = (node: Node) => banner.children.includes(node)
   markRaw(input).files = [new File([readFileSync('public/fonts/titilliumweb/TitilliumWeb-Black.ttf')], 'renamed.ttf')]
@@ -876,8 +886,10 @@ test('a missing face names the font, offers Open font file and clears when the f
   expect(canvas.focus).toHaveBeenCalledOnce()
 })
 
-async function chooseFamily({ editor, page, root, button }: Awaited<ReturnType<typeof mountWithText>>, family: string) {
-  const text = editor.graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Inter' })
+async function chooseFamily({ editor, page, root, button }: Awaited<ReturnType<typeof mountWithText>>,
+  family: string, picker: 'Font' | 'Text' = 'Font') {
+  const text = editor.graph.createNode('TEXT', page.id, { text: 'Title', fontFamily: 'Inter',
+    styleRuns: [{ start: 1, length: 2, style: { fontWeight: 700, fontSize: 24 } }] })
   editor.select([text.id])
   selectedNode.value = text
   selectedCount.value = 1
@@ -887,49 +899,65 @@ async function chooseFamily({ editor, page, root, button }: Awaited<ReturnType<t
   expect(options).toContain(family)
   expect(new Set(options).size).toBe(options.length)
   const change = font.onChange as (event: object) => void
-  change({ target: { value: family } })
+  if (picker === 'Text') click(button(family))
+  else change({ target: { value: family } })
   await vi.waitFor(() => expect(text.fontFamily).toBe(family), { timeout: 10_000 })
   expect(button(family).disabled).toBe(false)
+  return text
 }
 
 test('a file outside the catalogue can be applied from Font after opening it in Text', async () => {
-  const { readFileSync } = await import('node:fs')
   const design = await mountWithText()
-  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  stubFontImport()
   click(design.button('Text'))
   await nextTick()
   const input = findAll(design.root, node => node.accept === '.ttf,.otf,.woff,.woff2')[0]!
-  // Give the fixture a family name outside the catalogue, keeping its length.
-  const bytes = readFileSync('public/fonts/bebasneue/BebasNeue-Regular.ttf')
-  const name = Buffer.from('Bebas Neue', 'utf16le').swap16()
-  while (bytes.includes(name)) Buffer.from('Local Sans', 'utf16le').swap16().copy(bytes, bytes.indexOf(name))
-  markRaw(input).files = [new File([bytes], 'renamed.ttf')]
+  markRaw(input).files = [fontFile('public/fonts/bebasneue/BebasNeue-Regular.ttf', { 'Bebas Neue': 'Local Sans' })]
   await (input.onChange as () => Promise<void>)()
   expect(textContent(design.root)).toContain('Local Sans is saved in this browser.')
   await chooseFamily(design, 'Local Sans')
 })
 
+test.each(['Font', 'Text'] as const)('%s applies an imported family whose only face is Book', async picker => {
+  const design = await mountWithText()
+  stubFontImport()
+  const { addUserFont } = await import('../engine/user-fonts.ts')
+  const family = await addUserFont(fontFile('public/fonts/bebasneue/BebasNeue-Regular.ttf', {
+    'Bebas Neue': 'Local Book', Regular: 'Book',
+  }))
+  expect(family).toBe('Local Book')
+  click(design.button('Text'))
+  await nextTick()
+  const text = await chooseFamily(design, family, picker)
+  expect(text.fontStyle).toBe('Book')
+  expect(text.styleRuns[0]?.style).toMatchObject({ fontStyle: 'Book', fontSize: 24 })
+})
+
 test('the Text panel asks only on a press and Font applies a granted computer family', async () => {
-  const { readFileSync } = await import('node:fs')
-  const { keepFontsOnOurSite } = await import('../engine/fonts.ts')
   const design = await mountWithText()
   const { button, root } = design
   const fonts = await import('../engine/user-fonts.ts')
-  Object.assign(window, { queryLocalFonts: vi.fn() })
-  const request = vi.spyOn(fonts, 'useComputerFonts').mockImplementation(async () => {
-    keepFontsOnOurSite(undefined, async family => family === 'Example Sans'
-      ? new Blob([readFileSync('public/fonts/poppins/Poppins-Regular.ttf')]).arrayBuffer() : null)
-    fonts.computerFontFamilies.value = ['Example Sans', 'Inter']
+  const file = fontFile('public/fonts/titilliumweb/TitilliumWeb-Regular.ttf', {
+    'Titillium Web': 'Example Sans',
   })
-  onTestFinished(() => { fonts.computerFontFamilies.value = []; keepFontsOnOurSite() })
+  const read = vi.spyOn(file, 'arrayBuffer')
+  const queryLocalFonts = vi.fn(async () => [
+    { family: 'Example Sans', style: 'Regular', fullName: 'Example Sans Regular', postscriptName: 'ExampleSans-Regular',
+      blob: async () => file },
+    { family: 'Inter', style: 'SemiBold', fullName: 'Inter SemiBold', postscriptName: 'Inter-SemiBold',
+      blob: async () => fontFile('node_modules/@open-pencil/core/assets/Inter-SemiBold.ttf', {}) },
+  ])
+  Object.assign(window, { queryLocalFonts })
+  onTestFinished(() => { fonts.computerFontFamilies.value = [] })
   click(button('Text'))
   await nextTick()
-  expect(request).not.toHaveBeenCalled()
+  expect(queryLocalFonts).not.toHaveBeenCalled()
   click(button('Use fonts on this computer'))
-  await nextTick()
-  expect(request).toHaveBeenCalledOnce()
-  expect(textContent(root)).toContain('Example Sans')
+  await vi.waitFor(() => expect(textContent(root)).toContain('Example Sans'), { timeout: 10_000 })
+  expect(queryLocalFonts).toHaveBeenCalledOnce()
+  expect(read).not.toHaveBeenCalled()
   await chooseFamily(design, 'Example Sans')
+  expect(read).toHaveBeenCalled()
 })
 
 test('opening a template reports its unavailable font without an edit', async () => {
