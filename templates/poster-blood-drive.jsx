@@ -15,7 +15,7 @@
     <Frame name="Details ⇄" w="fill" h="hug" flex="row" gap={22} items="stretch">
       <Frame name="When card" w="fill" h="hug" flex="col" p={28} gap={8} rounded={20} bg="#F1F5F9" justify="center">
         <Text name="When label" w="fill" size={17} font="Montserrat" weight={800} letterSpacing={2} color="#B91C1C">DATE &amp; HOURS</Text>
-        <Text name="Date" w="fill" size={32} font="Montserrat" weight={800} color="#0F172A">Thursday, May 14</Text>
+        <Text name="Date" w="fill" size={32} font="Montserrat" weight={800} color="#0F172A">Thursday, May 13</Text>
         <Text name="Hours" w="fill" size={22} font="DM Sans" weight={500} color="#334155">10:00 am – 4:30 pm</Text>
       </Frame>
       <Frame name="Where card" w="fill" h="hug" flex="col" p={28} gap={8} rounded={20} bg="#F1F5F9" justify="center">
@@ -25,11 +25,11 @@
       </Frame>
     </Frame>
   </Frame>
-  <Frame name="Prep note?" w="fill" h="hug" flex="row" items="center" px={28} py={18} rounded={14} bg="#FEF2F2">
+  <Frame name="Prep note" w="fill" h="hug" flex="row" items="center" px={28} py={18} rounded={14} bg="#FEF2F2">
     <Text name="Eligibility" w="fill" size={20} font="DM Sans" weight={500} color="#991B1B">Bring photo ID, eat a full meal beforehand, and drink water. Refreshments provided.</Text>
   </Frame>
   <Frame name="Book bar" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={24} gap={16} rounded={18} bg="#0F172A">
-    <Text name="Book online" size={24} font="Montserrat" weight={700} color="#FFFFFF">Book: harborviewblood.org</Text>
+    <Text name="Book online" size={24} font="Montserrat" weight={700} color="#FFFFFF">Book: harborviewblood.example</Text>
     <Text name="Book phone" size={24} font="DM Sans" weight={700} color="#FECACA">Call (503) 555-0148</Text>
   </Frame>
 </Frame>

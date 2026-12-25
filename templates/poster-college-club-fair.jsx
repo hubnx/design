@@ -10,13 +10,13 @@
   <Frame name="Info bento ⇄" w="fill" h="hug" flex="row" gap={22}>
     <Frame name="When card" w="fill" h="hug" flex="col" p={28} gap={6} rounded={24} bg="#FDE047">
       <Text name="When label" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing={2} color="#0F1F4B">DATE &amp; TIME</Text>
-      <Text name="Date" w="fill" size={32} font="Poppins" weight={800} color="#0F1F4B">Wednesday, Sept 16</Text>
+      <Text name="Date" w="fill" size={32} font="Poppins" weight={800} color="#0F1F4B">Wednesday, Sept 15</Text>
       <Text name="Hours" w="fill" size={22} font="Titillium Web" weight={600} color="#0F1F4B">11:00 am – 3:30 pm</Text>
     </Frame>
     <Frame name="Where card" w="fill" h="hug" flex="col" p={28} gap={6} rounded={24} bg="#E0ECFF">
       <Text name="Where label" w="fill" size={18} font="Titillium Web" weight={700} letterSpacing={2} color="#1E40AF">LOCATION &amp; SIGN-UP</Text>
       <Text name="Venue" w="fill" size={32} font="Poppins" weight={800} color="#0F1F4B">Founders Quad</Text>
-      <Text name="Contact" w="fill" size={22} font="Titillium Web" weight={700} color="#1E40AF">northgate.edu/clubs</Text>
+      <Text name="Contact" w="fill" size={22} font="Titillium Web" weight={700} color="#1E40AF">northgate.example/clubs</Text>
     </Frame>
   </Frame>
   <Frame name="Club tags?" w="fill" h="hug" flex="row" justify="between" items="center" gap={14}>

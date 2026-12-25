@@ -16,7 +16,7 @@
       <Frame name="Logistics ⇄" w="fill" h="hug" flex="row" gap={24}>
         <Frame name="Meet block" w="fill" h="hug" flex="col" gap={6}>
           <Text name="Meet label" w="fill" size={16} font="Inter" weight={800} letterSpacing={2} color="#FCD34D">MEET TIME</Text>
-          <Text name="Date" w="fill" size={32} font="Lora" weight={700} color="#F3EFE6">Sunday, Oct 18</Text>
+          <Text name="Date" w="fill" size={32} font="Lora" weight={700} color="#F3EFE6">Sunday, Oct 17</Text>
           <Text name="Time" w="fill" size={21} font="Inter" weight={500} color="#F3EFE6">Meet 7:45 am · Depart 8:00 am</Text>
         </Frame>
         <Frame name="Place block" w="fill" h="hug" flex="col" gap={6}>
@@ -26,12 +26,12 @@
         </Frame>
       </Frame>
       <Frame name="RSVP row" w="fill" h="hug" flex="row" justify="between" items="center" gap={16} pt={16}>
-        <Text name="RSVP" size={22} font="Inter" weight={700} color="#FCD34D">RSVP by Friday: pinecresthikers.org</Text>
+        <Text name="RSVP" size={22} font="Inter" weight={700} color="#FCD34D">RSVP by Friday: pinecresthikers.example</Text>
         <Text name="Guide" size={20} font="Inter" weight={600} color="#F3EFE6">Lead: Samira Haddad</Text>
       </Frame>
     </Frame>
   </Frame>
-  <Frame name="Trail note?" w="fill" h="hug" flex="row" items="center" px={26} py={18} rounded={14} bg="#E6DEC8">
+  <Frame name="Trail note" w="fill" h="hug" flex="row" items="center" px={26} py={18} rounded={14} bg="#E6DEC8">
     <Text name="Route stats" w="fill" size={21} font="Lora" weight={500} italic color="#1C2625">Guided 6.2-mile loop · 1,100 ft climb · All paces welcome · Bring 2L water &amp; boots.</Text>
   </Frame>
 </Frame>

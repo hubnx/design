@@ -15,16 +15,16 @@
   <Frame name="Schedule ⇄" w="fill" h="hug" flex="row" gap={22}>
     <Frame name="When card" w="fill" h="hug" flex="col" p={26} gap={8} rounded={20} bg="#2B2236">
       <Text name="Day" w="fill" size={18} font="Space Grotesk" weight={700} letterSpacing={2} color="#F4B942">EVERY THURSDAY</Text>
-      <Text name="Date" w="fill" size={30} font="Lora" weight={700} color="#FAF3E3">Next show: May 7</Text>
+      <Text name="Date" w="fill" size={30} font="Lora" weight={700} color="#FAF3E3">Next show: May 6</Text>
       <Text name="Time" w="fill" size={22} font="Lora" weight={400} color="#DDD2E8">Sign-up 6:30 pm · Stage 7:00 pm</Text>
     </Frame>
     <Frame name="Where card" w="fill" h="hug" flex="col" p={26} gap={8} rounded={20} bg="#2B2236">
       <Text name="Where label" w="fill" size={18} font="Space Grotesk" weight={700} letterSpacing={2} color="#F4B942">WHERE &amp; SIGN-UP</Text>
       <Text name="Address" w="fill" size={30} font="Lora" weight={700} color="#FAF3E3">184 Pine Ave, Tacoma</Text>
-      <Text name="Contact" w="fill" size={22} font="Lora" weight={400} color="#DDD2E8">copperkettlecafe.org/mic</Text>
+      <Text name="Contact" w="fill" size={22} font="Lora" weight={400} color="#DDD2E8">copperkettlecafe.example/mic</Text>
     </Frame>
   </Frame>
-  <Frame name="House rules?" w="fill" h="hug" flex="row" justify="center" items="center" px={28} py={18} rounded={16} bg="#F4B942">
+  <Frame name="House rules" w="fill" h="hug" flex="row" justify="center" items="center" px={28} py={18} rounded={16} bg="#F4B942">
     <Text name="Format note" w="fill" textAlign="center" size={21} font="Space Grotesk" weight={700} color="#1E1826">Two songs or 8 minutes per act · House mic, PA &amp; acoustic guitar ready</Text>
   </Frame>
 </Frame>
