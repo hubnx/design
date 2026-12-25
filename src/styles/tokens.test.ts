@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
+import { contrastRatio } from '../theme-export/contrast.ts'
 
 const css = readFileSync(fileURLToPath(new URL('./tokens.css', import.meta.url)), 'utf8')
 
@@ -18,19 +19,6 @@ function readBlock(pattern: RegExp): string {
   const match = css.match(pattern)
   expect(match, `missing CSS block matching ${pattern}`).not.toBeNull()
   return match![1]!
-}
-
-function relativeLuminance(hex: string): number {
-  const channels = [1, 3, 5].map((index) => {
-    const channel = parseInt(hex.slice(index, index + 2), 16) / 255
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!
-}
-
-function contrastRatio(foreground: string, background: string): number {
-  const [lighter, darker] = [relativeLuminance(foreground), relativeLuminance(background)].sort((a, b) => b - a)
-  return Math.round(((lighter! + 0.05) / (darker! + 0.05)) * 100) / 100
 }
 
 const rootBase = readVars(readBlock(/^:root\s*\{([^}]*)\}/m))
@@ -151,8 +139,7 @@ describe('ui.md §3 WCAG contrast ratios', () => {
   ]
 
   test.each(pairs)('%s reaches %s:1', (_, theme, fg, bg, expected) => {
-    expect(contrastRatio(theme[fg]!, theme[bg]!)).toBeGreaterThanOrEqual(expected)
-    expect(contrastRatio(theme[fg]!, theme[bg]!)).toBe(expected)
+    expect(Math.round(contrastRatio(theme[fg]!, theme[bg]!) * 100) / 100).toBe(expected)
   })
 })
 

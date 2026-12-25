@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { babelParse } from 'vue/compiler-sfc'
 import { expect, test } from 'vitest'
+import { contrastRatio } from '../src/theme-export/contrast.ts'
 
 const posts = ['sale-announcement', 'new-product', 'quote', 'event-date', 'before-and-after']
 const rules = readFileSync(new URL('../docs/templates.md', import.meta.url), 'utf8')
@@ -30,15 +31,6 @@ function attributes(layer: Layer, tag: string) {
   return props
 }
 
-function luminance(hex: string) {
-  expect(hex).toMatch(/^#[\da-f]{6}$/i)
-  const channel = (start: number) => {
-    const value = parseInt(hex.slice(start, start + 2), 16) / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
-}
-
 function checkLayer(layer: Layer, parent?: { background: string; decorative: boolean }) {
   const { name } = layer.openingElement
   if (name.type !== 'JSXIdentifier') throw new Error('Expected a layer type')
@@ -57,9 +49,9 @@ function checkLayer(layer: Layer, parent?: { background: string; decorative: boo
   if (tag === 'Frame') expect(['row', 'col'], label).toContain(props.flex)
   if (tag === 'Text' || 'font' in props) expect(fonts, label).toContain(props.font)
   if (tag === 'Text' && parent) {
-    const ink = luminance(props.color)
-    const paper = luminance(parent.background)
-    const contrast = (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05)
+    expect(props.color).toMatch(/^#[\da-f]{6}$/i)
+    expect(parent.background).toMatch(/^#[\da-f]{6}$/i)
+    const contrast = contrastRatio(props.color, parent.background)
     expect(contrast, label).toBeGreaterThanOrEqual(Number(props.size) >= 24 ? 3 : 4.5)
   }
   // Transparent frames inherit the nearest painted frame's background.
