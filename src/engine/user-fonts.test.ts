@@ -83,7 +83,7 @@ test('missing fonts include styled ranges and clear when the font is available',
   editor.graph.createNode('TEXT', page, {
     text: 'AB', fontFamily: 'Bebas Neue', styleRuns: [{ start: 1, length: 1, style: { fontFamily: 'Absent' } }],
   })
-  expect(await missingFonts(editor.graph, page)).toEqual(['Absent Regular'])
+  expect(await missingFonts(editor.graph, page)).toMatchObject([{ family: 'Absent', name: 'Regular' }])
   await fontManager.markLoaded('Absent', 'Regular', await file.arrayBuffer())
   expect(await missingFonts(editor.graph, page)).toEqual([])
   editor.dispose()

@@ -133,13 +133,13 @@ export async function useComputerFonts() {
   computerFontFamilies.value = [...new Set(fonts.map(font => font.family))].sort()
 }
 
-export async function missingFonts(graph: SceneGraph, page: string) {
-  const { issues } = documentFontStatus(graph, page)
+export async function missingFonts(graph: SceneGraph, pages: string | string[]) {
+  const { issues } = documentFontStatus(graph, pages, fontManager)
   await Promise.all(issues.map(({ family, style }) => fontManager.loadFont(family, style)))
   return issues.filter(({ family, style }) => {
     const source = fontManager.loadedFontSource(family, style)
     return !source || source === 'stand-in'
-  }).map(face => `${face.family} ${face.name}`)
+  })
 }
 
 export function figFontNotice(graph: SceneGraph) {

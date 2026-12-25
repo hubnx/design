@@ -82,7 +82,8 @@ editor.state = reactive({
   hostRestrictions: { readOnly: false },
 })
 
-vi.mock('../engine/index.ts', () => ({
+vi.mock('../engine/index.ts', async () => ({
+  ...await import('../engine/missing-fonts.ts'),
   createDesignEditor: vi.fn(() => ({ editor, page: { id: 'page' }, graph: editor.graph })),
   provideEditor: vi.fn(),
   useEditor: vi.fn(() => editor),
@@ -496,6 +497,46 @@ async function mountWithText(search = '', design = engine.createDesignEditor()) 
   const key = (id: string) => shortcuts!.find(shortcut => shortcut.id === id)!.run({} as KeyboardEvent)
   return { editor, page, root, button, ignore: ignore!, key, error }
 }
+
+async function openWithMissingFont() {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const view = await mountWithText()
+  const { graph, page } = engine.createDesignEditor()
+  vi.stubGlobal('fetch', async (url: string) => url === '/InterVariable.ttf'
+    ? new Response(fontFile('node_modules/@open-pencil/core/assets/InterVariable.ttf', {}))
+    : new Response(null, { status: 404 }))
+  const text = graph.createNode('TEXT', page.id, { text: 'Sale', fontFamily: 'Missing Font' })
+  view.editor.replaceGraph(graph)
+  view.editor.select([text.id])
+  await vi.waitFor(() => expect(view.button('Choose replacement')).toBeDefined(), { timeout: 10_000 })
+  return { ...view, text }
+}
+
+test('the replacement dialog keeps Cut away from the selected layer until closed', async () => {
+  const { editor, root, button, text } = await openWithMissingFont()
+  const canCut = () => !window.dispatchEvent(new Event('beforecut', { cancelable: true }))
+  expect(canCut()).toBe(true)
+  click(button('Choose replacement'))
+  await nextTick()
+  const dialog = findAll(root, node => node.tag === 'dialog')[0]!
+  expect(dialog.open).toBe(true)
+  const cut = Object.assign(new Event('cut', { cancelable: true }), { clipboardData: { setData() {} } })
+  Object.defineProperty(cut, 'target', { value: button('Replace all') })
+  window.dispatchEvent(cut)
+  expect(editor.graph.getNode(text.id)).toBeDefined()
+  expect(canCut()).toBe(false)
+  dialog.open = false
+  ;(dialog.onClose as () => void)()
+  await nextTick()
+  expect(canCut()).toBe(true)
+})
+
+test.each(['change font', 'delete'])('an ordinary edit clears the last missing font warning on %s', async action => {
+  const { editor, button, text } = await openWithMissingFont()
+  if (action === 'delete') editor.deleteSelected()
+  else editor.updateNodeWithUndo(text.id, { fontFamily: 'Inter' })
+  await vi.waitFor(() => expect(!!button('Choose replacement')).toBe(false), { timeout: 10_000 })
+})
 
 test('Undo and Redo follow typing, undo, redo and new typing within one text session', async () => {
   const { editor, page, button } = await mountWithText()
