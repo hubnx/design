@@ -17,12 +17,29 @@ const SRGB_TO_LINEAR = Float64Array.from({ length: 256 }, (_, value) => {
 })
 
 const utf8 = new TextDecoder('utf-8', { fatal: false })
+const XML_PROLOG_TOKEN = /<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?\s*>|\s+/iy
+const SVG_OPEN_TAG = /<svg(?=[\s/>:]|$)/iy
+
+function startsWithTag(bytes: Uint8Array): boolean {
+  let i = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0
+  while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) {
+    i++
+  }
+  return i < bytes.length && bytes[i] === 0x3c
+}
 
 function isSvgBytes(bytes: Uint8Array): boolean {
-  const head = utf8.decode(bytes.subarray(0, 2048)).replace(/^\uFEFF/, '').trimStart()
-  if (!head.startsWith('<')) return false
-  const withoutProlog = head.replace(/^(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|\s)+/i, '')
-  return /^<svg(?=[\s/>:]|$)/i.test(withoutProlog)
+  if (!startsWithTag(bytes)) return false
+  const text = utf8.decode(bytes)
+  let index = text.startsWith('\uFEFF') ? 1 : 0
+  while (index < text.length) {
+    XML_PROLOG_TOKEN.lastIndex = index
+    const match = XML_PROLOG_TOKEN.exec(text)
+    if (!match) break
+    index = XML_PROLOG_TOKEN.lastIndex
+  }
+  SVG_OPEN_TAG.lastIndex = index
+  return SVG_OPEN_TAG.test(text)
 }
 
 function parseHexColor(hex: string): [number, number, number] {
