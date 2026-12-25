@@ -19,7 +19,7 @@
     </Frame>
   </Frame>
   <Frame name="Open house bar" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={20} rounded={16} bg="#1C262B" gap={16}>
-    <Text name="Open house" w="fill" size={24} font="DM Sans" weight={700} color="#FFFFFF">Open house: Sat 23 May, 11 am – 2 pm</Text>
+    <Text name="Open house" w="fill" size={24} font="DM Sans" weight={700} color="#FFFFFF">Open house: Sat 22 May, 11 am – 2 pm</Text>
     <Text name="Agent" size={22} font="DM Sans" weight={600} color="#A6E3D7">Alder &amp; Stone · 01632 960 019</Text>
   </Frame>
 </Frame>

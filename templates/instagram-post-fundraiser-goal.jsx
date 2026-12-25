@@ -6,12 +6,12 @@
         <Text name="Kicker?" w="fill" size={20} font="Inter" weight={700} letterSpacing={2} color="#FFE8EE">FUNDRAISER UPDATE</Text>
         <Text name="Raised amount" w="fill" size={68} font="Poppins" weight={800} lineHeight="98%" color="#FFFFFF">£20,000</Text>
         <Text name="Goal target" w="fill" size={28} font="Poppins" weight={600} color="#FFE8EE">raised of £25,000 goal · 80%</Text>
-        <Frame name="Progress bar" w="fill" h={18} flex="row" gap={8}>
-          <Rectangle name="Bar 1" w="fill" h="fill" rounded={999} bg="#F2B830" />
-          <Rectangle name="Bar 2" w="fill" h="fill" rounded={999} bg="#F2B830" />
-          <Rectangle name="Bar 3" w="fill" h="fill" rounded={999} bg="#F2B830" />
-          <Rectangle name="Bar 4" w="fill" h="fill" rounded={999} bg="#F2B830" />
-          <Rectangle name="Bar 5" w="fill" h="fill" rounded={999} bg="#64102A" />
+        <Frame name="Progress bar?" w="fill" h="hug" flex="row" gap={8}>
+          <Frame name="Bar 1" w="fill" h="hug" flex="row" justify="center" py={8} rounded={999} bg="#F2B830"><Rectangle name="Height" w={2} h={2} /></Frame>
+          <Frame name="Bar 2" w="fill" h="hug" flex="row" justify="center" py={8} rounded={999} bg="#F2B830"><Rectangle name="Height" w={2} h={2} /></Frame>
+          <Frame name="Bar 3" w="fill" h="hug" flex="row" justify="center" py={8} rounded={999} bg="#F2B830"><Rectangle name="Height" w={2} h={2} /></Frame>
+          <Frame name="Bar 4" w="fill" h="hug" flex="row" justify="center" py={8} rounded={999} bg="#F2B830"><Rectangle name="Height" w={2} h={2} /></Frame>
+          <Frame name="Bar 5" w="fill" h="hug" flex="row" justify="center" py={8} rounded={999} bg="#64102A"><Rectangle name="Height" w={2} h={2} /></Frame>
         </Frame>
         <Text name="Deadline" w="fill" size={23} font="Inter" weight={600} color="#FFFFFF">12 days left · Closes 30 May</Text>
       </Frame>
@@ -22,7 +22,7 @@
     </Frame>
   </Frame>
   <Frame name="Donate bar" w="fill" h="hug" flex="row" justify="between" items="center" px={32} py={22} rounded={16} bg="#182226" gap={16}>
-    <Text name="Donate URL" w="fill" size={26} font="Poppins" weight={700} color="#FFFFFF">oakwoodtrust.org/roof</Text>
+    <Text name="Donate URL" w="fill" size={26} font="Poppins" weight={700} color="#FFFFFF">oakwoodtrust.example/roof</Text>
     <Text name="Match offer" size={23} font="Inter" weight={700} color="#F2B830">Gifts matched up to £5,000</Text>
   </Frame>
 </Frame>

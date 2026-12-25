@@ -2,7 +2,7 @@
   <Frame name="Board ⇄" w="fill" h="fill" flex="col" gap={24}>
     <Frame name="Top split ⇄" w="fill" h="fill" flex="row" gap={24}>
       <Frame name="Session" w="fill" h="fill" flex="col" p={36} gap={14} rounded={24} bg="#FF5A1F" justify="center">
-        <Text name="Date" w="fill" size={24} font="Space Grotesk" weight={700} letterSpacing={2} color="#141619">TUE 12 MAY · WOD</Text>
+        <Text name="Date" w="fill" size={24} font="Space Grotesk" weight={700} letterSpacing={2} color="#141619">TUE 11 MAY · WOD</Text>
         <Text name="Workout title" w="fill" size={112} font="Bebas Neue" weight={400} lineHeight="92%" color="#141619">18 MIN AMRAP</Text>
         <Text name="Class times" w="fill" size={24} font="Inter" weight={700} color="#141619">Classes 6:30 am &amp; 5:30 pm</Text>
       </Frame>
@@ -34,6 +34,6 @@
   </Frame>
   <Frame name="Gym footer" w="fill" h="hug" flex="row" justify="between" items="center" gap={16}>
     <Text name="Gym location" w="fill" size={23} font="Space Grotesk" weight={700} color="#FFFFFF">Foundry Gym · 14 Mill Rd, Bristol · Drop-in £12</Text>
-    <Text name="Coach note?" size={22} font="Inter" weight={500} color="#FFB088">Coach Sam</Text>
+    <Text name="Coach note" size={22} font="Inter" weight={500} color="#FFB088">Coach Sam</Text>
   </Frame>
 </Frame>

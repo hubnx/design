@@ -25,7 +25,7 @@
     </Frame>
   </Frame>
   <Frame name="Footer" w="fill" h="hug" flex="row" justify="between" items="center" gap={16}>
-    <Text name="Recipe link" w="fill" size={22} font="DM Sans" weight={700} color="#244A34">kitchentable.co/lemon-pasta</Text>
+    <Text name="Recipe link" w="fill" size={22} font="DM Sans" weight={700} color="#244A34">kitchentable.example/lemon-pasta</Text>
     <Text name="Kitchen tag?" size={22} font="DM Sans" weight={500} color="#3C4B3B">Weeknight Suppers</Text>
   </Frame>
 </Frame>
