@@ -11,8 +11,8 @@
           <Text name="Badge text" size={20} font="Poppins" weight={700} color="#1A1410">THANK YOU</Text>
         </Frame>
       </Frame>
-      <Text name="Event invite" w="fill" size={30} font="Poppins" weight={700} lineHeight="120%" color="#1A1410">Free coffee &amp; brake checks · Sat, May 9 · 9 am–12 pm</Text>
-      <Text name="Workshop address" w="fill" size={24} font="Poppins" weight={600} color="#6B3410">88 Spoke St, Bristol · @harbourcycleworks</Text>
+      <Text name="Event invite" w="fill" size={30} font="Poppins" weight={700} lineHeight="120%" color="#1A1410">Free coffee &amp; brake checks · Sat, May 8 · 9 am–12 pm</Text>
+      <Text name="Workshop address" w="fill" size={24} font="Poppins" weight={600} color="#6B3410">88 Spoke St, Bristol · @harbour-cycle-works</Text>
       <Text name="Gratitude note?" w="fill" size={22} font="Poppins" weight={400} lineHeight="135%" color="#3D2C20">Thanks to every rider who has trusted our workshop since 2019.</Text>
     </Frame>
   </Frame>

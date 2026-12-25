@@ -5,7 +5,7 @@
       <Frame name="Intro" w="fill" h="hug" flex="col" gap={12}>
         <Text name="Session title" w="fill" size={60} font="Titillium Web" weight={700} lineHeight="104%" color="#FFFFFF">Live Q&amp;A: Everyday Gut Health</Text>
         <Text name="Host name" w="fill" size={28} font="DM Sans" weight={700} color="#CCFBF1">With Dr. Priya Nair, Registered Dietitian</Text>
-        <Text name="Session time" w="fill" size={24} font="DM Sans" weight={500} color="#FFFFFF">Thu, Nov 12 · 7:30 pm GMT · Free on Instagram Live</Text>
+        <Text name="Session time" w="fill" size={24} font="DM Sans" weight={500} color="#FFFFFF">Thu, Nov 11 · 7:30 pm GMT · Free on Instagram Live</Text>
       </Frame>
     </Frame>
     <Frame name="Cards" w="fill" h="fill" flex="col" gap={20} justify="center">

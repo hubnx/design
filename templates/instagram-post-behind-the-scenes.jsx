@@ -9,7 +9,7 @@
       <Frame name="Open studio" w="fill" h="hug" flex="row" items="center" gap={20} p={24} rounded={18} bg="#2B2825">
         <Rectangle name="Detail photo?" w={116} h={116} rounded={14} bg={linearGradient([['#E8B89A', 0], ['#C97B59', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })} />
         <Frame name="Visit copy" w="fill" h="hug" flex="col" gap={8}>
-          <Text name="Visit info" w="fill" size={26} font="Montserrat" weight={700} lineHeight="120%" color="#F4EFE6">Open studio · Sat, Oct 24 · 11 am–4 pm</Text>
+          <Text name="Visit info" w="fill" size={26} font="Montserrat" weight={700} lineHeight="120%" color="#F4EFE6">Open studio · Sat, Oct 23 · 11 am–4 pm</Text>
           <Text name="Studio address" w="fill" size={22} font="Lora" weight={500} color="#D6CEC0">Unit 4, Barras Yard · Free entry</Text>
         </Frame>
       </Frame>

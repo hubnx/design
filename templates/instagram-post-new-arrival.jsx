@@ -10,10 +10,10 @@
       </Frame>
       <Frame name="Launch section" w="fill" h="hug" flex="col" gap={20}>
         <Frame name="Launch details" w="fill" h="hug" flex="col" p={30} gap={12} rounded={22} bg="#132238">
-          <Text name="Launch date" w="fill" size={28} font="Space Grotesk" weight={700} lineHeight="115%" color="#FFFFFF">Arrives Friday, Oct 16 · 10 am</Text>
+          <Text name="Launch date" w="fill" size={28} font="Space Grotesk" weight={700} lineHeight="115%" color="#FFFFFF">Arrives Friday, Oct 15 · 10 am</Text>
           <Rectangle name="Divider?" w="fill" h={2} bg="#2C4468" />
           <Text name="Store address" w="fill" size={22} font="Inter" weight={500} lineHeight="135%" color="#C7DBF8">412 Fennel Ave, Portland</Text>
-          <Text name="Store website" w="fill" size={22} font="Inter" weight={700} color="#FFFFFF">marrowloom.com</Text>
+          <Text name="Store website" w="fill" size={22} font="Inter" weight={700} color="#FFFFFF">marrowloom.example</Text>
         </Frame>
         <Text name="Fabric note?" w="fill" size={23} font="Inter" weight={400} lineHeight="135%" color="#334155">100% Australian merino wool, woven in small autumn batches.</Text>
       </Frame>
