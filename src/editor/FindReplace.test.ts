@@ -22,7 +22,7 @@ type Element = {
 const design = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
 
 function mount(realEditor?: Editor) {
-  const state = reactive({ sceneVersion: 0, currentPageId: 'front' })
+  const state = reactive({ sceneVersion: 0, currentPageId: 'front', selectedIds: new Set<string>() })
   const editor = { state, graph: {} }
   engine.useEditor.mockReturnValue(realEditor ?? editor)
   if (realEditor) {
@@ -248,19 +248,45 @@ test('All pages disables single Replace after switching to a page without matche
   expect(button('Replace').disabled).toBe(false)
 })
 
-test('Replace all tracks the focused occurrence as earlier replacements in its layer grow', async () => {
+test.each([
+  { scope: 'Current page', action: 'Replace', target: 0 },
+  { scope: 'All pages', action: 'Replace all', target: 1 },
+])('$scope follows the selected layer restored by Undo after $action', async ({ scope, action, target }) => {
   const { editor, graph, page } = design.createDesignEditor()
   onTestFinished(() => editor.dispose())
-  const node = graph.createNode('TEXT', page.id, { text: 'cat cat' })
+  const layers = [graph.createNode('TEXT', page.id, { text: 'cat' }), graph.createNode('TEXT', page.id, { text: 'cat' })]
   const { click, input } = mount(editor)
   await click('Find and replace')
   await input(0, 'cat')
-  await click('Next')
-  await input(1, 'catcat')
-  await click('Replace all')
+  if (scope === 'All pages') await input(4, true)
+  if (target === 1) await click('Next')
   await input(1, 'dog')
+  await click(action)
+  expect(layers.map(layer => layer.text)).toEqual(action === 'Replace' ? ['dog', 'cat'] : ['dog', 'dog'])
+  editor.undoAction()
+  await nextTick()
+  expect(editor.state.selectedIds).toEqual(new Set([layers[target]!.id]))
+  await input(1, 'kitten')
   await click('Replace')
-  expect(node.text).toBe('catcat dogcat')
+  expect(layers.map(layer => graph.getNode(layer.id)?.text)).toEqual(target === 0 ? ['kitten', 'cat'] : ['cat', 'kitten'])
+})
+
+test.each([
+  ['cat', 'catcat', 'dog', 'catcat dogcat'],
+  ['2026', 'FY2026', '2027', 'FY2026 FY2027'],
+])('Replace all tracks the focused occurrence when %s grows to %s', async (query, replacement, next, expected) => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const node = graph.createNode('TEXT', page.id, { text: `${query} ${query}` })
+  const { click, input } = mount(editor)
+  await click('Find and replace')
+  await input(0, query)
+  await click('Next')
+  await input(1, replacement)
+  await click('Replace all')
+  await input(1, next)
+  await click('Replace')
+  expect(node.text).toBe(expected)
 })
 
 test('Replace stays on the focused layer when Replace all adds earlier matches', async () => {

@@ -97,6 +97,65 @@ test.each(['Replace', 'Replace all'])('%s survives reopening variable-bound text
   expect(editor.undo.canUndo).toBe(false)
 })
 
+test.each(['default', 'instance'])('Replace persists a component text property %s and Undo restores it', async scope => {
+  const original = createEditor()
+  const component = original.graph.createNode('COMPONENT', original.state.currentPageId)
+  const source = original.graph.createNode('TEXT', component.id, { text: scope === 'default' ? 'cat' : 'lion' })
+  const property = original.exposeComponentProperty(source.id, 'TEXT', 'Label')!
+  const instance = original.graph.createInstance(component.id, original.state.currentPageId)!
+  if (scope === 'instance') original.setInstanceComponentProperty(instance.id, property, 'cat')
+
+  const editor = createEditor()
+  await openFigBytes(editor, await serializeDocument(original))
+  const [match] = findTextMatches(editor.graph, 'cat')
+  replaceTextMatches(editor, [match!], 'dog', 'Replace')
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  expect(findTextMatches(reopened.graph, 'cat')).toHaveLength(0)
+  expect(findTextMatches(reopened.graph, 'dog')).toHaveLength(scope === 'default' ? 2 : 1)
+  const [main, copy] = reopened.graph.getChildren(reopened.state.currentPageId)
+  expect(main!.componentPropertyDefinitions[0]!.defaultValue).toBe(scope === 'default' ? 'dog' : 'lion')
+  expect(reopened.getInstanceComponentPropertyValue(copy!.id, main!.componentPropertyDefinitions[0]!)).toBe('dog')
+  editor.undoAction()
+  await Promise.resolve()
+  const [restoredMain, restoredCopy] = editor.graph.getChildren(editor.state.currentPageId)
+  expect(editor.getInstanceComponentPropertyValue(restoredCopy!.id, restoredMain!.componentPropertyDefinitions[0]!)).toBe('cat')
+  expect(findTextMatches(editor.graph, 'cat')).toHaveLength(scope === 'default' ? 2 : 1)
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test('Replace all updates a shared text default once and preserves the locked instance on reopen', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const first = graph.createNode('TEXT', component.id, { text: 'cat cat' })
+  const second = graph.createNode('TEXT', component.id)
+  const property = editor.exposeComponentProperty(first.id, 'TEXT', 'Label')!
+  editor.bindComponentProperty(second.id, 'TEXT', property)
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  graph.updateNode(instance.id, { locked: true })
+  await Promise.resolve()
+  expect(replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'kitten', 'Replace all'))
+    .toEqual({ replaced: 4, skippedLocked: 4 })
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const [main, locked] = reopened.graph.getChildren(reopened.state.currentPageId)
+  expect(reopened.graph.getChildren(main!.id).map(layer => layer.text)).toEqual(['kitten kitten', 'kitten kitten'])
+  expect(reopened.graph.getChildren(locked!.id).map(layer => layer.text)).toEqual(['cat cat', 'cat cat'])
+})
+
+test('Replace all leaves an already matching replacement bound to its variable', () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const changed = graph.createNode('TEXT', state.currentPageId, { text: 'cat' })
+  const unchanged = graph.createNode('TEXT', state.currentPageId, { text: 'Cat' })
+  const variable = graph.createVariable('Word', 'STRING', graph.createCollection('Brand').id, 'Cat')
+  editor.bindVariable(unchanged.id, 'text', variable.id)
+  replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'Cat', 'Replace all')
+  expect(changed.text).toBe('Cat')
+  expect(unchanged.boundVariables.text).toBe(variable.id)
+})
+
 test('Replace all updates each layer once and one undo restores all pages and selection', () => {
   const editor = createEditor()
   const { graph, state } = editor
@@ -160,6 +219,28 @@ test.each(['Replace', 'Replace all'])('%s protects locked copies when a main com
   await Promise.resolve()
   expect(graph.getNode(source.id)?.text).toBe('kitten')
   expect(graph.getNode(copy.id)).toMatchObject({ text: 'cat', styleRuns })
+})
+
+test('Replace all preserves a locked copy’s inherited text binding when its source is unbound', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const source = graph.createNode('TEXT', component.id, { text: 'cat' })
+  const word = graph.createVariable('Word', 'STRING', graph.createCollection('Brand').id, 'cat')
+  editor.bindVariable(source.id, 'text', word.id)
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  graph.updateNode(instance.id, { locked: true })
+  const copy = graph.getChildren(instance.id)[0]!
+  await Promise.resolve()
+  expect(copy.boundVariables.text).toBe(word.id)
+  expect(replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'dog', 'Replace all'))
+    .toEqual({ replaced: 1, skippedLocked: 1 })
+  await Promise.resolve()
+  expect(source.text).toBe('dog')
+  expect(source.boundVariables.text).toBeUndefined()
+  expect(copy).toMatchObject({ text: 'cat', boundVariables: { text: word.id } })
+  editor.undoAction()
+  expect(graph.getNode(instance.id)?.instanceOverrides.descendants.size).toBe(0)
 })
 
 test('Replace all keeps copies following the main text and styles and replaces existing overrides separately', async () => {

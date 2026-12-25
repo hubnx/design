@@ -42,21 +42,27 @@ watch([open, query, matchCase, wholeWord, allPages], () => {
   index.value = 0
   return navigate(0)
 })
-watch([() => editor.state.currentPageId, () => editor.state.selectedIds], ([pageId, selected]) => {
-  if (!open.value || !allPages.value) return
+watch([() => editor.state.currentPageId, () => editor.state.selectedIds], followSelection)
+function followSelection() {
+  if (!open.value) return
+  const { currentPageId: pageId, selectedIds: selected } = editor.state
   // A page switch made by Next or Previous already has an occurrence to show.
   if (focused?.pageId === pageId && (!selected.size || selected.has(focused.nodeId))) return
   const at = selected.size ? matches.value.findIndex(match => match.pageId === pageId && selected.has(match.nodeId)) : -1
   if (at < 0 && focused?.pageId === pageId) return
   index.value = at >= 0 ? at : matches.value.findIndex(match => match.pageId === pageId)
   focused = current.value
-})
+}
 watch(matches, results => {
   const anchor = focused
-  if (!anchor) return
-  const at = results.findIndex(match => match.nodeId === anchor.nodeId && match.start === anchor.start)
+  // Undo can bring back all the results without changing which layer is selected.
+  if (!anchor) return followSelection()
+  // Replace all can leave the query anywhere inside the replacement.
+  const at = results.findIndex(match => match.nodeId === anchor.nodeId &&
+    match.start >= anchor.start && match.end <= anchor.end)
   if (at >= 0) {
     index.value = at
+    focused = results[at]
     return
   }
   const layer = results.findIndex(match => match.nodeId === anchor.nodeId)
