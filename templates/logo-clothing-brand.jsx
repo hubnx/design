@@ -1,23 +1,19 @@
-<Frame name="Clothing brand logo" w={1000} h={1000} flex="col" p={44} bg="#0F0F0F">
-  <Frame name="Garment label" w="fill" h="fill" flex="col" p={40} gap={24} justify="between" bg="#0F0F0F" stroke="#F6F6F4" strokeWidth={2}>
-    <Frame name="Season header?" w="fill" h="hug" flex="row" justify="between" items="center" gap={16}>
-      <Text name="Collection" size={18} font="Space Grotesk" weight={500} letterSpacing="20%" color="#D4D4CE">AUTUMN / WINTER</Text>
-      <Text name="Edition code" size={18} font="Space Grotesk" weight={500} letterSpacing="20%" color="#D4D4CE">NO. 04</Text>
+<Frame name="Clothing brand logo" w={1000} h={1000} flex="col" bg="#111111">
+  <Frame name="Atelier split ⇄" w="fill" h="fill" flex="row">
+    <Frame name="Monogram panel" w="hug" h="fill" flex="col" items="center" justify="center" px={84} py={48} gap={28} bg="#EFECE4">
+      <Vector name="Kova monogram" w={168} h={168} bg="#111111" d="M24 21 H51 V147 H24 Z M117 21 H147 L81 84 H51 Z M69 96 H99 L147 147 H117 Z M123 75 H144 V93 H123 Z" />
+      <Text name="Collection tag?" size={18} font="Space Grotesk" weight={600} letterSpacing="24%" color="#3D3B36">NO. 04</Text>
     </Frame>
-    <Frame name="Brand lockup ⇄" w="fill" h="fill" flex="col" items="center" justify="center" gap={32}>
-      <Frame name="Weave square" w={188} h={188} flex="col" items="center" justify="center" bg="#1A1A1A" stroke="#F6F6F4" strokeWidth={2}>
-        <Vector name="Kova monogram" w={112} h={112} bg="#F6F6F4" d="M16 14 H34 V98 H16 Z M78 14 H98 L54 56 H34 Z M46 64 H66 L98 98 H78 Z M82 50 H96 V62 H82 Z" />
+    <Frame name="Wordmark panel" w="fill" h="fill" flex="col" items="start" justify="center" p={64} gap={20} bg="#111111">
+      <Text name="Brand name" w="fill" size={140} font="Space Grotesk" weight={700} letterSpacing="12%" lineHeight="92%" color="#F6F6F4">KOVA</Text>
+      <Text name="Category" w="fill" size={32} font="Lora" weight={500} italic letterSpacing="4%" color="#DCD8CC">Atelier &amp; Knitwear</Text>
+      <Rectangle name="Atelier rule?" w={92} h={2} bg="#EFECE4" />
+      <Frame name="Origin row" w="fill" h="hug" flex="row" items="center" gap={20}>
+        <Text name="Origin" size={19} font="Space Grotesk" weight={600} letterSpacing="20%" color="#F6F6F4">COPENHAGEN</Text>
+        <Rectangle name="Origin divider" w={1.5} h={18} bg="#8F8B80" />
+        <Text name="Established" size={19} font="Space Grotesk" weight={500} letterSpacing="18%" color="#DCD8CC">EST. 2021</Text>
       </Frame>
-      <Frame name="Wordmark stack" w="fill" h="hug" flex="col" items="center" justify="center" gap={12}>
-        <Text name="Brand name" w="fill" textAlign="center" size={120} font="Space Grotesk" weight={700} letterSpacing="18%" lineHeight="94%" color="#F6F6F4">KOVA</Text>
-        <Text name="Category" w="fill" textAlign="center" size={28} font="Lora" weight={500} italic letterSpacing="6%" color="#D4D4CE">Atelier &amp; Knitwear</Text>
-        <Text name="Tagline?" w="fill" textAlign="center" size={19} font="Space Grotesk" weight={400} letterSpacing="14%" color="#B8B8B2">SMALL-BATCH WOOL &amp; LINEN</Text>
-      </Frame>
-    </Frame>
-    <Frame name="Label footer" w="fill" h="hug" flex="row" items="center" gap={24}>
-      <Text name="Origin" size={18} font="Space Grotesk" weight={600} letterSpacing="22%" color="#F6F6F4">COPENHAGEN</Text>
-      <Rectangle name="Footer rule?" w="fill" h={1} bg="#4A4A46" />
-      <Text name="Established" size={18} font="Space Grotesk" weight={500} letterSpacing="20%" color="#D4D4CE">EST. 2021</Text>
+      <Text name="Tagline?" w="fill" size={18} font="Space Grotesk" weight={400} letterSpacing="14%" color="#B8B4A8">SMALL-BATCH WOOL &amp; LINEN</Text>
     </Frame>
   </Frame>
 </Frame>

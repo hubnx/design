@@ -11,7 +11,7 @@
       <Frame name="Title stack" w="fill" h="hug" flex="col" items="center" justify="center" gap={12}>
         <Text name="Brand name" w="fill" textAlign="center" size={84} font="Montserrat" weight={800} letterSpacing="6%" lineHeight="96%" color="#103B66">RIVERBEND</Text>
         <Text name="Trade" w="fill" textAlign="center" size={28} font="Titillium Web" weight={700} letterSpacing="22%" color="#1F4E79">PLUMBING &amp; HEATING</Text>
-        <Text name="Tagline?" w="fill" textAlign="center" size={20} font="Titillium Web" weight={600} color="#3B536B">Same-day drain, pipe &amp; boiler repair</Text>
+        <Text name="Service promise" w="fill" textAlign="center" size={20} font="Titillium Web" weight={600} color="#3B536B">Same-day drain, pipe &amp; boiler repair</Text>
       </Frame>
     </Frame>
     <Frame name="Contact bar" w="fill" h="hug" roundedBL={18} roundedBR={18} flex="row" justify="between" items="center" px={36} py={18} bg="#103B66">
