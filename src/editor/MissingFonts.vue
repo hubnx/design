@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { availableFontFamilies, findMissingFonts, replaceMissingFont, replaceAllMissingFonts, useEditor } from '../engine/index.ts'
-import { computerFontFamilies, userFontFamilies } from '../engine/user-fonts.ts'
+import { localFonts } from '../engine/user-fonts.ts'
 import FontFileButton from './FontFileButton.vue'
 import { focusCanvas } from './focus.ts'
 
@@ -13,18 +13,18 @@ const opener = useTemplateRef<HTMLButtonElement>('opener')
 const families = computed(() => availableFontFamilies())
 type Row = { family: string; names: string[]; count: number; replacement: string }
 const rows = ref<Row[]>([])
+const faceNames = computed(() => rows.value.flatMap(row => row.names.map(name => `${row.family} ${name}`)).join(', '))
 const skipped = ref(0)
 const busy = ref(false)
 const error = ref('')
 let scan = 0
 
-let paintedFiles = userFontFamilies.value
-let paintedLocal = computerFontFamilies.value
-watch([() => editor.state.currentPageId, userFontFamilies, computerFontFamilies], ([page]) => {
+let paintedFonts = localFonts.value
+const pageShown = ref(0)
+const stopPage = editor.onEditorEvent('page:shown', () => { pageShown.value++ })
+watch([() => editor.state.currentPageId, localFonts, pageShown], ([page]) => {
   if (page) void rescan()
 }, { immediate: true })
-const stopPage = editor.onEditorEvent('page:shown', rescan)
-onUnmounted(stopPage)
 
 async function refresh(current = ++scan) {
   // Another open or history step can finish before this design's fonts load.
@@ -32,11 +32,10 @@ async function refresh(current = ++scan) {
   try {
     const missing = await findMissingFonts(editor.graph)
     if (current !== scan) return
-    if (paintedFiles !== userFontFamilies.value || paintedLocal !== computerFontFamilies.value) {
+    if (paintedFonts !== localFonts.value) {
       editor.renderer?.invalidateAllPictures()
       editor.requestRepaint()
-      paintedFiles = userFontFamilies.value
-      paintedLocal = computerFontFamilies.value
+      paintedFonts = localFonts.value
     }
     if (!missing.length && banner.value?.contains?.(document.activeElement)) focusCanvas(editor)
     const choices = new Map(rows.value.map(row => [row.family, row.replacement]))
@@ -68,11 +67,11 @@ const stopGraph = editor.onEditorEvent('graph:replaced', () => {
 })
 const faceFields = ['fontFamily', 'fontStyle', 'fontWeight', 'italic', 'styleRuns']
 const stopHistory = editor.onEditorEvent('history:changed', (change, step) => {
-  if (paintedFiles !== userFontFamilies.value || paintedLocal !== computerFontFamilies.value) return rescan()
+  if (paintedFonts !== localFonts.value) return rescan()
   if (change === 'undo' || change === 'redo') return rescan()
   // A replacement refreshes its own warning. Moving a layer needn't reload the document's fonts.
-  if (busy.value || !rows.value.length || (change !== 'record' && change !== 'join')) return
-  if (!step) return rescan()
+  if (busy.value || (change !== 'record' && change !== 'join')) return
+  if (!step) return rows.value.length ? rescan() : undefined
   for (const edit of step.changes) {
     if (edit.kind !== 'document') continue
     const { created, deleted, updated } = edit.change
@@ -80,7 +79,7 @@ const stopHistory = editor.onEditorEvent('history:changed', (change, step) => {
     if (updated.some(({ fields }) => fields && faceFields.some(key => key in fields.after))) return rescan()
   }
 })
-onUnmounted(() => { scan++; stopGraph(); stopHistory() })
+onUnmounted(() => { scan++; stopGraph(); stopPage(); stopHistory() })
 
 function show() {
   dialog.value?.showModal()
@@ -120,7 +119,7 @@ async function replace(row?: Row) {
     <div ref="banner" class="shell-alert warning" role="alert">
       <span class="message">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01" /></svg>
-        {{ rows.flatMap(row => row.names.map(name => row.family + ' ' + name)).join(', ') }}. Font missing. Choose a replacement.
+        {{ faceNames }}. Font missing. Choose a replacement.
       </span>
       <FontFileButton compact />
       <button ref="opener" class="button-secondary" aria-haspopup="dialog" @click="show">Choose replacement</button>

@@ -7,7 +7,6 @@ import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
-import { useLocalFonts } from '../engine/node-fonts.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
 
@@ -503,7 +502,9 @@ async function openWithMissingFont() {
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
   const view = await mountWithText()
   const { graph, page } = engine.createDesignEditor()
-  useLocalFonts()
+  vi.stubGlobal('fetch', async (url: string) => url === '/InterVariable.ttf'
+    ? new Response(fontFile('node_modules/@open-pencil/core/assets/InterVariable.ttf', {}))
+    : new Response(null, { status: 404 }))
   const text = graph.createNode('TEXT', page.id, { text: 'Sale', fontFamily: 'Missing Font' })
   view.editor.replaceGraph(graph)
   view.editor.select([text.id])

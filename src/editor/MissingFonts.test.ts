@@ -1,6 +1,8 @@
 // @vitest-environment vue-client
 import { createRenderer, nextTick } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
+import { createLayerClipboard, readyToCopy } from '../engine/clipboard.ts'
 import MissingFonts from './MissingFonts.vue'
 
 const engine = vi.hoisted(() => ({
@@ -206,4 +208,26 @@ test('closing the dialog dismisses a pending replacement', async () => {
   await nextTick()
   expect(view.text()).not.toContain('Skipped')
   expect(view.element('select').disabled).toBe(false)
+})
+
+test('pasting the original layer brings back the warning after replacing the last missing font', async () => {
+  const real = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+  const { editor, graph, page } = real.createDesignEditor()
+  const title = graph.createNode('TEXT', page.id, { text: 'Sale', fontFamily: missing.family })
+  editor.select([title.id])
+  vi.stubGlobal('window', new EventTarget())
+  engine.useEditor.mockReturnValue(editor)
+  engine.findMissingFonts.mockImplementation(real.findMissingFonts)
+  const { app, root } = mountComponent(MissingFonts)
+  onTestFinished(() => { app.unmount(); editor.dispose(); vi.unstubAllGlobals(); vi.resetAllMocks() })
+  await vi.waitFor(() => expect(textContent(root)).toContain(missing.family), { timeout: 10_000 })
+  await readyToCopy()
+  const clipboard = createLayerClipboard(editor)
+  const copy = clipboard.copy()!
+  await copy.whole
+  await real.replaceMissingFont(editor, missing.family, 'Inter')
+  await vi.waitFor(() => expect(textContent(root)).toBe(''), { timeout: 10_000 })
+  await clipboard.paste({ ...copy, files: [] })
+  expect(editor.getSelectedNode()?.fontFamily).toBe(missing.family)
+  await vi.waitFor(() => expect(textContent(root)).toContain(missing.family), { timeout: 10_000 })
 })

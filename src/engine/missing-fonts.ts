@@ -1,13 +1,14 @@
 import { resizedPathTextGlyphs, type Editor } from '@open-pencil/core'
+import { DEFAULT_FONT_FAMILY } from '@open-pencil/core/constants'
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import {
   calibratePathTextLayout, documentFontStatus, fontManager, layoutPathTextFromAdvances,
-  prepareTextFonts, textFontFace, type DocumentFontFaceStatus, type FontFaceRef,
+  prepareTextFonts, sampleTextPath, textFontFace, type DocumentFontFaceStatus, type FontFaceRef,
 } from '@open-pencil/core/text'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { copySources, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
 import { rangeFontStyle, styleDetachmentChanges } from '@open-pencil/scene-graph/shared-styles'
-import { styleRunPieces } from '@open-pencil/scene-graph/text'
+import { styleRunPieces, textLengthPixels } from '@open-pencil/scene-graph/text'
 import { isLocked } from './easy.ts'
 import { localFonts, missingFonts } from './user-fonts.ts'
 
@@ -79,13 +80,36 @@ function pathGlyphs(node: SceneNode) {
   if (!node.styleRuns.length) return resizedPathTextGlyphs(node, glyphs, box, box)
   // The engine shapes one face at a time. Walk the curve once with all the runs' advances.
   const layout = calibratePathTextLayout(glyphs, path, box)
-  if (!layout) return null
+  const curve = sampleTextPath(path, box)
+  if (!layout || !curve) return null
+  const toEnd = path.forward ? 1 - layout.anchor : layout.anchor
+  let remaining = curve.closed ? curve.length : curve.length * toEnd
+  // A start segment makes the engine clip each piece independently. Fit the combined run below.
+  const textPathData = { ...path, startSegment: undefined }
   const sources = []
-  for (const { start, end, style } of styleRunPieces(node.styleRuns, node.text.length)) {
-    const part = { ...node, ...style, fontStyle: rangeFontStyle(node, style ?? {}), text: node.text.slice(start, end) }
+  pieces: for (const { start, end, style } of styleRunPieces(node.styleRuns, node.text.length)) {
+    const text = node.text.slice(start, end)
+    // The engine skips blank strings. A trailing mark lets it measure the spaces in their own face.
+    const blank = !text.trim()
+    const part = {
+      ...node, ...style, textPathData, fontStyle: rangeFontStyle(node, style ?? {}),
+      text: blank ? text + '.' : text,
+    }
+    // prepareTextFonts loads the default face for unresolved runs. Keep the requested family on the layer.
+    const face = textFontFace(part)
+    if (!fontManager.loadedFontSource(face.family, face.style)) {
+      part.fontFamily = DEFAULT_FONT_FAMILY
+      part.fontStyle = null
+    }
     const shaped = resizedPathTextGlyphs(part, [glyphs[0]!], box, box)
     if (!shaped) throw new Error('Cannot reshape path text')
-    for (const glyph of shaped) sources.push({ ...glyph, advance: glyph.advance! / glyph.fontSize })
+    if (blank) shaped.pop()
+    const spacing = textLengthPixels(part.letterSpacing, part.fontSize)
+    for (const glyph of shaped) {
+      if (sources.length && glyph.advance! - spacing > remaining) break pieces
+      remaining -= glyph.advance!
+      sources.push({ ...glyph, advance: glyph.advance! / glyph.fontSize })
+    }
   }
   const offset = layout.offsets.reduce((sum, value) => sum + value, 0) / layout.offsets.length
   return layoutPathTextFromAdvances(path, box, layout.anchor, offset, sources)
@@ -103,7 +127,7 @@ function replaceOnPath(graph: SceneGraph, next: SceneNode, changes: Partial<Scen
 async function applyReplacements(editor: Editor, replacements: ReadonlyMap<string, string>, label: string, wanted?: () => boolean) {
   const { graph } = editor
   const edits = new Map<string, Partial<SceneNode>>()
-  const locked: SceneNode[] = []
+  let skippedLocked = 0
   const previews: SceneNode[] = []
   editor.flushComponentSync()
   const { issues } = documentFontStatus(graph, documentPageIds(graph))
@@ -114,14 +138,13 @@ async function applyReplacements(editor: Editor, replacements: ReadonlyMap<strin
   for (const id of new Set(affected.flatMap(row => row.nodeIds))) {
     const node = graph.getNode(id)!
     if (isLocked(editor, id)) {
-      locked.push(node)
+      skippedLocked++
       continue
     }
     const changes = fontChanges(node, replacement)
     edits.set(id, changes)
     previews.push({ ...node, ...changes })
   }
-  const skippedLocked = locked.length
   if (!edits.size) return { updatedNodes: 0, skippedLocked }
 
   // Both path reflow and auto-sizing measure synchronously during the edit.
@@ -146,8 +169,9 @@ async function applyReplacements(editor: Editor, replacements: ReadonlyMap<strin
 
   if (editor.state.editingTextId) editor.commitTextEdit()
   editor.recordEdit({ label, selection: 'restore', ownStep: true }, () => {
-    // Sync runs after the edit and again on redo. Protect only fields the source would replace.
-    for (const node of locked) {
+    // A locked copy can use a working weight and still inherit the family from a missing face.
+    for (const node of graph.getAllNodes()) {
+      if (node.type !== 'TEXT' || !isLocked(editor, node.id)) continue
       const change = sourceEdit(node)
       if (change) recordInstanceOverride(graph, node.id, Object.keys(change))
     }

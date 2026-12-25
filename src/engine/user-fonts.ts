@@ -2,7 +2,7 @@ import { computed, shallowRef } from 'vue'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import {
-  collectGraphFontKeys, describeInstalledFace, prepareGraphFonts, fontManager, installedFaceStyles,
+  collectGraphFontKeys, describeInstalledFace, documentFontStatus, fontManager, installedFaceStyles,
   isVariableFont, sfntFont, standardFace, type FamilyFace, type HostFontFamily,
 } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
@@ -134,8 +134,12 @@ export async function useComputerFonts() {
 }
 
 export async function missingFonts(graph: SceneGraph, pages: string | string[]) {
-  const { issues } = await prepareGraphFonts(graph, typeof pages === 'string' ? [pages] : pages)
-  return issues
+  const { issues } = documentFontStatus(graph, pages, fontManager)
+  await Promise.all(issues.map(({ family, style }) => fontManager.loadFont(family, style)))
+  return issues.filter(({ family, style }) => {
+    const source = fontManager.loadedFontSource(family, style)
+    return !source || source === 'stand-in'
+  })
 }
 
 export function figFontNotice(graph: SceneGraph) {

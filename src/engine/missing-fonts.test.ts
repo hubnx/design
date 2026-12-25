@@ -42,6 +42,40 @@ test('only the missing Poppins Bold changes and saves, leaving Regular alone', a
   expect(result).toEqual({ updatedNodes: 1, skippedLocked: 0 })
 })
 
+test('a locked Regular copy stays in Poppins when only its component reports missing Bold', async () => {
+  const editor = createEditor()
+  await onlyRegularLoads()
+  const original = editor.graph
+  const component = original.createNode('COMPONENT', editor.state.currentPageId)
+  original.createNode('TEXT', component.id, { text: 'Sale', fontFamily: 'Poppins', fontWeight: 700 })
+  original.createInstance(component.id, editor.state.currentPageId)
+  await openFigBytes(editor, await serializeDocument(editor))
+  const { graph, state } = editor
+  const layers = graph.getChildren(state.currentPageId)
+  const source = graph.getChildren(layers.find(node => node.type === 'COMPONENT')!.id)[0]!
+  const instance = layers.find(node => node.type === 'INSTANCE')!
+  const copy = graph.getChildren(instance.id)[0]!
+  expect(copy).toMatchObject({ fontFamily: 'Poppins', fontWeight: 700 })
+  editor.updateNodeWithUndo(copy.id, { fontWeight: 400, fontStyle: null })
+  editor.updateNodeWithUndo(instance.id, { locked: true })
+  editor.flushComponentSync()
+  expect(await findMissingFonts(graph)).toMatchObject([{ family: 'Poppins', styles: ['Bold'], nodeIds: [source.id] }])
+  expect(await replaceMissingFont(editor, 'Poppins', 'Inter')).toEqual({ updatedNodes: 1, skippedLocked: 0 })
+  editor.flushComponentSync()
+  expect(source.fontFamily).toBe('Inter')
+  const regular = { fontFamily: 'Poppins', fontWeight: 400 }
+  expect(copy).toMatchObject(regular)
+  editor.undoAction()
+  editor.flushComponentSync()
+  expect(source.fontFamily).toBe('Poppins')
+  editor.redoAction()
+  editor.flushComponentSync()
+  expect(copy).toMatchObject(regular)
+  await openFigBytes(editor, await serializeDocument(editor))
+  const saved = editor.graph.getChildren(state.currentPageId).find(node => node.locked)!
+  expect(editor.graph.getChildren(saved.id)[0]).toMatchObject(regular)
+})
+
 test('runs inheriting a family keep their own available face or replace their missing one', async () => {
   const editor = createEditor()
   const { graph, state } = editor
@@ -151,6 +185,56 @@ async function curvedText() {
   expect(text.textPathData?.network.segments).toMatchObject(network.segments)
   return { editor, state, text, network }
 }
+
+test('Replace all keeps the space between separately styled words on a curve', async () => {
+  const { editor, text } = await curvedText()
+  const caption = editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Caption', fontFamily: missing })
+  editor.graph.updateNode(text.id, {
+    text: 'Big Sale', fontFamily: 'Inter', derivedTextGlyphs: text.derivedTextGlyphs,
+    styleRuns: [
+      { start: 0, length: 3, style: { fontFamily: missing } },
+      { start: 4, length: 4, style: { fontFamily: 'Other Fake' } },
+    ],
+  })
+  await replaceAllMissingFonts(editor, new Map([[missing, 'Lora'], ['Other Fake', 'Poppins']]))
+  expect(caption.fontFamily).toBe('Lora')
+  expect(text.derivedTextGlyphs).toHaveLength(8)
+  expect(text.derivedTextGlyphs![3]!.advance).toBeGreaterThan(0)
+})
+
+test('two missing families on a curve can be replaced one at a time', async () => {
+  const { editor, text } = await curvedText()
+  editor.graph.updateNode(text.id, {
+    derivedTextGlyphs: text.derivedTextGlyphs,
+    styleRuns: [{ start: 2, length: 2, style: { fontFamily: 'Other Fake' } }],
+  })
+  await replaceMissingFont(editor, missing, 'Lora')
+  expect(text.fontFamily).toBe('Lora')
+  expect(await findMissingFonts(editor.graph)).toMatchObject([{ family: 'Other Fake' }])
+  expect(text.derivedTextGlyphs).toHaveLength(4)
+  const first = text.derivedTextGlyphs![0]!.commandsBlob
+  await replaceMissingFont(editor, 'Other Fake', 'Poppins')
+  expect(await findMissingFonts(editor.graph)).toEqual([])
+  expect(text.derivedTextGlyphs![0]!.commandsBlob).toEqual(first)
+  expect(text.styleRuns[0]!.style.fontFamily).toBe('Poppins')
+})
+
+test('styled runs share the available curve length through save and reopen', async () => {
+  const { editor, text, state } = await curvedText()
+  editor.graph.updateNode(text.id, {
+    text: 'W'.repeat(20), textPathData: { ...text.textPathData!, startSegment: 0 },
+    derivedTextGlyphs: text.derivedTextGlyphs,
+    styleRuns: [{ start: 0, length: 8, style: { fontFamily: missing, fontWeight: 700 } }],
+  })
+  await replaceMissingFont(editor, missing, 'Inter')
+  const count = text.derivedTextGlyphs!.length
+  expect(count).toBeGreaterThan(8)
+  expect(count).toBeLessThan(text.text.length)
+  await openFigBytes(editor, await serializeDocument(editor))
+  const saved = editor.graph.getChildren(state.currentPageId)[0]!
+  expect(saved.text).toBe('W'.repeat(20))
+  expect(new Set(saved.derivedTextGlyphs!.map(glyph => glyph.x)).size).toBe(count)
+})
 
 test('a run-only replacement redraws its part of a curve in the chosen face', async () => {
   const { editor, text } = await curvedText()
