@@ -9,6 +9,7 @@ import * as easy from '../engine/easy.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
+import { PANEL_STORAGE_KEY } from './view.ts'
 
 type HistoryListener = () => void
 
@@ -565,6 +566,30 @@ test('Undo and Redo follow typing, undo, redo and new typing within one text ses
   await type('Monday market')
   expect(button('Redo').disabled).toBe(true)
   expect(button('Undo').disabled).toBe(false)
+})
+
+test('on a phone, Text and Layers replace each other in the left panel', async () => {
+  const { root, button } = await mountWithText()
+  Object.assign(window, { innerWidth: 320, innerHeight: 640 })
+  window.dispatchEvent(new Event('resize'))
+  const panels = () => findAll(root, node => node.class === 'easy-panel').map(node => node.id)
+  click(button('Text'))
+  await nextTick()
+  expect(panels()).toEqual(['easy-text-panel'])
+  click(button('Layers'))
+  await nextTick()
+  expect(panels()).toEqual(['easy-layers-panel'])
+  click(button('Text'))
+  await nextTick()
+  expect(panels()).toEqual(['easy-text-panel'])
+  expect(button('Layers')['aria-expanded']).toBe(false)
+})
+
+test('the saved Layers panel opens once its dock is mounted', async () => {
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === PANEL_STORAGE_KEY ? 'Layers' : null })
+  const { button } = await mountWithText()
+  expect(button('Close Layers panel')).toBeDefined()
+  expect(button('Layers')['aria-expanded']).toBe(true)
 })
 
 test('a fitted slide stays centred and fully visible when Layers opens and closes', async () => {

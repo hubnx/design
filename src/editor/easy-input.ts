@@ -1,5 +1,5 @@
 import type { Editor } from '../engine/index.ts'
-import { isLocked, picturePaint, skipLocked } from '../engine/easy.ts'
+import { hitsSelection, isLocked, picturePaint, skipLocked } from '../engine/easy.ts'
 import { isPhoneViewport } from './viewport.ts'
 
 // OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
@@ -11,6 +11,7 @@ export interface EasyInputOptions {
   editText: (id: string) => void
   /** Adds words at a point of the page: on top of the design, where the engine's Text tool would move its layers to make room. */
   addText?: (point: { x: number; y: number }) => void
+  /** Enables Easy text and picture gestures. Selection locks apply in both views. */
   enabled?: () => boolean
   isPhone?: () => boolean
   getCanvas?: () => Pick<Element, 'getBoundingClientRect'> | null
@@ -25,9 +26,9 @@ const isDrag = (x0: number, y0: number, x1: number, y1: number) =>
 const soleSelectedId = (editor: Editor) =>
   editor.state.selectedIds.size === 1 ? [...editor.state.selectedIds][0] ?? null : null
 
-const canInspect = (editor: Editor, enabled: () => boolean) => {
+const canTransform = (editor: Editor) => {
   const { activeTool, editingTextId, nodeEditState, penState, pencilState } = editor.state
-  return enabled() && activeTool === 'SELECT' && !editingTextId && !nodeEditState && !penState && !pencilState
+  return (activeTool === 'SELECT' || activeTool === 'SCALE') && !editingTextId && !nodeEditState && !penState && !pencilState
 }
 
 const findTouch = (list: ArrayLike<Touch>, id: number) => Array.from(list).find((t) => t.identifier === id)
@@ -48,41 +49,52 @@ export function installEasyInput(
   let pending: Pending | null = null
   const cancel = () => { pending = null }
   const picksPlace = () => enabled() && editor.state.activeTool === 'TEXT'
-  /** Keeps a press from the engine's own Text tool. */
+  const canInspect = () => enabled() && editor.state.activeTool === 'SELECT' && canTransform(editor)
   function take(event: Event) {
     event.stopPropagation()
     event.preventDefault()
   }
 
-  function complete(clientX: number, clientY: number, { prior, adds }: Pending) {
-    if (!(adds ? picksPlace() : canInspect(editor, enabled))) return
+  function canvasPoint(clientX: number, clientY: number) {
     const canvas = getCanvas()
     if (!canvas) return
     const rect = canvas.getBoundingClientRect()
-    const { x, y } = editor.screenToCanvas(clientX - rect.left, clientY - rect.top)
-    if (adds) return options.addText?.({ x, y })
-    const hit = editor.hitTestAtPoint(x, y, true)
+    return editor.screenToCanvas(clientX - rect.left, clientY - rect.top)
+  }
+
+  function complete(clientX: number, clientY: number, { prior, adds }: Pending) {
+    if (!(adds ? picksPlace() : canInspect())) return
+    const point = canvasPoint(clientX, clientY)
+    if (!point) return
+    if (adds) return options.addText?.(point)
+    const hit = editor.hitTestAtPoint(point.x, point.y, true)
     if (!hit || (hit.type !== 'TEXT' && !picturePaint(editor.graph, hit))) return
     if (isLocked(editor, hit.id)) return
     editor.select([hit.id])
     if (hit.type === 'TEXT' && (!isPhone() || prior === hit.id)) options.editText(hit.id)
   }
 
-  function startSelection(event: MouseEvent | TouchEvent) {
-    if (!canInspect(editor, enabled)) return false
-    // The engine checks only each layer's own lock when it tests handles, even on a modified press.
-    if (skipLocked(editor)) editor.clearSelection()
-    return !modified(event)
+  function guardSelection(event: MouseEvent | TouchEvent) {
+    if (!canTransform(editor) || !skipLocked(editor)) return false
+    // The engine tests handles without checking ancestors. Clearing first would drag the layer underneath.
+    const press = 'touches' in event ? event.touches[0]! : event
+    const point = canvasPoint(press.clientX, press.clientY)
+    if (point && hitsSelection(editor, point)) {
+      take(event)
+      return true
+    }
+    editor.clearSelection()
+    return false
   }
 
   const onMouseDown = (event: Event) => {
     const e = event as MouseEvent
-    if (pending?.kind === 'touch') return
-    pending = null
+    if (pending?.kind === 'mouse') pending = null
+    // The middle button pans. Every other button can start a transform.
+    if (e.button === 1 || guardSelection(e) || pending) return
     const adds = picksPlace()
-    // The middle button pans. The engine's Text tool would take any other for a click.
-    if (adds && e.button !== 1) take(e)
-    if (e.button !== 0 || !adds && !startSelection(e)) return
+    if (adds) take(e)
+    if (e.button !== 0 || !adds && (!canInspect() || modified(e))) return
     pending = { kind: 'mouse', x: e.clientX, y: e.clientY, prior: soleSelectedId(editor), adds }
   }
   const onMouseMove = (event: Event) => {
@@ -99,10 +111,12 @@ export function installEasyInput(
   }
   const onTouchStart = (event: Event) => {
     const e = event as TouchEvent
-    const adds = e.touches.length === 1 && picksPlace()
-    if (adds) take(e)
-    else if (e.touches.length !== 1 || !startSelection(e)) { pending = null; return }
+    pending = null
+    if (e.touches.length !== 1 || guardSelection(e)) return
     const t = e.touches[0]!
+    const adds = picksPlace()
+    if (adds) take(e)
+    else if (!canInspect() || modified(e)) return
     pending = { kind: 'touch', id: t.identifier, x: t.clientX, y: t.clientY, prior: soleSelectedId(editor), adds }
   }
   const onTouchMove = (event: Event) => {

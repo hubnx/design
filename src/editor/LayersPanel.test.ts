@@ -6,6 +6,7 @@ import { createDesignEditor, provideEditor, useCanvasInput } from '../engine/ind
 import { startText } from '../engine/easy.ts'
 import { installEasyInput } from './easy-input.ts'
 import { switchFocus } from './focus.ts'
+import { createViewController } from './view.ts'
 import LayersButton from './LayersButton.vue'
 
 type KeyHandler = (event: Partial<KeyboardEvent>) => void
@@ -123,8 +124,20 @@ test('rows follow stacking order, arrow keys move focus and Shift adds or remove
   expect([...editor.state.selectedIds]).toEqual([headline.id])
 })
 
-test.each(['mouse', 'touch'])('a %s drag on a child’s corner respects its frame lock and leaves history alone', async input => {
+test.each([
+  { input: 'mouse', mode: 'easy', overBackground: false },
+  { input: 'touch', mode: 'easy', overBackground: false },
+  { input: 'mouse', mode: 'easy', overBackground: true },
+  { input: 'touch', mode: 'easy', overBackground: true },
+  { input: 'mouse', mode: 'designer', overBackground: false },
+  { input: 'right mouse', mode: 'easy', overBackground: false },
+] as const)('$mode $input drag respects the frame lock and history (background $overBackground)', async ({ input, mode, overBackground }) => {
   const { editor, graph, page, opener, button } = mount()
+  const view = createViewController({ width: 1280, height: 900, storage: null })
+  const background = overBackground ? graph.createNode('RECTANGLE', page.id, {
+    width: 600, height: 500,
+    fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }],
+  }) : null
   const frame = graph.createNode('FRAME', page.id, { name: 'Slide', width: 500, height: 400 })
   const child = graph.createNode('RECTANGLE', frame.id, { name: 'Card', x: 50, y: 50, width: 100, height: 100 })
   const { stage, canvas, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
@@ -134,7 +147,7 @@ test.each(['mouse', 'touch'])('a %s drag on a child’s corner respects its fram
     constructor(type: string, { bubbles, ...init }: MouseEventInit) { super(type, { bubbles }); Object.assign(this, init, { detail: 1 }) }
   })
   const scope = effectScope()
-  const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing })
+  const stop = installEasyInput(stage, editor, { enabled: () => view.effective === 'easy', editText: editor.startTextEditing })
   onTestFinished(() => { stop(); scope.stop(); vi.unstubAllGlobals() })
   const noLabel = () => null
   scope.run(() => useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
@@ -147,19 +160,39 @@ test.each(['mouse', 'touch'])('a %s drag on a child’s corner respects its fram
       fire('touchend', { touches: [], changedTouches: [moved] })
       return
     }
-    fire('mousedown', { button: 0, detail: 1, clientX: 150, clientY: 150 })
-    fire('mousemove', { buttons: 1, clientX: 190, clientY: 190 })
-    fire('mouseup', { button: 0, clientX: 190, clientY: 190 })
+    const right = input === 'right mouse'
+    fire('mousedown', { button: right ? 2 : 0, detail: 1, clientX: 150, clientY: 150 })
+    fire('mousemove', { buttons: right ? 2 : 1, clientX: 190, clientY: 190 })
+    fire('mouseup', { button: right ? 2 : 0, clientX: 190, clientY: 190 })
   }
   await click(opener)
   await click(button('Lock Slide'))
   await click(button('Card'))
   expect(editor.getSelectedNode()?.id).toBe(child.id)
+  // Without a canvas renderer the engine skips scene hit testing altogether.
+  const [kit, renderer] = [{}, {
+    zoom: 1, invalidateNodePicture() {}, invalidateVectorPath() {},
+    tiledScene: { invalidateNode() {}, invalidateStructure() {} },
+  }] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  if (background) expect(editor.hitTestAtPoint(150, 150)?.id).toBe(background.id)
+  view.choose(mode)
+  expect(view.effective).toBe(mode)
   const lockStep = editor.undo.peekUndo()
   drag()
-  expect(child).toMatchObject({ width: 100, height: 100 })
+  if (background) expect.soft(background).toMatchObject({ x: 0, y: 0 })
+  expect.soft(child).toMatchObject({ x: 50, y: 50, width: 100, height: 100 })
   expect(editor.undo.peekUndo()).toBe(lockStep)
+  expect(editor.getSelectedNode()?.id).toBe(child.id)
 
+  if (background) {
+    // A fresh press away from the selected layer still reaches the canvas.
+    fire('mousedown', { button: 0, detail: 1, clientX: 550, clientY: 450 })
+    fire('mouseup', { button: 0, clientX: 550, clientY: 450 })
+    expect(editor.getSelectedNode()?.id).toBe(background.id)
+  }
+
+  view.choose('easy')
   await click(button('Unlock Slide'))
   await click(button('Card'))
   drag()

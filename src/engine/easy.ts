@@ -1,4 +1,6 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
+import { HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import { createSceneGeometry, pressesTinyLayer, rotationHandleLayout, selectionBounds, selectionHandleRect, transformZoneAt } from '@open-pencil/core/geometry'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToFill, colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
@@ -38,6 +40,23 @@ export function skipLocked(editor: Editor) {
   const free = ids.filter(id => !isLocked(editor, id))
   if (free.length && free.length < ids.length) editor.select(free)
   return ids.length > 0 && !free.length
+}
+
+/** Handles extend beyond the layer, in screen pixels even when the canvas is zoomed. */
+export function hitsSelection(editor: Editor, point: { x: number; y: number }) {
+  const nodes = editor.getSelectedNodes()
+  if (!nodes.length) return false
+  const geometry = createSceneGeometry(editor.graph, editor.state.rotationPreview)
+  const zoom = editor.state.zoom
+  const single = nodes.length === 1 ? nodes[0] : null
+  const box = single ? selectionHandleRect(single) : selectionBounds(geometry, nodes)
+  const local = single ? geometry.toLocal(single, point) : point
+  if (!local) return false
+  if (transformZoneAt(local, box, zoom) || pressesTinyLayer(local, box, zoom)) return true
+  const rotation = single ? geometry.toWorld(single, rotationHandleLayout(single, geometry, zoom, box).handle)
+    : { x: box.x + box.width / 2, y: box.y - ROTATION_HANDLE_DISTANCE / zoom }
+  if (Math.hypot(point.x - rotation.x, point.y - rotation.y) * zoom <= HANDLE_HIT_RADIUS) return true
+  return nodes.some(node => editor.graph.isPointInNode(node.id, point.x, point.y))
 }
 
 function covers(fill: Fill, node: SceneNode, { images }: SceneGraph) {

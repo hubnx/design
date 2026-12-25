@@ -14,7 +14,7 @@ function close() {
 <template>
   <button ref="button" type="button" class="button-secondary" :aria-expanded="open"
     aria-controls="easy-layers-panel" @click="open ? close() : open = true">Layers</button>
-  <Teleport v-if="open" to="#left-panel">
+  <Teleport v-if="open" defer to="#left-panel">
     <LayersPanel @close="close" />
   </Teleport>
 </template>
