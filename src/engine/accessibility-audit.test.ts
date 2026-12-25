@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { auditDesign, createDesignEditor, DESIGN_PLUGIN_ID, getAltText, openFigBytes, serializeDocument, setAltText } from './index.ts'
+import { layOutTemplate } from './lay-out-template.ts'
+import { useLocalFonts } from './node-fonts.ts'
 
 function solid(grey: number, opacity = 1, a = 1) {
   const channel = grey / 255
@@ -135,6 +138,58 @@ test.each([16, 255])('text at grey %i uses the black rectangle behind it inside 
   if (grey === 16) expect(contrast[0]!.ratio).toBeCloseTo(1.1, 2)
 })
 
+test('white lettering on the Bake Sale flyer is checked against the rounded cream menu card', async () => {
+  useLocalFonts()
+  const { graph, root } = await layOutTemplate(readFileSync('templates/flyer-bake-sale.jsx', 'utf8'))
+  const heading = graph.flattenTree(root.id).find(({ node }) => node.text === 'On the table')!.node
+  graph.updateNode(heading.id, { fills: [solid(255)] })
+  const issue = auditDesign(graph, root.parentId!).contrast.find(row => row.nodeId === heading.id)
+  expect(issue?.ratio).toBeCloseTo(1.27, 2)
+  expect(issue?.required).toBe(3)
+})
+
+test('a rounded rectangle covers text inside the arc and at its square corner, but not across the arc', () => {
+  const { graph, page } = createDesignEditor()
+  graph.createNode('RECTANGLE', page.id, { width: 200, height: 100, independentCorners: true,
+    topLeftRadius: 40, fills: [solid(255)] })
+  const label = (x: number, y: number) => graph.createNode('TEXT', page.id,
+    { x, y, width: 40, height: 20, text: 'Hi', fills: [solid(204)] })
+  label(11, 11)
+  const inside = label(12, 12)
+  const square = label(160, 0)
+  expect(auditDesign(graph, page.id).contrast.map(row => row.nodeId)).toEqual([inside.id, square.id])
+})
+
+test('clipping a pill keeps the curve at its original left edge', () => {
+  const { graph, page } = createDesignEditor()
+  const clip = graph.createNode('FRAME', page.id, { width: 100, height: 40, clipsContent: true })
+  graph.createNode('RECTANGLE', clip.id, { x: -20, width: 120, height: 40, cornerRadius: 9999, fills: [solid(255)] })
+  const label = { text: 'Hi', width: 20, height: 20, fills: [solid(204)] }
+  const inside = graph.createNode('TEXT', page.id, label)
+  graph.createNode('TEXT', page.id, { ...label, x: 80 })
+  expect(auditDesign(graph, page.id).contrast.map(row => row.nodeId)).toEqual([inside.id])
+})
+
+test('only a fully opaque rectangle covering both layers hides the picture and contrast issues', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { width: 200, height: 100, fills: [solid(255)] })
+  const picture = graph.createNode('RECTANGLE', paper.id, { width: 100, height: 100, fills: [image] })
+  const text = graph.createNode('TEXT', paper.id, { x: 100, width: 100, height: 100, text: 'Hi', fills: [solid(204)] })
+  const clip = graph.createNode('FRAME', paper.id, { width: 200, height: 100, clipsContent: true })
+  const cover = graph.createNode('RECTANGLE', clip.id, { width: 200, height: 100, fills: [solid(0)], opacity: 0.5 })
+  const check = () => auditDesign(graph, page.id)
+  const both = { pictures: [{ nodeId: picture.id }], contrast: [{ nodeId: text.id }] }
+  expect(check()).toMatchObject(both)
+  graph.updateNode(cover.id, { opacity: 1 })
+  graph.updateNode(clip.id, { cornerRadius: 20 })
+  expect(check()).toMatchObject(both)
+  graph.updateNode(clip.id, { cornerRadius: 0 })
+  graph.updateNode(cover.id, { width: 199 })
+  expect.soft(check()).toMatchObject({ pictures: [], contrast: [{ nodeId: text.id }] })
+  graph.updateNode(cover.id, { width: 200 })
+  expect(check()).toEqual({ pictures: [], contrast: [] })
+})
+
 test('a solid can hide a picture, but a partly covered text has no single background', () => {
   const { graph, page } = createDesignEditor()
   const frame = graph.createNode('FRAME', page.id, { fills: [solid(255)], width: 500 })
@@ -189,10 +244,13 @@ test('group opacity applies to both the lettering and its local background', () 
 
 test('solid background fills are composited in paint order', () => {
   const { graph, page } = createDesignEditor()
-  for (const fills of [[solid(255), solid(255)], [solid(0), solid(255, 0.5)]]) {
-    const frame = graph.createNode('FRAME', page.id, { fills })
-    graph.createNode('TEXT', frame.id, { text: 'White', fills: [solid(255)] })
-  }
+  const back = graph.createNode('FRAME', page.id, { fills: [solid(255), solid(255)] })
+  const label = { text: 'White', fills: [solid(255)] }
+  graph.createNode('TEXT', back.id, label)
+  const front = graph.createNode('FRAME', page.id, { fills: [solid(0), solid(255, 0.5)] })
+  const visible = graph.createNode('TEXT', front.id, label)
+  expect(auditDesign(graph, page.id).contrast.map(row => row.nodeId)).toEqual([visible.id])
+  graph.updateNode(front.id, { x: back.width })
   const { contrast } = auditDesign(graph, page.id)
   expect(contrast).toHaveLength(2)
   expect(contrast[0]!.ratio).toBe(1)
