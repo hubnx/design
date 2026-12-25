@@ -15,7 +15,7 @@
       <Frame name="Event card" w="fill" h="hug" flex="col" p={16} gap={10} rounded={16} bg="#163A5F">
         <Frame name="When and where" w="fill" h="hug" flex="row" justify="between" items="center" gap={12}>
           <Frame name="Schedule" w="fill" h="hug" flex="col" gap={2}>
-            <Text name="Date" w="fill" size={15} font="Space Grotesk" weight={700} color="#FFFFFF">Thursday, July 16</Text>
+            <Text name="Date" w="fill" size={15} font="Space Grotesk" weight={700} color="#FFFFFF">Thursday, July 15</Text>
             <Text name="Time" w="fill" size={13} font="Inter" weight={500} color="#F8C9A0">5:30 – 8:30 pm</Text>
           </Frame>
           <Frame name="Location" w="fill" h="hug" flex="col" gap={2} items="end">

@@ -1,17 +1,21 @@
 // Rule: Invitation templates (part 12, set 3) parse as 480x672 auto-layout Design JSX using allowed OFL
 // fonts, gradient picture slots, real copy, AA contrast, and never drop layers holding actionable facts.
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, expect, test, vi } from 'vitest'
-import { createDesignEditor } from '../src/engine/index.ts'
+import { expect, test } from 'vitest'
+import { createDesignEditor, REFLOW_FLIP_KEY, REFLOW_OPTIONAL_KEY } from '../src/engine/index.ts'
+import { layOutTemplate, resizeTemplate } from '../src/engine/lay-out-template.ts'
+import { useLocalFonts } from '../src/engine/node-fonts.ts'
 
 // Actionable facts per template: kept easy to lift into a shared check across all templates.
 export const INVITATION_SET_3_FACTS = {
   'engagement-party': ['Event', 'Couple names', 'Date', 'Time', 'Venue', 'Address', 'RSVP'],
   'anniversary': ['Milestone year', 'Couple names', 'Date', 'Time', 'Venue', 'Address', 'RSVP'],
-  'game-night': ['Title', 'Hosts', 'Date', 'Time', 'Address', 'City', 'RSVP'],
+  'game-night': ['Title', 'Hosts', 'Date', 'Time', 'Address', 'City', 'RSVP', 'Bring note'],
   'farewell-party': ['Honoree', 'Event', 'Date', 'Time', 'Venue', 'Address', 'RSVP'],
   'company-event': ['Company', 'Event type', 'Title', 'Date', 'Time', 'Venue', 'Address', 'Price', 'Register'],
 } as const satisfies Record<string, readonly string[]>
+
+const templateSource = (name: string) => readFileSync(new URL(`./invitation-${name}.jsx`, import.meta.url), 'utf8')
 
 const rules = readFileSync(new URL('../docs/templates.md', import.meta.url), 'utf8')
 const fontTable = rules.split('## The fonts')[1]!.split('\n## ')[0]!
@@ -29,39 +33,34 @@ const blend = (fg: RGB, bg: RGB, a: number): RGB => ({
 })
 const contrast = (a: RGB, b: RGB) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
 
-beforeAll(() => {
-  vi.stubGlobal('fetch', async (url: string | URL) => {
-    const path = typeof url === 'string' ? url : url.pathname
-    return new Response(readFileSync(new URL(`../public${decodeURIComponent(path)}`, import.meta.url)))
-  })
-})
-afterAll(() => { vi.unstubAllGlobals() })
-
 test.each(Object.entries(INVITATION_SET_3_FACTS))(
   'invitation-%s.jsx passes JSX, layout, font, copy, contrast and non-dropping facts checks',
   async (name, factLayers) => {
-    const source = readFileSync(new URL(`./invitation-${name}.jsx`, import.meta.url), 'utf8')
+    const source = templateSource(name)
     expect(source).not.toMatch(/\b(lorem|ipsum|dolor\s+sit|placeholder|tbd)\b/i)
     for (const [tag] of source.matchAll(/<[A-Z][^>]*\s(?:x|y)\s*=[^>]*>/g)) {
       expect(tag).toMatch(/name=["'][^"']*\bdecor(?:ation)?\b/i)
     }
 
-    const { graph, render } = createDesignEditor()
+    const { render } = createDesignEditor()
+    useLocalFonts()
     const results = await render(source)
     expect(results).toHaveLength(1)
     expect(results[0]!.warnings ?? []).toEqual([])
-    const root = graph.getNode(results[0]!.id)!
-    expect(root).toMatchObject({ type: 'FRAME', width: 480, height: 672 })
 
-    let hasResizeMark = false
+    const { graph, root, optional, spills } = await layOutTemplate(source)
+    expect(root).toMatchObject({ type: 'FRAME', width: 480, height: 672 })
+    expect(spills).toEqual([])
+
+    let hasResizeMark = optional.size > 0
     let hasGradientSlot = false
-    const optional: string[] = []
+    const optionalInOrder: string[] = []
     const foundFacts = new Map<string, string>()
 
     function check(id: string, bg: RGB | null) {
       const node = graph.getNode(id)!
-      if (node.name.endsWith('⇄') || node.name.endsWith('?')) hasResizeMark = true
-      if (node.name.endsWith('?')) optional.push(node.name)
+      if (node.pluginData.some(({ key }) => key === REFLOW_FLIP_KEY)) hasResizeMark = true
+      if (node.pluginData.some(({ key }) => key === REFLOW_OPTIONAL_KEY)) optionalInOrder.push(node.name)
       if (id !== root.id && !/\bdecor(?:ation)?\b/i.test(node.name)) expect(node.layoutPositioning, node.name).not.toBe('ABSOLUTE')
       if ((factLayers as readonly string[]).includes(node.name)) foundFacts.set(node.name, node.id)
 
@@ -90,11 +89,28 @@ test.each(Object.entries(INVITATION_SET_3_FACTS))(
     check(root.id, null)
     expect(hasResizeMark).toBe(true)
     expect(hasGradientSlot).toBe(true)
-    expect(optional[0]).toMatch(/photo\?$/)
+    expect(optionalInOrder[0]).toMatch(/photo$/)
     for (const fact of factLayers) {
       const id = foundFacts.get(fact)
       expect(id, `Missing fact layer: ${fact}`).toBeDefined()
-      expect(graph.closest(id!, (layer) => layer.name.endsWith('?'))?.name, `Fact "${fact}" must survive resize`).toBeUndefined()
+      expect(optional.has(id!), `Fact "${fact}" must survive resize`).toBe(false)
     }
   },
 )
+
+function isShown(graph: Awaited<ReturnType<typeof resizeTemplate>>['graph'], id: string) {
+  for (let node = graph.getNode(id); node; node = node.parentId ? graph.getNode(node.parentId) : undefined) {
+    if (!node.visible) return false
+  }
+  return true
+}
+
+test('game night keeps BYO game visible on LinkedIn company cover while optional layers drop first', async () => {
+  const { graph, layers, hidden, spills } = await resizeTemplate(templateSource('game-night'), 'linkedin.company-cover')
+  expect(spills).toEqual([])
+  const bringNote = [...layers.values()].find((node) => node.type === 'TEXT' && /BYO game/i.test(node.text))
+  expect(bringNote).toBeDefined()
+  expect(isShown(graph, bringNote!.id)).toBe(true)
+  expect(hidden.some((name) => /bring note/i.test(name))).toBe(false)
+  expect(hidden).toContain('Tagline?')
+})

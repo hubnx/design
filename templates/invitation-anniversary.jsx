@@ -16,7 +16,7 @@
     <Frame name="Details bar" w="fill" h="hug" flex="col" gap={8} px={8} py={6} justify="center">
       <Frame name="When and where" w="fill" h="hug" flex="row" justify="between" items="center" gap={12}>
         <Frame name="Schedule" w="fill" h="hug" flex="col" gap={2}>
-          <Text name="Date" w="fill" size={16} font="Lora" weight={700} color="#FBF6EE">Sunday, November 8</Text>
+          <Text name="Date" w="fill" size={16} font="Lora" weight={700} color="#FBF6EE">Sunday, November 7</Text>
           <Text name="Time" w="fill" size={13} font="DM Sans" weight={500} color="#F2D29B">1:00 – 4:30 pm</Text>
         </Frame>
         <Frame name="Location" w="fill" h="hug" flex="col" gap={2} items="end">

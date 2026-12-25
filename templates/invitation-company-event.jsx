@@ -16,7 +16,7 @@
       <Frame name="Details panel" w="fill" h="hug" flex="col" p={16} gap={10} rounded={12} bg="#0F172A">
         <Frame name="Meta row" w="fill" h="hug" flex="row" justify="between" items="center" gap={12}>
           <Frame name="Schedule" w="fill" h="hug" flex="col" gap={2}>
-            <Text name="Date" w="fill" size={16} font="Titillium Web" weight={700} color="#FFFFFF">Wednesday, Sept 23</Text>
+            <Text name="Date" w="fill" size={16} font="Titillium Web" weight={700} color="#FFFFFF">Wednesday, Sept 22</Text>
             <Text name="Time" w="fill" size={13} font="Inter" weight={500} color="#5EEAD4">9:00 am – 6:30 pm</Text>
           </Frame>
           <Frame name="Venue block" w="fill" h="hug" flex="col" gap={2} items="end">
@@ -27,7 +27,7 @@
         <Rectangle name="Panel divider?" w="fill" h={1} bg="#1E293B" />
         <Frame name="Registration" w="fill" h="hug" flex="col" gap={3}>
           <Text name="Price" w="fill" size={12} font="Inter" weight={600} color="#5EEAD4">Free for partners · $45 general admission</Text>
-          <Text name="Register" w="fill" size={12} font="Inter" weight={600} color="#FFFFFF">Register by Sept 14 at kestrellabs.io/summit</Text>
+          <Text name="Register" w="fill" size={12} font="Inter" weight={600} color="#FFFFFF">Register by Sept 14 at kestrellabs.example/summit</Text>
         </Frame>
       </Frame>
     </Frame>

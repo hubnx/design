@@ -16,7 +16,7 @@
       <Rectangle name="Rule?" w="fill" h={1} bg="#CBBBA5" />
       <Frame name="Details" w="fill" h="hug" flex="row" gap={14} items="center">
         <Frame name="Date card" w="hug" h="hug" flex="col" px={16} py={14} gap={4} rounded={12} bg="#182920">
-          <Text name="Date" size={20} font="Playfair Display" weight={700} color="#F5EFE6">Sat, Oct 17</Text>
+          <Text name="Date" size={20} font="Playfair Display" weight={700} color="#F5EFE6">Sat, Oct 16</Text>
           <Text name="Time" size={12} font="Montserrat" weight={600} color="#E8CFA3">6:00 – 10:00 pm</Text>
         </Frame>
         <Frame name="Venue and RSVP" w="fill" h="hug" flex="col" gap={3}>

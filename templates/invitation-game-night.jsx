@@ -16,7 +16,7 @@
       </Frame>
       <Frame name="When and where" w="fill" h="hug" flex="row" gap={10}>
         <Frame name="When card" w="fill" h="hug" flex="col" p={12} gap={2} rounded={12} bg="#18181B">
-          <Text name="Date" w="fill" size={14} font="Poppins" weight={700} color="#F4C430">Friday, Nov 13</Text>
+          <Text name="Date" w="fill" size={14} font="Poppins" weight={700} color="#F4C430">Friday, Nov 12</Text>
           <Text name="Time" w="fill" size={13} font="Poppins" weight={500} color="#FAF6EB">7:00 – 11:30 pm</Text>
         </Frame>
         <Frame name="Where card" w="fill" h="hug" flex="col" p={12} gap={2} rounded={12} bg="#FFFFFF" stroke="#18181B" strokeWidth={2}>
@@ -26,7 +26,7 @@
       </Frame>
       <Frame name="RSVP strip" w="fill" h="hug" flex="row" justify="between" items="center" px={14} py={10} rounded={12} bg="#B53714" gap={8}>
         <Text name="RSVP" size={12} font="Poppins" weight={600} color="#FFFFFF">Text Devon by Nov 10 · (612) 555-0194</Text>
-        <Text name="Bring note?" size={12} font="Poppins" weight={500} color="#FFF1E8">BYO game</Text>
+        <Text name="Bring note" size={12} font="Poppins" weight={500} color="#FFF1E8">BYO game</Text>
       </Frame>
     </Frame>
   </Frame>
