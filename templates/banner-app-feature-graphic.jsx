@@ -15,7 +15,7 @@
         <Frame name="Price badge" w="hug" h="hug" px={14} py={8} rounded={999} bg="#FACC15">
           <Text name="Price" size={15} font="Inter" weight={700} color="#0F172A">Free · No account</Text>
         </Frame>
-        <Text name="Platforms" w="fill" size={15} font="Inter" weight={600} color="#FFFFFF">iOS &amp; Android · stepwisemaps.app</Text>
+        <Text name="Platforms" w="fill" size={15} font="Inter" weight={600} color="#FFFFFF">iOS &amp; Android · stepwisemaps.example</Text>
       </Frame>
     </Frame>
   </Frame>
