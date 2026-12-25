@@ -1,31 +1,40 @@
 import { resizedPathTextGlyphs, type Editor } from '@open-pencil/core'
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
-import { fontManager, prepareGraphFonts, prepareTextFonts } from '@open-pencil/core/text'
+import {
+  calibratePathTextLayout, documentFontStatus, fontManager, layoutPathTextFromAdvances,
+  prepareTextFonts, textFontFace, type DocumentFontFaceStatus, type FontFaceRef,
+} from '@open-pencil/core/text'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { copySources, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
-import { isLocked, localFonts } from './easy.ts'
+import { rangeFontStyle, styleDetachmentChanges } from '@open-pencil/scene-graph/shared-styles'
+import { styleRunPieces } from '@open-pencil/scene-graph/text'
+import { isLocked } from './easy.ts'
+import { localFonts, missingFonts } from './user-fonts.ts'
 
 export function availableFontFamilies() {
-  return localFonts.toSorted()
+  return localFonts.value.toSorted()
 }
 
-function documentPages(graph: SceneGraph) {
+function documentPageIds(graph: SceneGraph) {
   // openFigBytes initially populates only the first page. Other page IDs have no layers yet.
   populateAllFigPages(graph)
-  return graph.getPages()
+  return graph.getPages().map(page => page.id)
 }
 
 export async function findMissingFonts(graph: SceneGraph) {
-  const { issues } = await prepareGraphFonts(graph, documentPages(graph).map(page => page.id))
+  return byFamily(await missingFonts(graph, documentPageIds(graph)))
+}
+
+function byFamily(issues: DocumentFontFaceStatus[]) {
   const families = new Map<string, typeof issues>()
   for (const issue of issues) {
-    if (issue.status === 'available') continue
     const faces = families.get(issue.family) ?? []
     faces.push(issue)
     families.set(issue.family, faces)
   }
   return Array.from(families, ([family, faces]) => ({
     family,
+    names: [...new Set(faces.map(face => face.name))],
     styles: [...new Set(faces.map(face => face.style))],
     nodeIds: [...new Set(faces.flatMap(face => face.nodeIds))],
     nodeNames: [...new Set(faces.flatMap(face => face.nodeNames))],
@@ -42,27 +51,49 @@ export async function replaceAllMissingFonts(editor: Editor, replacements: Reado
 }
 
 // The old face name belongs to the old family. Let the weight and slant pick the new face.
-function fontChanges(node: SceneNode, replacements: ReadonlyMap<string, string>) {
+function fontChanges(node: SceneNode, replacement: (face: FontFaceRef) => string | undefined) {
   const changes: Partial<SceneNode> = {}
-  const fontFamily = replacements.get(node.fontFamily)
+  const fontFamily = replacement(textFontFace(node))
   if (fontFamily) {
     changes.fontFamily = fontFamily
     changes.fontStyle = null
   }
   for (const [index, run] of node.styleRuns.entries()) {
-    const family = run.style.fontFamily && replacements.get(run.style.fontFamily)
-    if (!family) continue
+    const family = replacement(textFontFace(node, run.style))
+    if (family && family === fontFamily && !run.style.fontFamily && !run.style.fontStyle) continue
+    // A different weight can inherit the family but still have an available face.
+    if (!family && (!fontFamily || run.style.fontFamily)) continue
+    const style = family
+      ? { ...run.style, fontFamily: family, fontStyle: null }
+      : { ...run.style, fontFamily: node.fontFamily }
     changes.styleRuns ??= [...node.styleRuns]
-    changes.styleRuns[index] = { ...run, style: { ...run.style, fontFamily: family, fontStyle: null } }
+    changes.styleRuns[index] = { ...run, style }
   }
-  return changes
+  // Include the style link the editor detaches so locked copies can override it too.
+  return styleDetachmentChanges(node, changes)
+}
+
+function pathGlyphs(node: SceneNode) {
+  const { textPathData: path, textPathBox: box, derivedTextGlyphs: glyphs } = node
+  if (!path || !box || !glyphs?.length) return null
+  if (!node.styleRuns.length) return resizedPathTextGlyphs(node, glyphs, box, box)
+  // The engine shapes one face at a time. Walk the curve once with all the runs' advances.
+  const layout = calibratePathTextLayout(glyphs, path, box)
+  if (!layout) return null
+  const sources = []
+  for (const { start, end, style } of styleRunPieces(node.styleRuns, node.text.length)) {
+    const part = { ...node, ...style, fontStyle: rangeFontStyle(node, style ?? {}), text: node.text.slice(start, end) }
+    const shaped = resizedPathTextGlyphs(part, [glyphs[0]!], box, box)
+    if (!shaped) throw new Error('Cannot reshape path text')
+    for (const glyph of shaped) sources.push({ ...glyph, advance: glyph.advance! / glyph.fontSize })
+  }
+  const offset = layout.offsets.reduce((sum, value) => sum + value, 0) / layout.offsets.length
+  return layoutPathTextFromAdvances(path, box, layout.anchor, offset, sources)
 }
 
 function replaceOnPath(graph: SceneGraph, next: SceneNode, changes: Partial<SceneNode>) {
-  const { textPathBox: box, derivedTextGlyphs: glyphs } = next
-  // The engine shapes a whole path in one face. Keep the imported outlines for a run-only edit.
-  const reflowed = changes.fontFamily && box && glyphs ? resizedPathTextGlyphs(next, glyphs, box, box) : null
-  graph.updateNode(next.id, { ...changes, derivedTextGlyphs: reflowed ?? glyphs })
+  const reflowed = pathGlyphs(next)
+  graph.updateNode(next.id, { ...changes, derivedTextGlyphs: reflowed ?? next.derivedTextGlyphs })
   // Marking strokeGeometry edited would also discard the .fig vector blob that holds the path.
   if (reflowed && next.strokeGeometry.length) {
     graph.preserveSourceMetadataDuring(() => graph.updateNode(next.id, { strokeGeometry: [] }))
@@ -75,18 +106,20 @@ async function applyReplacements(editor: Editor, replacements: ReadonlyMap<strin
   const locked: SceneNode[] = []
   const previews: SceneNode[] = []
   editor.flushComponentSync()
-  for (const page of documentPages(graph)) {
-    for (const { node } of graph.flattenTree(page.id)) {
-      if (node.type !== 'TEXT') continue
-      const changes = fontChanges(node, replacements)
-      if (!changes.fontFamily && !changes.styleRuns) continue
-      if (isLocked(editor, node.id)) {
-        locked.push(node)
-        continue
-      }
-      edits.set(node.id, changes)
-      previews.push({ ...node, ...changes })
+  const { issues } = documentFontStatus(graph, documentPageIds(graph))
+  const affected = byFamily(issues.filter(face => replacements.has(face.family)))
+  const missing = new Map(affected.map(row => [row.family, new Set(row.styles)]))
+  const replacement = ({ family, style }: FontFaceRef) =>
+    missing.get(family)?.has(style) ? replacements.get(family) : undefined
+  for (const id of new Set(affected.flatMap(row => row.nodeIds))) {
+    const node = graph.getNode(id)!
+    if (isLocked(editor, id)) {
+      locked.push(node)
+      continue
     }
+    const changes = fontChanges(node, replacement)
+    edits.set(id, changes)
+    previews.push({ ...node, ...changes })
   }
   const skippedLocked = locked.length
   if (!edits.size) return { updatedNodes: 0, skippedLocked }

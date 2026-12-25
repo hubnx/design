@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { availableFontFamilies, findMissingFonts, replaceMissingFont, replaceAllMissingFonts, useEditor } from '../engine/index.ts'
-
 import { computerFontFamilies, userFontFamilies } from '../engine/user-fonts.ts'
 import FontFileButton from './FontFileButton.vue'
 import { focusCanvas } from './focus.ts'
 
 const banner = useTemplateRef<HTMLElement>('banner')
 const editor = useEditor()
+const open = defineModel<boolean>('open')
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const opener = useTemplateRef<HTMLButtonElement>('opener')
 const families = computed(() => availableFontFamilies())
-type Row = { family: string; count: number; replacement: string }
+type Row = { family: string; names: string[]; count: number; replacement: string }
 const rows = ref<Row[]>([])
 const skipped = ref(0)
 const busy = ref(false)
@@ -38,11 +38,15 @@ async function refresh(current = ++scan) {
       paintedFiles = userFontFamilies.value
       paintedLocal = computerFontFamilies.value
     }
-    if (!missing.length && banner.value?.contains(document.activeElement)) focusCanvas(editor)
+    if (!missing.length && banner.value?.contains?.(document.activeElement)) focusCanvas(editor)
     const choices = new Map(rows.value.map(row => [row.family, row.replacement]))
-    if (!missing.length) dialog.value?.close()
-    rows.value = missing.map(({ family, nodeIds }) => ({
-      family, count: nodeIds.length, replacement: choices.get(family) ?? 'Inter',
+    if (!missing.length && dialog.value?.open) {
+      dialog.value.close()
+      open.value = false
+      focusCanvas(editor)
+    }
+    rows.value = missing.map(({ family, names, nodeIds }) => ({
+      family, names, count: nodeIds.length, replacement: choices.get(family) ?? 'Inter',
     }))
   } catch {
     if (current !== scan) return
@@ -58,15 +62,33 @@ function rescan() {
 }
 
 const stopGraph = editor.onEditorEvent('graph:replaced', () => {
+  open.value = false
   rows.value = []
   return rescan()
 })
-const stopHistory = editor.onEditorEvent('history:changed', change => {
+const faceFields = ['fontFamily', 'fontStyle', 'fontWeight', 'italic', 'styleRuns']
+const stopHistory = editor.onEditorEvent('history:changed', (change, step) => {
+  if (paintedFiles !== userFontFamilies.value || paintedLocal !== computerFontFamilies.value) return rescan()
   if (change === 'undo' || change === 'redo') return rescan()
+  // A replacement refreshes its own warning. Moving a layer needn't reload the document's fonts.
+  if (busy.value || !rows.value.length || (change !== 'record' && change !== 'join')) return
+  if (!step) return rescan()
+  for (const edit of step.changes) {
+    if (edit.kind !== 'document') continue
+    const { created, deleted, updated } = edit.change
+    if (created.some(node => node.type === 'TEXT') || deleted.some(node => node.type === 'TEXT')) return rescan()
+    if (updated.some(({ fields }) => fields && faceFields.some(key => key in fields.after))) return rescan()
+  }
 })
 onUnmounted(() => { scan++; stopGraph(); stopHistory() })
 
+function show() {
+  dialog.value?.showModal()
+  open.value = true
+}
+
 function closed() {
+  open.value = false
   if (busy.value) void rescan()
   opener.value?.focus()
 }
@@ -98,11 +120,10 @@ async function replace(row?: Row) {
     <div ref="banner" class="shell-alert warning" role="alert">
       <span class="message">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01" /></svg>
-        Font missing. Choose a replacement.
+        {{ rows.flatMap(row => row.names.map(name => row.family + ' ' + name)).join(', ') }}. Font missing. Choose a replacement.
       </span>
-      <span class="names">{{ rows.map(row => row.family).join(', ') }}</span>
       <FontFileButton compact />
-      <button ref="opener" class="button-secondary" aria-haspopup="dialog" @click="dialog?.showModal()">Choose replacement</button>
+      <button ref="opener" class="button-secondary" aria-haspopup="dialog" @click="show">Choose replacement</button>
     </div>
     <dialog ref="dialog" role="dialog" aria-labelledby="fonts-title" @close="closed">
       <div class="heading">
@@ -113,7 +134,7 @@ async function replace(row?: Row) {
         <label :for="'replacement-font-' + index">{{ row.family }} <span>{{ row.count }} {{ row.count === 1 ? 'layer' : 'layers' }}</span></label>
         <select :id="'replacement-font-' + index" :value="row.replacement" :disabled="busy"
           @change="row.replacement = ($event.target as HTMLSelectElement).value">
-          <option v-for="family in families" :key="family">{{ family }}</option>
+          <option v-for="family in open ? families : []" :key="family">{{ family }}</option>
         </select>
         <button class="button-secondary" :aria-label="'Replace ' + row.family" :disabled="busy" @click="replace(row)">Replace</button>
       </div>
@@ -132,8 +153,7 @@ async function replace(row?: Row) {
 <style scoped>
 .warning { color: var(--warn); background: var(--warn-ground); }
 .shell-alert { flex-wrap: wrap; max-height: 33dvh; overflow: auto; overflow-wrap: anywhere; }
-.message { display: flex; align-items: center; gap: var(--space-2); }
-.names { flex: 1 1 var(--width-card-min); max-height: var(--touch-min); overflow: auto; }
+.message { flex: 1 1 var(--width-card-min); min-width: var(--space-0); }
 dialog {
   box-sizing: border-box; width: min(var(--width-dialog-max), 100% - 2 * var(--gutter-dialog));
   padding: var(--space-4); border: var(--space-0); border-radius: var(--radius-panel); box-shadow: var(--shadow);

@@ -27,9 +27,12 @@ function tree(node: Node): Node[] {
 }
 
 function mount() {
+  vi.stubGlobal('window', new EventTarget())
+  onTestFinished(() => { vi.unstubAllGlobals() })
   const listeners = new Map<string, (change?: string) => Promise<void>>()
   const editor = {
     graph: {},
+    state: { editingTextId: null },
     onEditorEvent(event: string, listener: (change?: string) => Promise<void>) {
       listeners.set(event, listener)
       return () => listeners.delete(event)
@@ -79,7 +82,7 @@ function mount() {
   }
 }
 
-const missing = { family: 'Helvetica Neue Fake', styles: ['Regular'], nodeIds: ['1', '2'], nodeNames: ['Title', 'Body'] }
+const missing = { family: 'Helvetica Neue Fake', styles: ['Regular'], names: ['Regular'], nodeIds: ['1', '2'], nodeNames: ['Title', 'Body'] }
 
 test('does not check on mount or ordinary edits and stays empty for an opened design with all fonts', async () => {
   engine.findMissingFonts.mockResolvedValue([])
@@ -110,6 +113,9 @@ test('the warning names the family, opens a dialog, and returns focus on close',
 })
 
 test('Replace uses the chosen font, clears the warning and tracks undo and redo', async () => {
+  const canvas = { focus: vi.fn() }
+  vi.stubGlobal('document', { querySelector: (selector: string) => selector === '.canvas-stage canvas' ? canvas : null })
+  onTestFinished(() => { vi.unstubAllGlobals() })
   engine.findMissingFonts.mockResolvedValueOnce([missing]).mockResolvedValue([])
   engine.replaceMissingFont.mockResolvedValue({ updatedNodes: 2, skippedLocked: 0 })
   const view = mount()
@@ -120,6 +126,7 @@ test('Replace uses the chosen font, clears the warning and tracks undo and redo'
   await nextTick()
   expect(engine.replaceMissingFont).toHaveBeenCalledWith(view.editor, missing.family, 'DM Sans', expect.any(Function))
   expect(view.text()).toBe('')
+  expect(canvas.focus).toHaveBeenCalledOnce()
   engine.findMissingFonts.mockResolvedValueOnce([missing])
   await view.history('undo')
   expect(view.text()).toContain(missing.family)

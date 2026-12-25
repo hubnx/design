@@ -43,9 +43,10 @@ const layout = computed(() => [view.width, view.height, view.panel, view.isFolde
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
 const downloadOpen = ref(false)
+const fontsOpen = ref(false)
 function openDownload() { downloadOpen.value = editable.value }
 // The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
-watch(editable, ready => { if (!ready) downloadOpen.value = false })
+watch(editable, ready => { if (!ready) downloadOpen.value = fontsOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void } | null>(null)
 // A file opened after a failed start leaves that failure behind.
 const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
@@ -235,13 +236,13 @@ async function openTemplate(id: string) {
     <span>{{ cannotAdd }}</span>
     <button type="button" class="button-quiet" @click="cannotAdd = ''">Dismiss</button>
   </div>
-  <MissingFonts v-if="editable" />
+  <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen || fontsOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>

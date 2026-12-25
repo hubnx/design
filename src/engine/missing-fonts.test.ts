@@ -1,8 +1,10 @@
 import { createEditor } from '@open-pencil/core'
 import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import { installTextMeasurer } from '@open-pencil/core/layout'
+import { fontManager } from '@open-pencil/core/text'
 import { SceneGraph } from '@open-pencil/scene-graph'
-import { expect, test } from 'vitest'
+import { getSharedStyles, internalCanvas, newSharedStyleId } from '@open-pencil/scene-graph/shared-styles'
+import { expect, onTestFinished, test } from 'vitest'
 import { openFigBytes, serializeDocument } from './document-io.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 import { availableFontFamilies, findMissingFonts, replaceMissingFont, replaceAllMissingFonts } from './missing-fonts.ts'
@@ -18,7 +20,43 @@ test('the first scan loads bundled and catalogue faces before reporting issues',
     graph.createNode('TEXT', state.currentPageId, { text: 'Hello', fontFamily })
   }
   expect(await findMissingFonts(graph)).toEqual([])
-  expect(availableFontFamilies()).toEqual(['Inter', ...Object.keys(fontCatalogue)].sort())
+  expect(availableFontFamilies()).toEqual(['Inter', 'Noto Naskh Arabic', ...Object.keys(fontCatalogue)].sort())
+})
+
+async function onlyRegularLoads() {
+  await fontManager.loadFont('Poppins', 'Regular')
+  fontManager.setHostFontLoader(async () => null)
+  onTestFinished(useLocalFonts)
+}
+
+test('only the missing Poppins Bold changes and saves, leaving Regular alone', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  await onlyRegularLoads()
+  graph.createNode('TEXT', state.currentPageId, { text: 'Regular', fontFamily: 'Poppins' })
+  const bold = graph.createNode('TEXT', state.currentPageId, { text: 'Bold', fontFamily: 'Poppins', fontWeight: 700 })
+  expect(await findMissingFonts(graph)).toMatchObject([{ family: 'Poppins', styles: ['Bold'], nodeIds: [bold.id] }])
+  const result = await replaceMissingFont(editor, 'Poppins', 'Inter')
+  await openFigBytes(editor, await serializeDocument(editor))
+  expect(editor.graph.getChildren(state.currentPageId).map(node => node.fontFamily)).toEqual(['Poppins', 'Inter'])
+  expect(result).toEqual({ updatedNodes: 1, skippedLocked: 0 })
+})
+
+test('runs inheriting a family keep their own available face or replace their missing one', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  await onlyRegularLoads()
+  const mixed = (fontWeight: number, runWeight: number) => graph.createNode('TEXT', state.currentPageId, {
+    text: 'Mixed', fontFamily: 'Poppins', fontWeight,
+    styleRuns: [{ start: 0, length: 2, style: { fontWeight: runWeight } }],
+  })
+  const regular = mixed(400, 700)
+  const bold = mixed(700, 400)
+  expect(await findMissingFonts(graph)).toMatchObject([{ family: 'Poppins', styles: ['Bold'] }])
+  await replaceAllMissingFonts(editor, new Map([['Poppins', 'Inter']]))
+  expect(regular).toMatchObject({ fontFamily: 'Poppins', styleRuns: [{ style: { fontFamily: 'Inter' } }] })
+  expect(bold).toMatchObject({ fontFamily: 'Inter', styleRuns: [{ style: { fontFamily: 'Poppins' } }] })
+  expect(await findMissingFonts(graph)).toEqual([])
 })
 
 function design() {
@@ -87,7 +125,7 @@ test('opening a .fig finds a missing font even when it only appears on a later p
   expect(await findMissingFonts(editor.graph)).toEqual([])
 })
 
-test('a replacement redraws the lettering on the imported curve and saves it as path text', async () => {
+async function curvedText() {
   const editor = createEditor()
   const { graph, state } = editor
   const network = {
@@ -111,6 +149,31 @@ test('a replacement redraws the lettering on the imported curve and saves it as 
   await openFigBytes(editor, await serializeDocument(editor))
   const text = editor.graph.getChildren(state.currentPageId)[0]!
   expect(text.textPathData?.network.segments).toMatchObject(network.segments)
+  return { editor, state, text, network }
+}
+
+test('a run-only replacement redraws its part of a curve in the chosen face', async () => {
+  const { editor, text } = await curvedText()
+  const { graph } = editor
+  graph.updateNode(text.id, {
+    fontFamily: 'Inter', derivedTextGlyphs: text.derivedTextGlyphs,
+    styleRuns: [{ start: 1, length: 2, style: { fontFamily: missing } }],
+  })
+  await replaceMissingFont(editor, missing, 'Lora')
+  expect(text.styleRuns[0]!.style.fontFamily).toBe('Lora')
+  expect(text.derivedTextGlyphs).toHaveLength(4)
+  const outlines = text.derivedTextGlyphs!.map(glyph => glyph.commandsBlob)
+  editor.undoAction()
+  expect(text.derivedTextGlyphs).toHaveLength(1)
+  await replaceMissingFont(editor, missing, 'Inter')
+  const other = text.derivedTextGlyphs!.map(glyph => glyph.commandsBlob)
+  expect(other[0]).toEqual(outlines[0])
+  expect(other[1]).not.toEqual(outlines[1])
+  expect(other[3]).toEqual(outlines[3])
+})
+
+test('a replacement redraws the lettering on the imported curve and saves it as path text', async () => {
+  const { editor, state, text, network } = await curvedText()
   await replaceMissingFont(editor, missing, 'Lora')
   expect(text.textPathData?.network.segments).toMatchObject(network.segments)
   expect(text.derivedTextGlyphs).toHaveLength(4)
@@ -126,6 +189,30 @@ test('a replacement redraws the lettering on the imported curve and saves it as 
   expect(saved.textPathData?.network.segments).toMatchObject(network.segments)
   expect(saved.derivedTextGlyphs).toHaveLength(4)
   expect(saved.fontFamily).toBe('Lora')
+})
+
+test('a locked instance keeps its shared text style when its component changes font and saves', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const style = graph.createNode('TEXT', internalCanvas(graph).id, {
+    name: 'Heading', sharedStyleType: 'TEXT', internalOnly: true, fontFamily: missing,
+  })
+  const textStyleId = newSharedStyleId()
+  style.source.id = textStyleId
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const title = graph.createNode('TEXT', component.id, { text: 'Sale', fontFamily: missing, textStyleId })
+  const instance = graph.createInstance(component.id, state.currentPageId, { locked: true })!
+  const copy = graph.getChildren(instance.id)[0]!
+  expect(copy.textStyleId).toBe(textStyleId)
+  await replaceMissingFont(editor, missing, 'Inter')
+  editor.flushComponentSync()
+  expect(title).toMatchObject({ fontFamily: 'Inter', textStyleId: null })
+  expect(copy).toMatchObject({ fontFamily: missing, textStyleId })
+  await openFigBytes(editor, await serializeDocument(editor))
+  const saved = editor.graph.getChildren(state.currentPageId).find(node => node.locked)!
+  const [heading] = getSharedStyles(editor.graph, 'text')
+  expect(heading?.name).toBe('Heading')
+  expect(editor.graph.getChildren(saved.id)[0]).toMatchObject({ fontFamily: missing, textStyleId: heading!.id })
 })
 
 test('component sync leaves locked copies in their original font through undo and redo', async () => {
