@@ -58,7 +58,7 @@ function fieldState(graph: SceneGraph, node: SceneNode, instance?: SceneNode) {
   return { changes: { text, styleRuns, textParagraphs, boundVariables }, inherited, groupStart: false }
 }
 
-export type FieldInput = { text: string; caret: number; inputType: string }
+export type FieldInput = { text: string; caret: number; inputType: string; insertedLength?: number }
 type FieldState = ReturnType<typeof fieldState>
 type FieldHistory = { states: FieldState[]; index: number; group?: string }
 const fieldHistory = new WeakMap<SceneNode, FieldHistory>()
@@ -88,7 +88,7 @@ function restoreInheritance(graph: SceneGraph, node: SceneNode, state: FieldStat
 
 // The browser groups keystrokes itself. Match the value it restored to the formatting
 // it had then, even when several inputs made up one native Undo or Redo.
-export function editField(editor: Editor, node: SceneNode, { text, caret, inputType }: FieldInput, coalesceKey: string) {
+export function editField(editor: Editor, node: SceneNode, { text, caret, inputType, insertedLength = 1 }: FieldInput, coalesceKey: string) {
   const instance = findInstanceAncestor(editor.graph, node.id)
   const history = historyFor(editor.graph, node, instance)
   let restore = -1
@@ -102,6 +102,8 @@ export function editField(editor: Editor, node: SceneNode, { text, caret, inputT
   }
   if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.changes.text === text)
   const restored = history?.states[restore]
+  // Undo and Redo can change just the formatting when the same words were retyped.
+  if (!restored && node.text === text) return
   editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
     // The graph records a per-field override on the instance, including an explicit unbind.
     const binding = restored?.changes.boundVariables.text
@@ -125,7 +127,9 @@ export function editField(editor: Editor, node: SceneNode, { text, caret, inputT
     const group = `${coalesceKey}:${inputType}`
     if (restore < 0) {
       const { states, index } = history
-      if (group !== history.group) states[index]!.groupStart = true
+      // Typing over a selection starts another group even if focus and inputType stayed the same.
+      const replaced = inputType === 'insertText' && text.length - states[index]!.changes.text.length < insertedLength
+      if (replaced || group !== history.group) states[index]!.groupStart = true
       states.length = index + 1
       // Undo can cross several groups. Discard intermediate keystrokes before group boundaries.
       if (states.length === DEFAULT_HISTORY_LIMIT) {

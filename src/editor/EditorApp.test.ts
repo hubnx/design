@@ -1241,9 +1241,9 @@ test('a panel edit in an imported file unbinds only the words in the same Undo s
 
 function focusField(field: ReturnType<typeof findAll>[number]) {
   ;(field.onFocus as () => void)()
-  return async (value: string, inputType = 'insertText', selectionStart = value.length) => {
+  return async (value: string, inputType = 'insertText', selectionStart = value.length, data?: string) => {
     Object.assign(field, { value, selectionStart })
-    ;(field.onInput as (event: object) => void)({ target: field, inputType })
+    ;(field.onInput as (event: object) => void)({ target: field, inputType, data })
     await nextTick()
   }
 }
@@ -1277,16 +1277,38 @@ async function componentPanel() {
   return { editor, graph, card, headline, instance, focus, edit, reopen }
 }
 
-test('native Undo of continuous retyping restores the original underline and inheritance when the text matched halfway', async () => {
-  const { editor, graph, card, headline, instance, focus, reopen } = await componentPanel()
+async function underlinedHeadline() {
+  const panel = await componentPanel()
+  const { editor, graph, card, headline, instance, focus } = panel
   const styleRuns = [{ start: 4, length: 4, style: { textDecoration: 'UNDERLINE' as const } }]
   editor.updateNode(headline.id, { styleRuns })
   graph.syncInstances(card.id)
   const input = await focus('instance')
   const copy = () => editor.graph.getChildren(instance.id)[0]!
   expect(copy().styleRuns).toMatchObject(styleRuns)
-  const replacement = 'Big Sale today'
-  for (let end = 1; end <= replacement.length; end++) await input(replacement.slice(0, end))
+  async function typeOverSelection(words: string, tail = '') {
+    for (let end = 1; end <= words.length; end++) await input(words.slice(0, end) + tail, 'insertText', end, words[end - 1])
+  }
+  return { ...panel, input, typeOverSelection, copy, styleRuns }
+}
+
+test('native Undo of a second replacement in one focused field restores the shifted underline through save and reopen', async () => {
+  const { input, typeOverSelection, copy, reopen, instance } = await underlinedHeadline()
+  await typeOverSelection('Huge', ' Sale')
+  const before = { text: 'Huge Sale', styleRuns: [{ start: 5, length: 4, style: { textDecoration: 'UNDERLINE' } }] }
+  expect(copy()).toMatchObject(before)
+  await typeOverSelection('Huge Sale today')
+  expect(copy().styleRuns).toEqual([])
+  await input('Huge Sale', 'historyUndo')
+  expect(copy()).toMatchObject(before)
+  expect((await reopen()).getChildren(instance.id)[0]).toMatchObject(before)
+  await input('Huge Sale today', 'historyRedo')
+  expect(copy()).toMatchObject({ text: 'Huge Sale today', styleRuns: [] })
+})
+
+test.each(['Big Sale today', 'Big Sale'])('native Undo after retyping “%s” restores the original underline and inheritance', async replacement => {
+  const { editor, card, headline, instance, input, typeOverSelection, copy, styleRuns, reopen } = await underlinedHeadline()
+  await typeOverSelection(replacement)
   expect(copy().styleRuns).toEqual([])
   await input('Big Sale', 'historyUndo')
   expect(copy().styleRuns).toMatchObject(styleRuns)

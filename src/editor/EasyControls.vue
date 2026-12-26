@@ -102,7 +102,8 @@ function enterField() {
 
 function replaceText(id: string, event: Event) {
   const field = event.target as HTMLTextAreaElement
-  runBarAction({ action: 'replace', id, text: field.value, caret: field.selectionStart, inputType: (event as InputEvent).inputType })
+  const { inputType, data } = event as InputEvent
+  runBarAction({ action: 'replace', id, text: field.value, caret: field.selectionStart, inputType, insertedLength: data?.length })
 }
 
 function runBarAction(request: BarAction) {
@@ -126,7 +127,7 @@ function runBarAction(request: BarAction) {
         }
       } else {
         // Only the canvas editor checks for the outlines it needs to redraw a path.
-        if (node.textPathData || node.text === request.text || hidden(node.id)) return
+        if (node.textPathData || hidden(node.id)) return
         editField(editor, node, request, `text-field-${panelId}-${fieldSession}`)
       }
     }
