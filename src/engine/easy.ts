@@ -34,16 +34,20 @@ const toolKeys = { ...TOOL_SHORTCUTS, ...BOARD_TOOL_SHORTCUTS }
 export const hiddenToolKeys = (Object.keys(toolKeys) as (keyof typeof toolKeys)[])
   .filter(key => !['SELECT', 'HAND', 'TEXT'].includes(toolKeys[key]))
 
+export function unlockedSelection(editor: Editor) {
+  return [...editor.state.selectedIds].filter(id => !isLocked(editor, id))
+}
+
 /** Leaves the locked layers out of a selection before a key changes it. True when it held nothing else. */
 export function skipLocked(editor: Editor) {
-  const ids = [...editor.state.selectedIds]
-  const free = ids.filter(id => !isLocked(editor, id))
-  if (free.length && free.length < ids.length) editor.select(free)
-  return ids.length > 0 && !free.length
+  const free = unlockedSelection(editor)
+  const count = editor.state.selectedIds.size
+  if (free.length && free.length < count) editor.select(free)
+  return count > 0 && !free.length
 }
 
 /** Handles extend beyond the layer, in screen pixels even when the canvas is zoomed. */
-export function hitsSelection(editor: Editor, point: { x: number; y: number }) {
+export function hitsLockedSelection(editor: Editor, point: { x: number; y: number }) {
   const nodes = editor.getSelectedNodes()
   if (!nodes.length) return false
   const geometry = createSceneGeometry(editor.graph, editor.state.rotationPreview)
@@ -56,7 +60,11 @@ export function hitsSelection(editor: Editor, point: { x: number; y: number }) {
   const rotation = single ? geometry.toWorld(single, rotationHandleLayout(single, geometry, zoom, box).handle)
     : { x: box.x + box.width / 2, y: box.y - ROTATION_HANDLE_DISTANCE / zoom }
   if (Math.hypot(point.x - rotation.x, point.y - rotation.y) * zoom <= HANDLE_HIT_RADIUS) return true
-  return nodes.some(node => editor.graph.isPointInNode(node.id, point.x, point.y))
+  const { graph, state } = editor
+  if (!nodes.some(node => graph.isPointInNode(node.id, point.x, point.y) && isLocked(editor, node.id))) return false
+  // A normal hit test skips locked layers, so it can't tell a foreground shape from the background underneath.
+  const hit = graph.hitTestSelectable(point.x, point.y, state.currentPageId, state.selectedIds, { locked: true })
+  return !hit || hit.locked
 }
 
 function covers(fill: Fill, node: SceneNode, { images }: SceneGraph) {

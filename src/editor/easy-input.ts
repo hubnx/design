@@ -1,5 +1,5 @@
 import type { Editor } from '../engine/index.ts'
-import { hitsSelection, isLocked, picturePaint, skipLocked } from '../engine/easy.ts'
+import { hitsLockedSelection, isLocked, picturePaint, unlockedSelection } from '../engine/easy.ts'
 import { isPhoneViewport } from './viewport.ts'
 
 // OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
@@ -75,15 +75,17 @@ export function installEasyInput(
   }
 
   function guardSelection(event: MouseEvent | TouchEvent) {
-    if (!canTransform(editor) || !skipLocked(editor)) return false
-    // The engine tests handles without checking ancestors. Clearing first would drag the layer underneath.
+    if (!canTransform(editor)) return false
+    const free = unlockedSelection(editor)
+    if (free.length === editor.state.selectedIds.size) return false
+    // Dropping locked layers first would move the handles and send the drag to the layer underneath.
     const press = 'touches' in event ? event.touches[0]! : event
     const point = canvasPoint(press.clientX, press.clientY)
-    if (point && hitsSelection(editor, point)) {
+    if (point && hitsLockedSelection(editor, point)) {
       take(event)
       return true
     }
-    editor.clearSelection()
+    editor.select(free)
     return false
   }
 

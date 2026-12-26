@@ -2,7 +2,7 @@
 import { createRenderer, effectScope, h, nextTick, shallowRef } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createStagePair } from '../../tests/helpers/stage-pair.ts'
-import { createDesignEditor, provideEditor, useCanvasInput } from '../engine/index.ts'
+import { createDesignEditor, provideEditor, useCanvasInput, type Editor } from '../engine/index.ts'
 import { startText } from '../engine/easy.ts'
 import { installEasyInput } from './easy-input.ts'
 import { switchFocus } from './focus.ts'
@@ -124,22 +124,8 @@ test('rows follow stacking order, arrow keys move focus and Shift adds or remove
   expect([...editor.state.selectedIds]).toEqual([headline.id])
 })
 
-test.each([
-  { input: 'mouse', mode: 'easy', overBackground: false },
-  { input: 'touch', mode: 'easy', overBackground: false },
-  { input: 'mouse', mode: 'easy', overBackground: true },
-  { input: 'touch', mode: 'easy', overBackground: true },
-  { input: 'mouse', mode: 'designer', overBackground: false },
-  { input: 'right mouse', mode: 'easy', overBackground: false },
-] as const)('$mode $input drag respects the frame lock and history (background $overBackground)', async ({ input, mode, overBackground }) => {
-  const { editor, graph, page, opener, button } = mount()
+function installCanvas(editor: Editor) {
   const view = createViewController({ width: 1280, height: 900, storage: null })
-  const background = overBackground ? graph.createNode('RECTANGLE', page.id, {
-    width: 600, height: 500,
-    fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }],
-  }) : null
-  const frame = graph.createNode('FRAME', page.id, { name: 'Slide', width: 500, height: 400 })
-  const child = graph.createNode('RECTANGLE', frame.id, { name: 'Card', x: 50, y: 50, width: 100, height: 100 })
   const { stage, canvas, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
   vi.stubGlobal('window', new EventTarget())
   // The engine turns a touch into a mouse event. Node has only the base Event.
@@ -151,6 +137,65 @@ test.each([
   onTestFinished(() => { stop(); scope.stop(); vi.unstubAllGlobals() })
   const noLabel = () => null
   scope.run(() => useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
+  // Without a canvas renderer the engine skips scene hit testing altogether.
+  const [kit, renderer] = [{}, {
+    zoom: 1, invalidateNodePicture() {}, invalidateVectorPath() {},
+    tiledScene: { invalidateNode() {}, invalidateStructure() {} },
+  }] as Parameters<typeof editor.setCanvasKit>
+  editor.setCanvasKit(kit, renderer)
+  return { view, fire }
+}
+
+const white = { type: 'SOLID' as const, color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }
+
+test('a selected locked background lets a click select the shape above it but blocks the one below', async () => {
+  const { editor, graph, page, opener, button } = mount()
+  graph.createNode('RECTANGLE', page.id, { x: 300, y: 100, width: 100, height: 100, fills: [white] })
+  const background = graph.createNode('RECTANGLE', page.id, { name: 'Paper', width: 800, height: 600, fills: [white] })
+  const shape = graph.createNode('RECTANGLE', page.id, {
+    x: 100, y: 100, width: 100, height: 100, fills: [{ ...white, color: { r: 1, g: 0, b: 0, a: 1 } }],
+  })
+  await click(opener)
+  await click(button('Paper'))
+  await click(button('Lock Paper'))
+  expect(editor.getSelectedNode()?.id).toBe(background.id)
+  const { fire } = installCanvas(editor)
+  function clickCanvas(clientX: number) {
+    fire('mousedown', { button: 0, detail: 1, clientX, clientY: 150 })
+    fire('mouseup', { button: 0, clientX, clientY: 150 })
+  }
+  clickCanvas(350)
+  expect(editor.getSelectedNode()?.id).toBe(background.id)
+  clickCanvas(150)
+  expect(editor.getSelectedNode()?.id).toBe(shape.id)
+})
+
+test.each([
+  { input: 'mouse', mode: 'easy', scene: 'plain' },
+  { input: 'touch', mode: 'easy', scene: 'plain' },
+  { input: 'mouse', mode: 'easy', scene: 'background' },
+  { input: 'touch', mode: 'easy', scene: 'background' },
+  { input: 'mouse', mode: 'easy', scene: 'mixed selection' },
+  { input: 'touch', mode: 'easy', scene: 'mixed selection' },
+  { input: 'mouse', mode: 'designer', scene: 'plain' },
+  { input: 'right mouse', mode: 'easy', scene: 'plain' },
+] as const)('$mode $input drag respects the frame lock and history ($scene)', async ({ input, mode, scene }) => {
+  const { editor, graph, page, opener, button } = mount()
+  const background = scene === 'plain' ? null : graph.createNode('RECTANGLE', page.id, {
+    width: 600, height: 500, fills: [white],
+  })
+  const frame = graph.createNode('FRAME', page.id, { name: 'Slide', width: 500, height: 400 })
+  const child = graph.createNode('RECTANGLE', frame.id, { name: 'Card', x: 50, y: 50, width: 100, height: 100 })
+  const shape = scene === 'mixed selection' ? graph.createNode('RECTANGLE', page.id, {
+    name: 'Badge', x: 10, y: 10, width: 30, height: 30, fills: [white],
+  }) : null
+  await click(opener)
+  await click(button('Lock Slide'))
+  await click(button('Card'))
+  if (shape) await click(button('Badge'), { shiftKey: true })
+  const selection = new Set(shape ? [child.id, shape.id] : [child.id])
+  expect(editor.state.selectedIds).toEqual(selection)
+  const { view, fire } = installCanvas(editor)
   const drag = () => {
     if (input === 'touch') {
       const finger = { identifier: 1, clientX: 150, clientY: 150 }
@@ -165,25 +210,16 @@ test.each([
     fire('mousemove', { buttons: right ? 2 : 1, clientX: 190, clientY: 190 })
     fire('mouseup', { button: right ? 2 : 0, clientX: 190, clientY: 190 })
   }
-  await click(opener)
-  await click(button('Lock Slide'))
-  await click(button('Card'))
-  expect(editor.getSelectedNode()?.id).toBe(child.id)
-  // Without a canvas renderer the engine skips scene hit testing altogether.
-  const [kit, renderer] = [{}, {
-    zoom: 1, invalidateNodePicture() {}, invalidateVectorPath() {},
-    tiledScene: { invalidateNode() {}, invalidateStructure() {} },
-  }] as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
   if (background) expect(editor.hitTestAtPoint(150, 150)?.id).toBe(background.id)
   view.choose(mode)
   expect(view.effective).toBe(mode)
   const lockStep = editor.undo.peekUndo()
   drag()
   if (background) expect.soft(background).toMatchObject({ x: 0, y: 0 })
+  if (shape) expect.soft(shape).toMatchObject({ x: 10, y: 10, width: 30, height: 30 })
   expect.soft(child).toMatchObject({ x: 50, y: 50, width: 100, height: 100 })
   expect(editor.undo.peekUndo()).toBe(lockStep)
-  expect(editor.getSelectedNode()?.id).toBe(child.id)
+  expect(editor.state.selectedIds).toEqual(selection)
 
   if (background) {
     // A fresh press away from the selected layer still reaches the canvas.
