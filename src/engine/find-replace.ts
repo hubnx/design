@@ -4,10 +4,11 @@ import { adjustRunsForDelete, getStyleAt, insertRunsWithStyle } from '@open-penc
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { findComponentPropertyTargets } from '@open-pencil/scene-graph/components'
 import { generatedFrameKind, generatedFrameOwner, generatedFrameText } from '@open-pencil/scene-graph/generated'
-import { copySources, hasInstanceOverride, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
-import { bindingOverrideField, getInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
+import { copySources, findInstanceAncestor, hasInstanceOverride, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
+import { getInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { defaultNodeName } from '@open-pencil/scene-graph/node-defaults'
-import { isLocked } from './easy.ts'
+import { collectionsResolving } from '@open-pencil/scene-graph/variables'
+import { isLocked, restoreInheritedFields, textBinding } from './easy.ts'
 import { openPage } from './pages.ts'
 
 export interface TextMatch {
@@ -64,20 +65,16 @@ export async function focusTextMatch(editor: Editor, match?: TextMatch) {
   editor.zoomToSelection()
 }
 
-const textBinding = bindingOverrideField('text')
-
-function hasTextOverride(graph: SceneGraph, id: string) {
-  return hasInstanceOverride(graph, id, 'text') || hasInstanceOverride(graph, id, textBinding)
-}
-
 // A .fig stores the characters with the style runs. Treat a saved styled label
 // matching its source as inherited. A live text edit records a flag instead.
-function savedFormattingOnly(graph: SceneGraph, instance: SceneNode, id: string) {
+function hasTextOverride(graph: SceneGraph, id: string) {
+  if (hasInstanceOverride(graph, id, textBinding)) return true
+  if (!hasInstanceOverride(graph, id, 'text')) return false
   const label = graph.getNode(id)!
-  return label.styleRuns.length > 0 && label.componentId !== null &&
-    graph.getNode(label.componentId)?.text === label.text &&
-    getInstanceOverride(instance.instanceOverrides, instance.id, id, 'text') === label.text &&
-    !hasInstanceOverride(graph, id, textBinding)
+  const instance = findInstanceAncestor(graph, id)!
+  return !label.styleRuns.length || !label.componentId ||
+    graph.getNode(label.componentId)?.text !== label.text ||
+    getInstanceOverride(instance.instanceOverrides, instance.id, id, 'text') !== label.text
 }
 
 function inheritsText(graph: SceneGraph, node: SceneNode, ranges: readonly TextMatch[]) {
@@ -165,7 +162,7 @@ function prepareTextProperties(editor: Editor, targets: Map<string, TextMatch[]>
     // Easy edits are per-label overrides unless an assignment already drives the group.
     // An assignment itself records a text override on every label.
     const assigned = propertyId in instance.componentPropertyAssignments
-    if (!assigned && copies.some(copy => hasTextOverride(graph, copy) && !savedFormattingOnly(graph, instance, copy))) continue
+    if (!assigned && copies.some(copy => hasTextOverride(graph, copy))) continue
     if (!copies.some(needsSeparateEdit)) {
       includeAffectedSiblings(copies, ranges)
       updates.push(() => {
@@ -186,8 +183,14 @@ function prepareTextProperties(editor: Editor, targets: Map<string, TextMatch[]>
 }
 
 function updateComponentCopies(editor: Editor, targets: ReadonlyMap<string, TextMatch[]>,
-  componentRanges: ReadonlyMap<string, TextMatch[]>, replacement: string) {
+  componentRanges: ReadonlyMap<string, TextMatch[]>, replacement: string, linkedMatches: ReadonlySet<string>) {
   const { graph } = editor
+  const collections = new Map<string, Set<string>>()
+  function differentMode(variable: string, source: string, copy: string) {
+    if (!collections.has(variable)) collections.set(variable, collectionsResolving(graph, [variable]))
+    return collections.get(variable)!.values().some(id =>
+      graph.getNodeVariableModeId(source, id) !== graph.getNodeVariableModeId(copy, id))
+  }
   for (const node of graph.nodes.values()) {
     if (node.type !== 'TEXT' || targets.has(node.id)) continue
     const locked = isLocked(editor, node.id)
@@ -196,9 +199,11 @@ function updateComponentCopies(editor: Editor, targets: ReadonlyMap<string, Text
     const source = copySources(graph, node).values().find(id => componentRanges.has(id))
     if (!source) continue
     const ranges = componentRanges.get(source)!
-    // The same variable can display different words in another mode. Unbinding
-    // the source would otherwise replace that translation during synchronization.
-    const translated = node.boundVariables.text && node.text !== ranges[0]!.text
+    // Two languages can share today's spelling. Keep the other mode bound
+    // unless the search explicitly included that copy too.
+    const variable = node.boundVariables.text
+    const translated = variable && !linkedMatches.has(node.id) &&
+      (node.text !== ranges[0]!.text || differentMode(variable, source, node.id))
     const protectedCopy = locked || cannotReflow(node)
     if (protectedCopy || translated) {
       // A text override would also freeze future changes to the translated variable.
@@ -211,6 +216,9 @@ function updateComponentCopies(editor: Editor, targets: ReadonlyMap<string, Text
     }
     // The copy owns its character styles. Move them with the text without recording a text override.
     if (styled && inheritsText(graph, node, ranges)) {
+      if (hasInstanceOverride(graph, node.id, 'text')) {
+        restoreInheritedFields(graph, findInstanceAncestor(graph, node.id)!, node.id, ['text'])
+      }
       editor.updateTextEditNode(node.id, replacementChanges(node, ranges, replacement))
     }
   }
@@ -256,13 +264,17 @@ export function replaceTextMatches(editor: Editor, matches: TextMatch[], replace
   if (componentRanges.size) populateAllFigPages(graph)
   editor.recordEdit({ label, selection: 'restore' }, () => {
     // Direct edits claim the text as an override. Let linked copies inherit it instead.
+    const linkedMatches = new Set<string>()
     for (const id of targets.keys()) {
       const node = graph.getNode(id)!
       const ranges = node.componentId && componentRanges.get(node.componentId)
-      if (ranges && inheritsText(graph, node, ranges)) targets.delete(id)
+      if (ranges && inheritsText(graph, node, ranges)) {
+        if (node.boundVariables.text) linkedMatches.add(id)
+        targets.delete(id)
+      }
     }
     const updates = prepareTextProperties(editor, targets, componentRanges)
-    if (componentRanges.size) updateComponentCopies(editor, targets, componentRanges, replacement)
+    if (componentRanges.size) updateComponentCopies(editor, targets, componentRanges, replacement, linkedMatches)
     for (const [id, ranges] of targets) {
       const node = graph.getNode(id)!
       const { text, styleRuns } = replacementChanges(node, ranges, replacement)
