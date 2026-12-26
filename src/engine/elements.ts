@@ -1,9 +1,9 @@
 // Shapes, frames and bundled Lucide icons dropped onto the canvas, each as one undoable step.
 import type { Editor } from '@open-pencil/core'
-import { iconColor, placeIcon } from '@open-pencil/core/icons'
+import { iconColor, placeIcon, type IconData } from '@open-pencil/core/icons'
 import type { Fill, NodeType, SceneGraph, SceneNode, Stroke, StrokeCap } from '@open-pencil/scene-graph'
 import { compositeOver, contrastRatio, readableForeground } from '@open-pencil/scene-graph/color'
-import { WHITE } from '@open-pencil/scene-graph/constants'
+import { BLACK, WHITE } from '@open-pencil/scene-graph/constants'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { isPointInNode } from '@open-pencil/scene-graph/hit-test'
 import { readIcon } from '@open-pencil/scene-graph/icons'
@@ -16,7 +16,7 @@ import type { Color } from '@open-pencil/scene-graph/primitives'
 import { claimSlotContent, slotScope } from '@open-pencil/scene-graph/slots'
 import { endEdits } from './document-io.ts'
 import { putOnTop } from './easy.ts'
-import { bundledIcons, hasLoadedLucideIcon, loadLucide } from './icons.ts'
+import { bundledIcons, hasLoadedLucideIcon, hasLucideIcon, loadLucide } from './icons.ts'
 
 export type ShapeKind = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'triangle' | 'star' | 'line' | 'arrow'
 export type FrameKind = 'phone' | 'browser' | 'photo-print'
@@ -113,12 +113,9 @@ function surfaceColorAt(graph: SceneGraph, pageId: string, point: CanvasPoint): 
 }
 
 function surfaceColorForBox(graph: SceneGraph, pageId: string, point: CanvasPoint, size?: { width: number; height: number }): Color | null {
-  const dx = (size?.width ?? 0) / 3
-  const dy = (size?.height ?? 0) / 3
-  const points: CanvasPoint[] = dx > 0 && dy > 0
-    ? [point, { x: point.x - dx, y: point.y - dy }, { x: point.x + dx, y: point.y - dy }, { x: point.x - dx, y: point.y + dy }, { x: point.x + dx, y: point.y + dy }]
-    : dx > 0 ? [point, { x: point.x - dx, y: point.y }, { x: point.x + dx, y: point.y }]
-      : dy > 0 ? [point, { x: point.x, y: point.y - dy }, { x: point.x, y: point.y + dy }] : [point]
+  const xs = size && size.width > 0 ? [point.x, point.x - size.width / 4, point.x + size.width / 4] : [point.x]
+  const ys = size && size.height > 0 ? [point.y, point.y - size.height / 4, point.y + size.height / 4] : [point.y]
+  const points = xs.flatMap((x) => ys.map((y) => ({ x, y })))
   const samples = points.map((sample) => surfaceColorAt(graph, pageId, sample))
   let best = samples[0] ?? null
   let bestCount = 0
@@ -127,6 +124,26 @@ function surfaceColorForBox(graph: SceneGraph, pageId: string, point: CanvasPoin
     if (count > bestCount) { best = candidate; bestCount = count }
   }
   return best
+}
+
+function iconSampleBox(icon: IconData, point: CanvasPoint): { point: CanvasPoint; size: { width: number; height: number } } {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const path of icon.paths) {
+    for (const vertex of path.vectorNetwork.vertices) {
+      if (vertex.x < minX) minX = vertex.x
+      if (vertex.y < minY) minY = vertex.y
+      if (vertex.x > maxX) maxX = vertex.x
+      if (vertex.y > maxY) maxY = vertex.y
+    }
+  }
+  if (!Number.isFinite(minX)) return { point, size: { width: ELEMENT_ICON_SIZE, height: ELEMENT_ICON_SIZE } }
+  const scale = ELEMENT_ICON_SIZE / Math.max(icon.width || ELEMENT_ICON_SIZE, icon.height || ELEMENT_ICON_SIZE)
+  const left = point.x - ELEMENT_ICON_SIZE / 2
+  const top = point.y - ELEMENT_ICON_SIZE / 2
+  return {
+    point: { x: left + ((minX + maxX) / 2) * scale, y: top + ((minY + maxY) / 2) * scale },
+    size: { width: (maxX - minX) * scale, height: (maxY - minY) * scale },
+  }
 }
 
 export function iconLabel(name: string): string {
@@ -143,10 +160,10 @@ export function elementColor(editor: Editor, containerId?: string, point?: Canva
   if (selected) {
     const tinted = readIcon(selected) ? iconColor(editor.graph, selected) : null
     if (tinted) return visible({ ...tinted, a: 1 }) ?? fallback()
-    // Skip fills that match the visible surface beneath the insertion, and white decorative frames that carry their colour on strokes.
+    // Skip fills that match the visible surface beneath the insertion, and neutral decorative frames that carry their colour on strokes.
     const fill = selected.id === containerId ? null : visible(solidColor(selected.fills))
     const strokeColor = visible(solidColor(selected.strokes))
-    const found = selected.type === 'FRAME' && fill && sameColor(fill, WHITE) && strokeColor ? strokeColor : (fill ?? strokeColor)
+    const found = selected.type === 'FRAME' && fill && (sameColor(fill, WHITE) || sameColor(fill, BLACK)) && strokeColor ? strokeColor : (fill ?? strokeColor)
     if (found) return found
   }
   return fallback()
@@ -225,26 +242,27 @@ function createShapeNode(editor: Editor, kind: ShapeKind, color: Color, base: Pa
 }
 
 function createFrameNode(editor: Editor, kind: FrameKind, color: Color, base: Partial<SceneNode>, parentId: string): SceneNode {
+  const interior = contrastRatio(color, WHITE) >= 3 ? WHITE : BLACK
   const specs: Record<FrameKind, { frame: Partial<SceneNode>; parts: Array<[NodeType, Partial<SceneNode>]> }> = {
     phone: {
       frame: { cornerRadius: 36, clipsContent: true, fills: [solid(color)] },
       parts: [
-        ['RECTANGLE', { name: 'Screen', x: 12, y: 12, width: 236, height: 496, cornerRadius: 26, fills: [solid(WHITE)] }],
+        ['RECTANGLE', { name: 'Screen', x: 12, y: 12, width: 236, height: 496, cornerRadius: 26, fills: [solid(interior)] }],
         ['RECTANGLE', { name: 'Top bar', x: 92, y: 24, width: 76, height: 18, cornerRadius: 9, fills: [solid(color)] }],
         ['RECTANGLE', { name: 'Home indicator', x: 88, y: 492, width: 84, height: 4, cornerRadius: 2, fills: [solid(color, 0.35)] }],
       ],
     },
     browser: {
-      frame: { cornerRadius: 12, clipsContent: true, fills: [solid(WHITE)], strokes: [stroke(color, 2)] },
+      frame: { cornerRadius: 12, clipsContent: true, fills: [solid(interior)], strokes: [stroke(color, 2)] },
       parts: [
         ['RECTANGLE', { name: 'Title bar', x: 0, y: 0, width: 480, height: 36, fills: [solid(color)] }],
-        ...[14, 30, 46].map((x): [NodeType, Partial<SceneNode>] => ['ELLIPSE', { name: 'Window control', x, y: 13, width: 10, height: 10, fills: [solid(WHITE, 0.85)] }]),
-        ['RECTANGLE', { name: 'Address bar', x: 72, y: 8, width: 320, height: 20, cornerRadius: 10, fills: [solid(WHITE, 0.25)] }],
-        ['RECTANGLE', { name: 'Content', x: 0, y: 36, width: 480, height: 284, fills: [solid(WHITE)] }],
+        ...[14, 30, 46].map((x): [NodeType, Partial<SceneNode>] => ['ELLIPSE', { name: 'Window control', x, y: 13, width: 10, height: 10, fills: [solid(interior, 0.85)] }]),
+        ['RECTANGLE', { name: 'Address bar', x: 72, y: 8, width: 320, height: 20, cornerRadius: 10, fills: [solid(interior, 0.25)] }],
+        ['RECTANGLE', { name: 'Content', x: 0, y: 36, width: 480, height: 284, fills: [solid(interior)] }],
       ],
     },
     'photo-print': {
-      frame: { cornerRadius: 4, clipsContent: true, fills: [solid(WHITE)], strokes: [stroke(color, 2)] },
+      frame: { cornerRadius: 4, clipsContent: true, fills: [solid(interior)], strokes: [stroke(color, 2)] },
       parts: [['RECTANGLE', { name: 'Photo', x: 18, y: 18, width: 264, height: 264, cornerRadius: 2, fills: [solid(color, 0.16)], strokes: [stroke(color, 1)] }]],
     },
   }
@@ -281,9 +299,10 @@ export async function insertIcon(editor: Editor, name: string, at?: CanvasPoint)
   if (editor.graph !== graph || editor.state.currentPageId !== pageId) return null
   endEdits(editor); editor.setTool('SELECT')
   const target = placement(editor, ELEMENT_ICON_SIZE, ELEMENT_ICON_SIZE, point)
+  const sample = iconSampleBox(icon, target.point)
   return commitNode(editor, iconLabel(name), true, target.parentId, (parentId) =>
     placeIcon(editor.graph, parentId, icon, {
-      size: ELEMENT_ICON_SIZE, color: elementColor(editor, parentId, target.point, { width: ELEMENT_ICON_SIZE, height: ELEMENT_ICON_SIZE }),
+      size: ELEMENT_ICON_SIZE, color: elementColor(editor, parentId, sample.point, sample.size),
       overrides: { x: target.x, y: target.y, ...(target.layoutPositioning && parentId === target.parentId ? { layoutPositioning: target.layoutPositioning } : {}) },
     }))
 }
@@ -298,7 +317,7 @@ export function isKnownIconSync(editor: Editor, id: string): boolean | null {
 export async function isKnownIcon(editor: Editor, id: string): Promise<boolean> {
   const known = isKnownIconSync(editor, id)
   if (known !== null) return known
-  if (editor.iconProvider === bundledIcons) return id.slice(7) in (await loadLucide()).icons
+  if (editor.iconProvider === bundledIcons) return hasLucideIcon(await loadLucide(), id.slice(7))
   return Boolean((await editor.iconProvider.icons([id], ELEMENT_ICON_SIZE)).get(id)?.paths.length)
 }
 
@@ -349,7 +368,7 @@ const loadLucideIndex = () => (lucideIndex ??= loadLucide()
         let slice = parts[i]!
         for (let j = i; j < parts.length; j++) {
           if (j > i) slice += `-${parts[j]}`
-          const tags = ICON_TAGS[slice]
+          const tags = Object.hasOwn(ICON_TAGS, slice) ? ICON_TAGS[slice] : undefined
           if (tags) inheritedTags.push(...tags.split(' '))
         }
       }

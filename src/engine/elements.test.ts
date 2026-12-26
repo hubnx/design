@@ -1,6 +1,7 @@
 // @vitest-environment vue-client
 // Rule: shapes, frames and bundled Lucide icons insert one selected undoable node by click, Enter or drag,
 // following selection or accent colour, with search over bundled icons and zero network requests.
+import { readFileSync } from 'node:fs'
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
@@ -11,7 +12,7 @@ import { PNG } from 'pngjs'
 import { createDesignEditor, downloadDimensions, exportDesign, openFigBytes, provideEditor, serializeDocument, useEditorKeyboard } from './index.ts'
 import { bundledIcons } from './icons.ts'
 import {
-  ELEMENT_ACCENT, FRAMES, SHAPES, insertFrame, insertIcon, insertShape, searchIcons,
+  ELEMENT_ACCENT, FRAMES, SHAPES, insertFrame, insertIcon, insertShape, isKnownIcon, searchIcons,
   type FrameKind, type ShapeKind,
 } from './elements.ts'
 import ElementsPanel from '../editor/ElementsPanel.vue'
@@ -344,6 +345,59 @@ describe('shapes, frames and icons engine insertion', () => {
     expect(graph.getNode(phoneId)!.fills[0]?.color).toEqual(ELEMENT_ACCENT)
   })
 
+  test('adding Check over a centred 160 × 40 rectangle on a blank Instagram post contrasts and changes exported PNG pixels', async () => {
+    const { editor, graph } = createDesignEditor()
+    editor.setViewportSize(1080, 1080)
+    const boardId = editor.createShape('FRAME', 0, 0, 1080, 1080)
+    const bar = graph.createNode('RECTANGLE', boardId, {
+      x: 540 - 80, y: 540 - 20, width: 160, height: 40,
+      fills: [{ type: 'SOLID', color: ELEMENT_ACCENT, opacity: 1, visible: true }],
+    })
+    editor.select([bar.id])
+    const before = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 0.25 })).data as Uint8Array))
+
+    const checkId = (await insertIcon(editor, 'lucide:check'))!
+    expect(graph.getChildren(checkId)[0]?.strokes[0]?.color).toEqual({ r: 1, g: 1, b: 1, a: 1 })
+
+    const after = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 0.25 })).data as Uint8Array))
+    let changedPixels = 0
+    for (let i = 0; i < before.data.length; i += 4) {
+      if (before.data[i] !== after.data[i] || before.data[i + 1] !== after.data[i + 1] || before.data[i + 2] !== after.data[i + 2]) changedPixels++
+    }
+    expect(changedPixels).toBeGreaterThan(0)
+  })
+
+  test.each(FRAMES.map((frame) => frame.id))('inserting %s onto the dark Title slide template keeps its identifying details visible in the exported PNG', async (kind: FrameKind) => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!url.startsWith('/fonts/')) throw new Error(`Unexpected network request: ${url}`)
+      return new Response(readFileSync('public' + decodeURIComponent(url)))
+    })
+    const { editor, graph, render } = createDesignEditor()
+    const source = readFileSync('templates/slide-title.jsx', 'utf8')
+    await render(source)
+    editor.setViewportSize(1920, 1080)
+
+    const frameId = insertFrame(editor, kind)
+    const frame = graph.getNode(frameId)!
+    const exported = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'selection', scale: 0.5 })).data as Uint8Array))
+    let brightPixels = 0
+    let darkPixels = 0
+    for (let i = 0; i < exported.data.length; i += 4) {
+      if (exported.data[i + 3]! < 200) continue
+      const brightness = (exported.data[i]! + exported.data[i + 1]! + exported.data[i + 2]!) / 3
+      if (brightness > 220) brightPixels++
+      else if (brightness < 80) darkPixels++
+    }
+    expect(brightPixels, `${kind} bright detail pixels`).toBeGreaterThan(0)
+    expect(darkPixels, `${kind} contrasting dark interior pixels`).toBeGreaterThan(0)
+
+    // After inserting the dark-interior frame, another element dropped onto the dark slide keeps the light tint.
+    if (frame.strokes.length) {
+      const starId = insertShape(editor, 'star', { x: 1500, y: 200 })
+      expect(graph.getNode(starId)!.fills[0]?.color).toEqual({ r: 1, g: 1, b: 1, a: 1 })
+    }
+  })
+
   test('adding an oversized Phone frame to a blank 512 × 512 logo stays inside the design frame and keeps a 512 × 512 export', async () => {
     const { editor, graph } = createDesignEditor()
     editor.setViewportSize(512, 512)
@@ -392,8 +446,14 @@ describe('shapes, frames and icons engine insertion', () => {
     })
     try {
       const { bundledIcons: freshIcons } = await import('./icons.ts')
+      const { isKnownIcon: freshIsKnownIcon, isKnownIconSync: freshIsKnownIconSync } = await import('./elements.ts')
       await expect(freshIcons.previews(['lucide:heart'])).rejects.toThrow()
       fail = false
+      // Before Lucide has loaded, async validation rejects inherited Object.prototype names.
+      const freshEditor = { iconProvider: freshIcons } as Parameters<typeof freshIsKnownIcon>[0]
+      expect(freshIsKnownIconSync(freshEditor, 'lucide:constructor')).toBeNull()
+      expect(await freshIsKnownIcon(freshEditor, 'lucide:constructor')).toBe(false)
+      expect((await freshIcons.icons(['lucide:constructor'], 64)).size).toBe(0)
       const loaded = await freshIcons.previews(['lucide:heart'])
       expect(loaded.get('lucide:heart')).toContain('<svg')
     } finally {
@@ -628,7 +688,7 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
 
   test('malformed or invalid external drag payloads are ignored without throwing or showing an unretryable error', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { app, page, root, section, button, dispatchCanvas } = mountPanel()
+    const { app, editor, page, root, section, button, dispatchCanvas } = mountPanel()
     try {
       await vi.waitFor(() => expect(button('Heart', section('Icons'))).toBeDefined(), { timeout: 10_000 })
       const payloads = [
@@ -637,7 +697,9 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
         JSON.stringify({ kind: 'evil', id: 'x' }),
         JSON.stringify({ kind: 'icon', id: 'not-a-lucide-id' }),
         JSON.stringify({ kind: 'icon', id: 'lucide:not-a-real-icon' }),
+        JSON.stringify({ kind: 'icon', id: 'lucide:constructor' }),
       ]
+      expect(await isKnownIcon(editor, 'lucide:constructor')).toBe(false)
       for (const raw of payloads) {
         const preventDefault = vi.fn()
         const stopPropagation = vi.fn()

@@ -10,14 +10,17 @@ export const loadLucide = () =>
     .then((module) => (loadedLucide = (module.default ?? module) as IconifyJson))
     .catch((error) => { lucide = undefined; throw error }))
 
+export const hasLucideIcon = (set: IconifyJson, name: string): boolean => Object.hasOwn(set.icons, name)
+
 export const hasLoadedLucideIcon = (id: string): boolean | null =>
-  !id.startsWith('lucide:') ? false : loadedLucide ? id.slice(7) in loadedLucide.icons : null
+  !id.startsWith('lucide:') ? false : loadedLucide ? hasLucideIcon(loadedLucide, id.slice(7)) : null
 
 export const bundledIcons: IconProvider = createIconifyProvider({
   async fetchCollection(prefix, iconNames) {
-    if (prefix !== 'lucide') return { prefix, icons: {} } as never
+    if (prefix !== 'lucide') return { prefix, icons: Object.create(null) } as never
     const set = await loadLucide()
-    const icons = Object.fromEntries(iconNames.filter((name) => name in set.icons).map((name) => [name, set.icons[name]]))
+    const icons = Object.create(null) as Record<string, unknown>
+    for (const name of iconNames) if (hasLucideIcon(set, name)) icons[name] = set.icons[name]
     return { prefix, icons, width: set.width, height: set.height } as never
   },
   async collections() {
