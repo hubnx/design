@@ -444,6 +444,20 @@ export async function addPicture(editor: Editor, file: File, signal?: AbortSigna
   if (await stays() && !signal?.aborted) addOnTop(editor, `Add picture ${file.name}`, [picture], middle)
 }
 
+// A copy inside another component is itself the source for that component's instances.
+function clearFollowingDescriptions(graph: SceneGraph, original: SceneNode, component: SceneNode) {
+  const sources = new Map<SceneNode, SceneNode | undefined>([[original, component]])
+  for (const [picture, owner] of sources) {
+    if (!owner) continue
+    for (const instance of graph.getInstances(owner.id)) {
+      const copy = owner === picture ? instance : findCopy(graph, instance, picture.id)
+      if (!copy || sources.has(copy) || hasLayerOverride(graph, copy.id, 'fills')) continue
+      graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, {}) })
+      sources.set(copy, graph.closest(copy.id, layer => layer.type === 'COMPONENT'))
+    }
+  }
+}
+
 // Where the characters of a text differ, the first one's style shows and a change reaches them all, as in Figma.
 export function easySelection(editor: Editor, id: string) {
   const { graph } = editor
@@ -479,13 +493,7 @@ export function easySelection(editor: Editor, id: string) {
     }
     editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'keep' }, () => {
       editor.updateNodeWithUndo(id, changes, label)
-      if (!component) return
-      for (const instance of graph.getInstances(component.id)) {
-        const copy = component === node ? instance : findCopy(graph, instance, node.id)
-        if (copy && !hasLayerOverride(graph, copy.id, 'fills')) {
-          graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, {}) })
-        }
-      }
+      if (component) clearFollowingDescriptions(graph, node, component)
     }))
   }
 

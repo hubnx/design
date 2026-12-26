@@ -95,6 +95,41 @@ test.each(['before reopening', 'during export'])('deleting a component picture %
   expect(recipient.getNode(instance.id)!.pluginData.map(entry => entry.value)).not.toContain(text)
 })
 
+test('duplicating after undo cannot restore a private description from the last autosave', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const component = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', component.id, { fills: [picturePaint(editor, 1)] })
+  const instance = graph.createInstance(component.id, page.id)!
+  const copy = graph.getChildren(instance.id)[0]!
+  const text = '123 Example Street'
+  setAltText(editor, copy.id, { text })
+  await serializeDocument(editor)
+  expect(instance.pluginData.map(entry => entry.value)).toContain(text)
+  editor.undoAction()
+  expect(getAltText(copy).text).toBe('')
+  editor.select([instance.id])
+  editor.duplicateSelected()
+  const bytes = await serializeDocument(editor, true)
+  const recipient = await parseFigFile(new Uint8Array(bytes).buffer, { populate: 'all' })
+  const instances = recipient.getInstances(component.id)
+  expect(instances).toHaveLength(2)
+  for (const layer of instances) expect(layer.pluginData.map(entry => entry.value)).not.toContain(text)
+})
+
+test('an older file with a detached override marker still opens with the replacement description', async () => {
+  const { editor, instance, original, copy } = differentPictures()
+  setAltText(editor, original.id, { decorative: true })
+  setAltText(editor, copy.id, { text: 'A duck' })
+  await serializeDocument(editor)
+  // Earlier exports kept the detached picture's marker on the component layer.
+  editor.graph.updateNode(original.id, { pluginData: original.pluginData.concat({
+    pluginId: DESIGN_PLUGIN_ID, key: 'alt-override', value: '1',
+  }) })
+  await openFigBytes(editor, await exportFigFile(editor.graph))
+  expect(getAltText(editor.graph.getChildren(instance.id)[0]!)).toEqual({ text: 'A duck', decorative: false })
+})
+
 test.each(['before export', 'during export'])('detaching and deleting a picture %s leaves no description on the shared frame', async when => {
   const { editor, instance, copy } = differentPictures()
   const text = '123 Example Street'
@@ -389,12 +424,14 @@ test.each([true, false])('a cover in a translucent group hides earlier siblings 
     : { pictures: [], contrast: [] })
 })
 
-test('a zero-opacity alpha mask hides both picture and text issues', () => {
+test.each(['layer', 'fill'])('a zero-opacity alpha mask %s hides both picture and text issues', opacity => {
   const { graph, page } = createDesignEditor()
   const paper = graph.createNode('FRAME', page.id, { width: 200, fills: [solid(255)] })
-  graph.createNode('RECTANGLE', paper.id, { isMask: true, maskType: 'ALPHA', width: 200, fills: [solid(0)], opacity: 0 })
+  const mask = graph.createNode('RECTANGLE', paper.id, { isMask: true, maskType: 'ALPHA', width: 200, fills: [solid(0)] })
   graph.createNode('RECTANGLE', paper.id, { fills: [image] })
   graph.createNode('TEXT', paper.id, { x: 100, text: 'Hi', fills: [solid(204)] })
+  expect(auditDesign(graph, page.id)).toMatchObject({ pictures: [{}], contrast: [{}] })
+  graph.updateNode(mask.id, opacity === 'layer' ? { opacity: 0 } : { fills: [solid(0, 0)] })
   expect(auditDesign(graph, page.id)).toEqual({ pictures: [], contrast: [] })
 })
 
@@ -409,12 +446,13 @@ test('an opaque frame with a child still hides earlier siblings inside a translu
   expect(auditDesign(graph, page.id)).toEqual({ pictures: [], contrast: [] })
 })
 
-test('an empty overlapping frame leaves the tint over black text unchanged', () => {
+test.each(['FRAME', 'RECTANGLE'] as const)('an empty overlapping %s leaves the tint over black text unchanged', type => {
   const { graph, page } = createDesignEditor()
   const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
   graph.createNode('TEXT', paper.id, { text: 'Hello', fills: [solid(0)] })
   const cover = graph.createNode('FRAME', paper.id, { fills: [solid(255)], opacity: 0.75 })
-  graph.createNode('FRAME', cover.id, { fills: [] })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
+  graph.createNode(type, cover.id, { fills: [], strokes: [] })
   expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
 })
 

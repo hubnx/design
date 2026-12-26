@@ -19,6 +19,10 @@ export function getAltText(node: SceneNode) {
 
 export type Description = { text?: string; decorative?: boolean }
 
+function enclosingInstance(graph: SceneGraph, node: SceneNode) {
+  return node.parentId ? findInstanceAncestor(graph, node.parentId) : undefined
+}
+
 export function altTextData(graph: SceneGraph, node: SceneNode, description: Description) {
   const pluginData = node.pluginData.filter(({ pluginId, key }) =>
     pluginId !== DESIGN_PLUGIN_ID || (key !== TEXT_KEY && key !== DECORATIVE_KEY && key !== OVERRIDE_KEY))
@@ -26,7 +30,7 @@ export function altTextData(graph: SceneGraph, node: SceneNode, description: Des
   if (text) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: TEXT_KEY, value: text })
   if (description.decorative) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: DECORATIVE_KEY, value: '1' })
   // The clipboard carries the children too. Distinguish an explicit edit (even a clear) from a mark copied from the original.
-  if (node.parentId && findInstanceAncestor(graph, node.parentId)) {
+  if (enclosingInstance(graph, node)) {
     pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: OVERRIDE_KEY, value: '1' })
   }
   return pluginData
@@ -55,10 +59,10 @@ function overrideEntry(graph: SceneGraph, node: SceneNode) {
   const path: string[] = []
   let layer = node
   while (layer.parentId) {
-    const owner = findInstanceAncestor(graph, layer.parentId)
+    const owner = enclosingInstance(graph, layer)
     if (!owner) break
     const source = Array.from(copySources(graph, layer), id => graph.getNode(id)).find(candidate =>
-      candidate?.type === layer.type && candidate.parentId && !findInstanceAncestor(graph, candidate.parentId))
+      candidate?.type === layer.type && candidate.parentId && !enclosingInstance(graph, candidate))
     if (!source) return
     path.unshift(read(source, SOURCE_KEY) ?? markSource(graph, source))
     layer = owner
@@ -72,14 +76,11 @@ function overrideEntry(graph: SceneGraph, node: SceneNode) {
 // Rebuild paths from the surviving copies. A deletion leaves no copy.
 export function keepInstanceAltText(graph: SceneGraph) {
   const { detached, duplicates } = restoreInstanceAltText(graph)
-  // Detach changes an instance into a frame in place, leaving its old paths behind.
-  for (const node of detached) {
-    graph.updateNode(node.id, { pluginData: node.pluginData.filter(entry => !isStoredOverride(entry)) })
-  }
+  for (const [id, pluginData] of detached) graph.updateNode(id, { pluginData })
   for (const source of duplicates) markSource(graph, source)
   for (const ids of graph.instanceIndex.values()) for (const id of ids) {
     const instance = graph.getNode(id)!
-    if (instance.parentId && findInstanceAncestor(graph, instance.parentId)) continue
+    if (enclosingInstance(graph, instance)) continue
     const stored = instance.pluginData.filter(isStoredOverride)
     const current: SceneNode['pluginData'] = []
     for (const { node } of graph.flattenTree(id)) {
@@ -96,11 +97,16 @@ export function keepInstanceAltText(graph: SceneGraph) {
 
 function indexSources(graph: SceneGraph) {
   const sources = new Map<string, Map<string, string>>()
-  const detached: SceneNode[] = []
+  const detached = new Map<string, SceneNode['pluginData']>()
   const duplicates: SceneNode[] = []
   for (const node of graph.nodes.values()) {
     if (!node.pluginData.length) continue
-    if (node.type !== 'INSTANCE' && node.pluginData.some(isStoredOverride)) detached.push(node)
+    // Detach leaves paths on the frame and override markers on its pictures. Keep the descriptions themselves.
+    function leftByDetach(entry: SceneNode['pluginData'][number]) {
+      if (isStoredOverride(entry)) return node.type !== 'INSTANCE'
+      return entry.pluginId === DESIGN_PLUGIN_ID && entry.key === OVERRIDE_KEY && !enclosingInstance(graph, node)
+    }
+    if (node.pluginData.some(leftByDetach)) detached.set(node.id, node.pluginData.filter(entry => !leftByDetach(entry)))
     const key = read(node, SOURCE_KEY)
     if (!key || !node.parentId) continue
     const owner = graph.closest(node.parentId, layer => layer.type === 'COMPONENT' || layer.type === 'INSTANCE')
@@ -130,18 +136,22 @@ function indexSources(graph: SceneGraph) {
 const restored = new WeakSet<SceneNode>()
 export function restoreInstanceAltText(graph: SceneGraph) {
   const { resolve, detached, duplicates } = indexSources(graph)
-  let orphaned = detached.length > 0
+  let orphaned = detached.size > 0
   function restore(instance: SceneNode) {
     if (restored.has(instance)) return
     restored.add(instance)
     // An explicit outer edit takes precedence over marks inherited from a nested instance.
-    const outer = instance.parentId && findInstanceAncestor(graph, instance.parentId)
+    const outer = enclosingInstance(graph, instance)
     if (outer) restore(outer)
-    for (const { key, value } of instance.pluginData.filter(isStoredOverride)) {
+    // A local clone has no saved order key. It copies the live children, so its last autosave paths can predate Undo.
+    const stored = instance.source.orderKey === null ? [] : instance.pluginData.filter(isStoredOverride)
+    for (const { key, value } of stored) {
       const [kind, ...path] = key.split('/')
       const copy = resolve(instance, path)
       if (!copy) { orphaned = true; continue }
-      if (hasOverride(copy)) continue
+      // Older files can carry a detached component layer's marker onto the rebuilt child.
+      const inheritedMarker = !outer && copy.componentId && detached.has(copy.componentId)
+      if (hasOverride(copy) && !inheritedMarker) continue
       const description = kind === TEXT_KEY ? { text: value } : { decorative: true }
       graph.applyImportedStateDuring(() => graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, description) }))
     }

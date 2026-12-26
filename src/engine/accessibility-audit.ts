@@ -8,6 +8,7 @@ import { intersectVisualBounds, transformedRectBounds, unionVisualBounds, type V
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { isVisibleMask, maskRuns } from '@open-pencil/scene-graph/masks'
 import { clipsChildren, CLIPPING_TYPES } from '@open-pencil/scene-graph/node-defaults'
+import { paintShows } from '@open-pencil/scene-graph/paints'
 import { styleRunPieces } from '@open-pencil/scene-graph/text'
 import { altTextData, getAltText, type Description } from './alt-text.ts'
 import { seenFills } from './easy.ts'
@@ -27,6 +28,12 @@ export function setAltText(editor: Editor, nodeId: string, description: Descript
 }
 
 type Color = Fill['color']
+
+function canPaint(node: SceneNode) {
+  // Text runs and vector regions can have their own paints.
+  if (node.childIds.length || node.effects.length || node.styleRuns.length || node.vectorNetwork) return true
+  return node.fills.some(paintShows) || node.strokes.some(paintShows)
+}
 
 function painted(fills: Fill[], color?: Color) {
   let opaque = false
@@ -154,10 +161,7 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
     const children = paintOrder(node).map(id => graph.getNode(id)!)
     if (box && fills.length && (node.type !== 'TEXT' || painted(fills).varied)) {
       const normal = rectangle && ['NORMAL', 'PASS_THROUGH'].includes(node.blendMode)
-      // An empty frame leaves its parent's foreground colour unchanged.
-      const obstructions = children.filter(child => child.visible && child.opacity && !child.isMask &&
-        (child.type !== 'FRAME' || child.childIds.length || child.strokes.length ||
-          child.effects.length || seenFills(graph, child).length))
+      const obstructions = children.filter(child => child.visible && child.opacity && !child.isMask && canPaint(child))
       const unobstructed = (area: VisualBounds) => !obstructions.some(child => intersectVisualBounds(area, layerBounds(child)))
       if (normal && painted(fills).opaque) {
         if (!groupStart) start = layers.length
@@ -171,7 +175,8 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
     for (const run of maskRuns(children, isVisibleMask)) {
       for (; next < run.start; next++) visit(children[next], clip, start, groupStart)
       next = run.end
-      const masks = children.slice(run.start, run.maskedStart).filter(mask => mask.maskType !== 'ALPHA' || mask.opacity > 0)
+      const masks = children.slice(run.start, run.maskedStart).filter(mask =>
+        mask.maskType !== 'ALPHA' || (mask.opacity > 0 && canPaint(mask)))
       if (!masks.length) continue
       const bounds = masks.reduce<VisualBounds | null>((area, mask) => unionVisualBounds(area, layerBounds(mask)), null)!
       const box = clip ? intersectVisualBounds(clip.box, bounds) : bounds
