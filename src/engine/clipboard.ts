@@ -6,7 +6,7 @@ import { layoutAuthoredNodes } from '@open-pencil/core/layout'
 import { fontManager, prepareGraphFonts } from '@open-pencil/core/text'
 import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { classifyOpenFile } from '../open-formats.ts'
-import { keepInstanceAltText } from './alt-text.ts'
+import { keepInstanceAltText, restoreInstanceAltText } from './alt-text.ts'
 import { addArrivals, addOnTop, destination, placeAt, putOnTop, readPicture, skipLocked, startingSize, startingStyle, viewportCentre, type Arrival } from './easy.ts'
 
 type Point = { x: number; y: number }
@@ -70,6 +70,7 @@ export function createLayerClipboard(editor: Editor) {
     const added = [...state.selectedIds]
     const { parentId, layoutPositioning } = placeAt(editor, point, new Set(added))
     editor.recordEdit({ label: joinStep.label, selection: 'restore', joinStep }, () => {
+      restoreInstanceAltText(graph)
       for (const id of added) {
         if (parentId !== state.currentPageId) graph.reparentNode(id, parentId)
         graph.updateNode(id, { layoutPositioning })

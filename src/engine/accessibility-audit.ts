@@ -154,10 +154,12 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
     const children = paintOrder(node).map(id => graph.getNode(id)!)
     if (box && fills.length && (node.type !== 'TEXT' || painted(fills).varied)) {
       const normal = rectangle && ['NORMAL', 'PASS_THROUGH'].includes(node.blendMode)
-      // Children elsewhere leave the frame's foreground colour known over this text.
-      const unobstructed = (area: VisualBounds) => !children.some(child =>
-        child.visible && child.opacity && !child.isMask && intersectVisualBounds(area, layerBounds(child)))
-      if (normal && (!groupStart || !children.length) && painted(fills).opaque) {
+      // An empty frame leaves its parent's foreground colour unchanged.
+      const obstructions = children.filter(child => child.visible && child.opacity && !child.isMask &&
+        (child.type !== 'FRAME' || child.childIds.length || child.strokes.length ||
+          child.effects.length || seenFills(graph, child).length))
+      const unobstructed = (area: VisualBounds) => !obstructions.some(child => intersectVisualBounds(area, layerBounds(child)))
+      if (normal && painted(fills).opaque) {
         if (!groupStart) start = layers.length
         for (const issues of [pictures, texts]) {
           for (const area of issues.keys()) if (area.position >= groupStart && rectangle.covers(area)) issues.delete(area)
@@ -169,7 +171,8 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
     for (const run of maskRuns(children, isVisibleMask)) {
       for (; next < run.start; next++) visit(children[next], clip, start, groupStart)
       next = run.end
-      const masks = children.slice(run.start, run.maskedStart)
+      const masks = children.slice(run.start, run.maskedStart).filter(mask => mask.maskType !== 'ALPHA' || mask.opacity > 0)
+      if (!masks.length) continue
       const bounds = masks.reduce<VisualBounds | null>((area, mask) => unionVisualBounds(area, layerBounds(mask)), null)!
       const box = clip ? intersectVisualBounds(clip.box, bounds) : bounds
       if (!box) continue

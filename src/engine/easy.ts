@@ -9,7 +9,7 @@ import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
-import { findCopy, findInstanceAncestor } from '@open-pencil/scene-graph/instances'
+import { findCopy, findInstanceAncestor, hasInstanceOverride as hasLayerOverride } from '@open-pencil/scene-graph/instances'
 import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
@@ -482,7 +482,7 @@ export function easySelection(editor: Editor, id: string) {
       if (!component) return
       for (const instance of graph.getInstances(component.id)) {
         const copy = component === node ? instance : findCopy(graph, instance, node.id)
-        if (copy && !hasInstanceOverride(graph, copy.id, 'fills')) {
+        if (copy && !hasLayerOverride(graph, copy.id, 'fills')) {
           graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, {}) })
         }
       }

@@ -1,16 +1,20 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { imagePaintHashes } from '@open-pencil/scene-graph/images'
-import { copySources, findInstanceAncestor, resolveCopyPath } from '@open-pencil/scene-graph/instances'
+import { copySources, findCopy, findInstanceAncestor, instanceMainComponent } from '@open-pencil/scene-graph/instances'
 import { DESIGN_PLUGIN_ID } from './templates.ts'
 
 export const ALT_TEXT_MAX_LENGTH = 250
 const TEXT_KEY = 'alt-text'
 const DECORATIVE_KEY = 'alt-decorative'
 const OVERRIDE_KEY = 'alt-override'
+const SOURCE_KEY = 'alt-source'
+
+function read(node: SceneNode, key: string) {
+  return node.pluginData.find(entry => entry.pluginId === DESIGN_PLUGIN_ID && entry.key === key)?.value
+}
 
 export function getAltText(node: SceneNode) {
-  const read = (key: string) => node.pluginData.find(entry => entry.pluginId === DESIGN_PLUGIN_ID && entry.key === key)?.value
-  return { text: read(TEXT_KEY)?.trim() ?? '', decorative: read(DECORATIVE_KEY) === '1' }
+  return { text: read(node, TEXT_KEY)?.trim() ?? '', decorative: read(node, DECORATIVE_KEY) === '1' }
 }
 
 export type Description = { text?: string; decorative?: boolean }
@@ -29,15 +33,24 @@ export function altTextData(graph: SceneGraph, node: SceneNode, description: Des
 }
 
 function hasOverride(node: SceneNode) {
-  return node.pluginData.some(entry => entry.pluginId === DESIGN_PLUGIN_ID && entry.key === OVERRIDE_KEY)
+  return read(node, OVERRIDE_KEY) !== undefined
 }
 
 function isStoredOverride({ pluginId, key }: SceneNode['pluginData'][number]) {
   return pluginId === DESIGN_PLUGIN_ID && (key.startsWith(TEXT_KEY + '/') || key.startsWith(DECORATIVE_KEY + '/'))
 }
 
-// A .fig rebuilds instance children from their component. Only the outer instance has
-// its own plugin data in the file, and only the source layer IDs survive reopening.
+// Paste and .fig export can each renumber the layers. Keep a path segment on the
+// component layer itself so it travels with the source even through both changes.
+function markSource(graph: SceneGraph, source: SceneNode) {
+  const value = crypto.randomUUID()
+  const pluginData = source.pluginData.filter(entry => entry.pluginId !== DESIGN_PLUGIN_ID || entry.key !== SOURCE_KEY)
+  pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: SOURCE_KEY, value })
+  graph.updateNode(source.id, { pluginData })
+  return value
+}
+
+// A .fig rebuilds instance children from their component. Only the outer instance has its own plugin data.
 function overrideEntry(graph: SceneGraph, node: SceneNode) {
   const path: string[] = []
   let layer = node
@@ -47,7 +60,7 @@ function overrideEntry(graph: SceneGraph, node: SceneNode) {
     const source = Array.from(copySources(graph, layer), id => graph.getNode(id)).find(candidate =>
       candidate?.type === layer.type && candidate.parentId && !findInstanceAncestor(graph, candidate.parentId))
     if (!source) return
-    path.unshift(source.id)
+    path.unshift(read(source, SOURCE_KEY) ?? markSource(graph, source))
     layer = owner
   }
   if (!path.length) return
@@ -56,9 +69,14 @@ function overrideEntry(graph: SceneGraph, node: SceneNode) {
   return { pluginId: DESIGN_PLUGIN_ID, key: (decorative ? DECORATIVE_KEY : TEXT_KEY) + suffix, value: decorative ? '1' : text }
 }
 
-// Rebuild paths from the surviving copies. A paste assigns new source IDs and a deletion leaves no copy.
+// Rebuild paths from the surviving copies. A deletion leaves no copy.
 export function keepInstanceAltText(graph: SceneGraph) {
-  restoreInstanceAltText(graph)
+  const { detached, duplicates } = restoreInstanceAltText(graph)
+  // Detach changes an instance into a frame in place, leaving its old paths behind.
+  for (const node of detached) {
+    graph.updateNode(node.id, { pluginData: node.pluginData.filter(entry => !isStoredOverride(entry)) })
+  }
+  for (const source of duplicates) markSource(graph, source)
   for (const ids of graph.instanceIndex.values()) for (const id of ids) {
     const instance = graph.getNode(id)!
     if (instance.parentId && findInstanceAncestor(graph, instance.parentId)) continue
@@ -76,17 +94,52 @@ export function keepInstanceAltText(graph: SceneGraph) {
   }
 }
 
+function indexSources(graph: SceneGraph) {
+  const sources = new Map<string, Map<string, string>>()
+  const detached: SceneNode[] = []
+  const duplicates: SceneNode[] = []
+  for (const node of graph.nodes.values()) {
+    if (!node.pluginData.length) continue
+    if (node.type !== 'INSTANCE' && node.pluginData.some(isStoredOverride)) detached.push(node)
+    const key = read(node, SOURCE_KEY)
+    if (!key || !node.parentId) continue
+    const owner = graph.closest(node.parentId, layer => layer.type === 'COMPONENT' || layer.type === 'INSTANCE')
+    if (owner?.type !== 'COMPONENT') continue
+    // Two pasted components can share marks. Two layers within one component cannot.
+    const ids = sources.get(owner.id) ?? new Map<string, string>()
+    if (ids.has(key)) duplicates.push(node)
+    else ids.set(key, node.id)
+    sources.set(owner.id, ids)
+  }
+
+  function resolve(instance: SceneNode, path: string[]) {
+    let copy: SceneNode | undefined = instance
+    for (const key of path) {
+      const component = instanceMainComponent(graph, copy)
+      // Earlier files store the component layer ID directly.
+      const id = component && sources.get(component.id)?.get(key)
+      copy = findCopy(graph, copy, id ?? key)
+      if (!copy) return
+    }
+    return copy
+  }
+  return { resolve, detached, duplicates }
+}
+
 // Pages after the first load on demand. Returning to a page must leave edits alone.
 const restored = new WeakSet<SceneNode>()
 export function restoreInstanceAltText(graph: SceneGraph) {
-  let orphaned = false
-  for (const ids of graph.instanceIndex.values()) for (const id of ids) {
-    const instance = graph.getNode(id)!
-    if (restored.has(instance)) continue
+  const { resolve, detached, duplicates } = indexSources(graph)
+  let orphaned = detached.length > 0
+  function restore(instance: SceneNode) {
+    if (restored.has(instance)) return
     restored.add(instance)
+    // An explicit outer edit takes precedence over marks inherited from a nested instance.
+    const outer = instance.parentId && findInstanceAncestor(graph, instance.parentId)
+    if (outer) restore(outer)
     for (const { key, value } of instance.pluginData.filter(isStoredOverride)) {
       const [kind, ...path] = key.split('/')
-      const copy = resolveCopyPath(graph, instance, path)
+      const copy = resolve(instance, path)
       if (!copy) { orphaned = true; continue }
       if (hasOverride(copy)) continue
       const description = kind === TEXT_KEY ? { text: value } : { decorative: true }
@@ -102,5 +155,6 @@ export function restoreInstanceAltText(graph: SceneGraph) {
       }
     }
   }
-  return { orphaned }
+  for (const ids of graph.instanceIndex.values()) for (const id of ids) restore(graph.getNode(id)!)
+  return { orphaned, detached, duplicates }
 }
