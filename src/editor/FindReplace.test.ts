@@ -9,7 +9,7 @@ const engine = vi.hoisted(() => ({
 }))
 vi.mock('../engine/index.ts', () => engine)
 
-const first: TextMatch = { pageId: 'front', nodeId: '1', nodeName: 'Title', start: 0, end: 3, locked: false }
+const first: TextMatch = { pageId: 'front', nodeId: '1', nodeName: 'Title', text: 'cat', start: 0, end: 3, locked: false }
 const second = { ...first, nodeId: '2' }
 const locked = { ...first, nodeId: '3', locked: true }
 

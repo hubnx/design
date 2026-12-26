@@ -15,6 +15,7 @@ export interface TextMatch {
   nodeId: string
   ownerId?: string
   nodeName: string
+  text: string
   start: number
   end: number
   locked: boolean
@@ -38,7 +39,7 @@ export function findTextMatches(graph: SceneGraph, query: string, options: FindO
       // Selecting a generated label selects its shape, while edits still target the text child.
       const ownerId = generatedFrameOwner(graph, node)?.id
       for (const match of node.text.matchAll(search)) {
-        matches.push({ pageId, nodeId: node.id, ownerId, nodeName: node.name, locked,
+        matches.push({ pageId, nodeId: node.id, ownerId, nodeName: node.name, text: node.text, locked,
           start: match.index, end: match.index + match[0].length })
       }
     }
@@ -63,7 +64,34 @@ export async function focusTextMatch(editor: Editor, match?: TextMatch) {
   editor.zoomToSelection()
 }
 
-const textFields = ['text', 'styleRuns', bindingOverrideField('text')]
+const textFields = ['text', bindingOverrideField('text')]
+
+function inheritsText(graph: SceneGraph, node: SceneNode, ranges: readonly TextMatch[]) {
+  if (node.text !== ranges[0]!.text) return false
+  if (textFields.some(field => hasInstanceOverride(graph, node.id, field))) return false
+  const property = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')
+  return !property || !graph.closest(node.id, layer => layer.type === 'INSTANCE' &&
+    property.propertyId in layer.componentPropertyAssignments)
+}
+
+function automaticallyNamedFrame(graph: SceneGraph, node: SceneNode) {
+  const frame = generatedFrameOwner(graph, node)
+  if (!frame?.autoRename || !generatedFrameKind(frame)?.namedByText) return
+  if (generatedFrameText(graph, frame)?.id === node.id) return frame
+}
+
+function replacementChanges(node: SceneNode, ranges: readonly TextMatch[], replacement: string) {
+  let { text, styleRuns } = node
+  // Work backwards without reversing the ranges shared with linked copies.
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    const { start, end } = ranges[i]!
+    const style = getStyleAt(styleRuns, start)
+    const remaining = adjustRunsForDelete(styleRuns, start, end - start)
+    styleRuns = insertRunsWithStyle(remaining, start, replacement.length, style)
+    text = text.slice(0, start) + replacement + text.slice(end)
+  }
+  return { text, styleRuns }
+}
 
 // Without outlines the editor's text update discards the imported path and its baked glyphs.
 function cannotReflow(node: SceneNode) {
@@ -73,12 +101,12 @@ function cannotReflow(node: SceneNode) {
 
 // A shared default can change more sources than the search targeted. Identify all their
 // copies before editing, but wait to write the property until every range has been replaced.
-function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, TextMatch[]>, componentText: Set<string>) {
+function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, TextMatch[]>, componentRanges: Map<string, TextMatch[]>) {
   const { graph } = editor
   const handled = new Set<string>()
   const updates: (() => void)[] = []
   const protectedLabel = (id: string) => !targets.has(id) && (isLocked(editor, id) || cannotReflow(graph.getNode(id)!))
-  for (const id of targets.keys()) {
+  for (const [id, ranges] of targets) {
     if (handled.has(id)) continue
     const node = graph.getNode(id)!
     const property = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')
@@ -95,7 +123,7 @@ function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, Text
           if (targets.has(source)) editor.bindComponentProperty(source, 'TEXT', null)
         }
       } else {
-        for (const source of sources) componentText.add(source)
+        for (const source of sources) componentRanges.set(source, ranges)
         updates.push(() => editor.setComponentPropertyDefault(owner.id, propertyId, node.text))
       }
       continue
@@ -123,22 +151,54 @@ function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, Text
   return updates
 }
 
+function updateComponentCopies(editor: Editor, targets: ReadonlyMap<string, TextMatch[]>,
+  componentRanges: ReadonlyMap<string, TextMatch[]>, replacement: string) {
+  const { graph } = editor
+  for (const node of graph.nodes.values()) {
+    if (node.type !== 'TEXT' || targets.has(node.id)) continue
+    const locked = isLocked(editor, node.id)
+    const styled = node.styleRuns.length > 0 && hasInstanceOverride(graph, node.id, 'styleRuns')
+    if (!locked && !node.textPathData && !styled) continue
+    const source = copySources(graph, node).values().find(id => componentRanges.has(id))
+    if (!source) continue
+    if (locked || cannotReflow(node)) {
+      recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
+      const frame = automaticallyNamedFrame(graph, node)
+      if (frame) recordInstanceOverride(graph, frame.id, ['name'])
+      // Claim just the inherited text binding so other fields still follow the component.
+      if (node.boundVariables.text) graph.bindVariable(node.id, 'text', node.boundVariables.text)
+      continue
+    }
+    // The copy owns its character styles. Move them with the text without recording a text override.
+    const ranges = componentRanges.get(source)!
+    if (styled && inheritsText(graph, node, ranges)) {
+      editor.updateTextEditNode(node.id, replacementChanges(node, ranges, replacement))
+    }
+  }
+}
+
 export function replaceTextMatches(editor: Editor, matches: TextMatch[], replacement: string, label: string) {
   editor.commitTextEdit()
+  editor.flushComponentSync()
   let skippedLocked = 0
   const skippedPaths = new Set<string>()
   let replaced = 0
   const { graph } = editor
   const targets = Map.groupBy(matches, match => match.nodeId)
-  const componentText = new Set<string>()
+  const componentRanges = new Map<string, TextMatch[]>()
   for (const [id, ranges] of targets) {
+    // Committing a shared property can change other labels after Find measured them.
+    const node = graph.getNode(id)
+    if (!node || node.text !== ranges[0]!.text) {
+      targets.delete(id)
+      continue
+    }
     if (ranges[0]!.locked || isLocked(editor, id)) {
       skippedLocked += ranges.length
       targets.delete(id)
       continue
     }
     // A case-insensitive match may already have the requested spelling and its own binding.
-    const node = graph.getNode(id)!
     const changes = ranges.filter(({ start, end }) => node.text.slice(start, end) !== replacement)
     if (!changes.length) {
       targets.delete(id)
@@ -151,45 +211,26 @@ export function replaceTextMatches(editor: Editor, matches: TextMatch[], replace
     }
     replaced += changes.length
     targets.set(id, changes)
-    if (graph.closest(id, layer => layer.type === 'COMPONENT')) componentText.add(id)
+    if (graph.closest(id, layer => layer.type === 'COMPONENT')) componentRanges.set(id, changes)
   }
   // Component edits reach copies even outside the search scope. Keep their overrides in the same undo step.
-  if (componentText.size) populateAllFigPages(graph)
+  if (componentRanges.size) populateAllFigPages(graph)
   editor.recordEdit({ label, selection: 'restore' }, () => {
-    // Writing to a linked copy would detach it from future edits to its component.
+    // Direct edits claim the text as an override. Let linked copies inherit it instead.
     for (const id of targets.keys()) {
       const node = graph.getNode(id)!
-      if (!node.componentId || !componentText.has(node.componentId)) continue
-      if (node.text !== graph.getNode(node.componentId)?.text || textFields.some(field => hasInstanceOverride(graph, id, field))) continue
-      targets.delete(id)
+      const ranges = node.componentId && componentRanges.get(node.componentId)
+      if (ranges && inheritsText(graph, node, ranges)) targets.delete(id)
     }
-    const updates = prepareTextProperties(editor, targets, componentText)
-    if (componentText.size) {
-      for (const node of graph.nodes.values()) {
-        if (node.type !== 'TEXT' || targets.has(node.id)) continue
-        const locked = isLocked(editor, node.id)
-        if (!locked && !node.textPathData) continue
-        if (copySources(graph, node).isDisjointFrom(componentText)) continue
-        if (!locked && !cannotReflow(node)) continue
-        recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
-        // Claim just the inherited text binding so other fields still follow the component.
-        if (node.boundVariables.text) graph.bindVariable(node.id, 'text', node.boundVariables.text)
-      }
-    }
+    const updates = prepareTextProperties(editor, targets, componentRanges)
+    if (componentRanges.size) updateComponentCopies(editor, targets, componentRanges, replacement)
     for (const [id, ranges] of targets) {
       const node = graph.getNode(id)!
-      let { text, styleRuns } = node
-      // Search returns ranges in reading order. Work backwards to preserve earlier offsets.
-      for (const { start, end } of ranges.reverse()) {
-        const style = getStyleAt(styleRuns, start)
-        const remaining = adjustRunsForDelete(styleRuns, start, end - start)
-        styleRuns = insertRunsWithStyle(remaining, start, replacement.length, style)
-        text = text.slice(0, start) + replacement + text.slice(end)
-      }
+      const { text, styleRuns } = replacementChanges(node, ranges, replacement)
       editor.unbindVariable(id, 'text')
       editor.updateNodeWithUndo(id, { text, styleRuns }, label)
-      const frame = generatedFrameOwner(graph, node)
-      if (frame?.autoRename && generatedFrameKind(frame)?.namedByText && generatedFrameText(graph, frame)?.id === id) {
+      const frame = automaticallyNamedFrame(graph, node)
+      if (frame) {
         editor.updateNodeWithUndo(frame.id, { name: text.trim() ? text : defaultNodeName(frame.type) }, label)
       }
     }

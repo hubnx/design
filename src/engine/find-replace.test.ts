@@ -1,4 +1,5 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { enableTyping } from '../../tests/helpers/enable-typing.ts'
 import { createDesignEditor, findTextMatches, focusTextMatch, openFigBytes, replaceTextMatches, serializeDocument } from './index.ts'
 
 function createEditor() {
@@ -17,7 +18,7 @@ test('search visits text in page, tree and character order and can stay on one p
   const back = graph.createNode('TEXT', second.id, { text: 'cat' })
   const matches = findTextMatches(graph, 'cat')
   expect(matches.map(match => match.nodeId)).toEqual([nested.id, nested.id, last.id, back.id])
-  expect(matches[0]).toEqual({ pageId, nodeId: nested.id, nodeName: 'Title', start: 2, end: 5, locked: false })
+  expect(matches[0]).toEqual({ pageId, nodeId: nested.id, nodeName: 'Title', text: '🐈cat cat', start: 2, end: 5, locked: false })
   expect(findTextMatches(graph, 'cat', { pageId: second.id })).toEqual(matches.slice(3))
   expect(findTextMatches(graph, '')).toEqual([])
 })
@@ -134,6 +135,28 @@ function sharedLabels(text: string) {
   editor.bindComponentProperty(second.id, 'TEXT', property)
   return { editor, graph, state, component, first, second, property }
 }
+
+test('Replace all discards stale matches when committing typing changes a shared default', async () => {
+  const { editor, graph, state, component, first, second } = sharedLabels('cat')
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  enableTyping(editor)
+  editor.startTextEditing(first.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('hello', first)
+  editor.updateTextEditNode(first.id, { text: editor.textEditor!.state!.text })
+  const matches = findTextMatches(graph, 'cat')
+  expect(matches.map(match => match.nodeId)).toEqual([second.id, ...instance.childIds])
+
+  const result = replaceTextMatches(editor, matches, 'dog', 'Replace all')
+  expect([first.text, second.text]).toEqual(['hello', 'hello'])
+  expect(result.replaced).toBe(0)
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  expect(findTextMatches(reopened.graph, 'hello')).toHaveLength(4)
+  editor.undoAction()
+  editor.flushComponentSync()
+  expect(findTextMatches(graph, 'cat')).toHaveLength(4)
+})
 
 test('Replace protects every label of a locked instance when one match changes a shared default', async () => {
   const { editor, graph, state, component, first, second } = sharedLabels('cat')
@@ -280,6 +303,33 @@ test('Replace renames shapes that follow their label and Undo restores both toge
   expect(graph.getChildren(automatic)[0]?.text).toBe('cat')
 })
 
+test('Replace keeps the automatic shape name with its protected label in a locked instance', async () => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const shape = editor.createShape('SHAPE_WITH_TEXT', 0, 0, 100, 100)
+  graph.reparentNode(shape, component.id)
+  graph.updateNode(shape, { name: 'cat' })
+  graph.updateNode(graph.getChildren(shape)[0]!.id, { text: 'cat' })
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  graph.updateNode(instance.id, { locked: true })
+  const copy = graph.getChildren(instance.id)[0]!
+  await Promise.resolve()
+  editor.undo.clear()
+
+  replaceTextMatches(editor, findTextMatches(graph, 'cat').slice(0, 1), 'dog', 'Replace')
+  await Promise.resolve()
+  expect(graph.getNode(shape)?.name).toBe('dog')
+  expect(graph.getChildren(copy.id)[0]?.text).toBe('cat')
+  expect(copy.name).toBe('cat')
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const locked = reopened.graph.getChildren(reopened.state.currentPageId)[1]!
+  expect(reopened.graph.getChildren(locked.id)[0]?.name).toBe('cat')
+  editor.undoAction()
+  expect(graph.getNode(instance.id)?.instanceOverrides.descendants.size).toBe(0)
+})
+
 test.each(['Replace', 'Replace all'])('%s protects locked copies when a main component synchronizes', async label => {
   const editor = createEditor()
   const { graph, state } = editor
@@ -328,6 +378,43 @@ test('Replace all preserves a locked copy’s inherited text binding when its so
   expect(copy).toMatchObject({ text: 'cat', boundVariables: { text: word.id } })
   editor.undoAction()
   expect(graph.getNode(instance.id)?.instanceOverrides.descendants.size).toBe(0)
+})
+
+test.each(['Replace', 'Replace all'])('%s keeps instance formatting on the same word without overriding the text', async action => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const source = graph.createNode('TEXT', component.id, { text: 'cat sale' })
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  const copy = graph.getChildren(instance.id)[0]!
+  const boldSale = (start: number) => [{ start, length: 4, style: { fontWeight: 700 } }]
+  editor.updateNodeWithUndo(copy.id, { styleRuns: boldSale(4) })
+  await Promise.resolve()
+  editor.undo.clear()
+
+  const matches = findTextMatches(graph, 'cat')
+  const targets = action === 'Replace' ? matches.slice(0, 1) : matches
+  expect(replaceTextMatches(editor, targets, 'kitten', action).replaced).toBe(targets.length)
+  await Promise.resolve()
+  expect(source.styleRuns).toEqual([])
+  expect(copy).toMatchObject({ text: 'kitten sale', styleRuns: boldSale(7) })
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const saved = reopened.graph.getChildren(reopened.state.currentPageId)[1]!
+  expect(reopened.graph.getChildren(saved.id)[0]).toMatchObject({ text: 'kitten sale', styleRuns: boldSale(7) })
+  editor.updateNodeWithUndo(source.id, { text: 'puppies sale' })
+  await Promise.resolve()
+  expect(copy.text).toBe('puppies sale')
+  editor.undoAction()
+  editor.undoAction()
+  await Promise.resolve()
+  expect(graph.getNode(copy.id)).toMatchObject({ text: 'cat sale', styleRuns: boldSale(4) })
+  expect(editor.undo.canUndo).toBe(false)
+  editor.redoAction()
+  await Promise.resolve()
+  editor.updateNodeWithUndo(source.id, { text: 'puppies sale' })
+  await Promise.resolve()
+  expect(graph.getNode(copy.id)?.text).toBe('puppies sale')
 })
 
 test('Replace all keeps copies following the main text and styles and replaces existing overrides separately', async () => {

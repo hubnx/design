@@ -33,8 +33,7 @@ const matches = computed(() => search.value ?? [])
 const current = computed(() => matches.value[index.value])
 const preview = computed(() => {
   if (!current.value) return
-  const { nodeId, start, end } = current.value
-  const text = editor.graph.getNode(nodeId)!.text
+  const { text, start, end } = current.value
   const context = 24
   return {
     before: (start > context ? '…' : '') + text.slice(Math.max(0, start - context), start),
