@@ -23,21 +23,26 @@ function enclosingInstance(graph: SceneGraph, node: SceneNode) {
   return node.parentId ? findInstanceAncestor(graph, node.parentId) : undefined
 }
 
-export function altTextData(graph: SceneGraph, node: SceneNode, description: Description) {
+export function altTextData(graph: SceneGraph, node: SceneNode, description: Description, { inherited = false } = {}) {
   const pluginData = node.pluginData.filter(({ pluginId, key }) =>
     pluginId !== DESIGN_PLUGIN_ID || (key !== TEXT_KEY && key !== DECORATIVE_KEY && key !== OVERRIDE_KEY))
   const text = description.text?.trim().slice(0, ALT_TEXT_MAX_LENGTH)
   if (text) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: TEXT_KEY, value: text })
   if (description.decorative) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: DECORATIVE_KEY, value: '1' })
-  // The clipboard carries the children too. Distinguish an explicit edit (even a clear) from a mark copied from the original.
-  if (enclosingInstance(graph, node)) {
-    pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: OVERRIDE_KEY, value: '1' })
-  }
+  if (inherited) return pluginData
+  // A clone copies the marker too. Keep the depth of the edit so a deeper copy can ignore it.
+  let depth = 0
+  for (let owner = enclosingInstance(graph, node); owner; owner = enclosingInstance(graph, owner)) depth++
+  if (depth) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: OVERRIDE_KEY, value: String(depth) })
   return pluginData
 }
 
 function hasOverride(node: SceneNode) {
   return read(node, OVERRIDE_KEY) !== undefined
+}
+
+export function samePictures(source: SceneNode, copy: SceneNode) {
+  return imagePaintHashes(source.fills).join() === imagePaintHashes(copy.fills).join()
 }
 
 function isStoredOverride({ pluginId, key }: SceneNode['pluginData'][number]) {
@@ -54,9 +59,10 @@ function markSource(graph: SceneGraph, source: SceneNode) {
   return value
 }
 
-// A .fig rebuilds instance children from their component. Only the outer instance has its own plugin data.
-function overrideEntry(graph: SceneGraph, node: SceneNode) {
-  const path: string[] = []
+// After import a deep copy can point straight at the innermost component layer.
+// Each enclosing instance identifies which occurrence of that layer to follow.
+export function picturePath(graph: SceneGraph, node: SceneNode) {
+  const path: SceneNode[] = []
   let layer = node
   while (layer.parentId) {
     const owner = enclosingInstance(graph, layer)
@@ -64,11 +70,18 @@ function overrideEntry(graph: SceneGraph, node: SceneNode) {
     const source = Array.from(copySources(graph, layer), id => graph.getNode(id)).find(candidate =>
       candidate?.type === layer.type && candidate.parentId && !enclosingInstance(graph, candidate))
     if (!source) return
-    path.unshift(read(source, SOURCE_KEY) ?? markSource(graph, source))
+    path.unshift(source)
     layer = owner
   }
-  if (!path.length) return
-  const suffix = '/' + path.join('/')
+  return [layer, ...path]
+}
+
+// A .fig rebuilds instance children from their component. Only the outer instance has its own plugin data.
+function overrideEntry(graph: SceneGraph, node: SceneNode) {
+  const path = picturePath(graph, node)?.slice(1)
+  // Detaching an enclosing instance can shorten the path of an explicit edit.
+  if (!path?.length || Number(read(node, OVERRIDE_KEY)) < path.length) return
+  const suffix = '/' + path.map(source => read(source, SOURCE_KEY) ?? markSource(graph, source)).join('/')
   const { decorative, text } = getAltText(node)
   return { pluginId: DESIGN_PLUGIN_ID, key: (decorative ? DECORATIVE_KEY : TEXT_KEY) + suffix, value: decorative ? '1' : text }
 }
@@ -132,35 +145,47 @@ function indexSources(graph: SceneGraph) {
   return { resolve, detached, duplicates }
 }
 
-// Pages after the first load on demand. Returning to a page must leave edits alone.
-const restored = new WeakSet<SceneNode>()
+// Undo rebuilds a deleted instance with the same ID and live children but possibly stale autosave paths.
+// Only imported instances have paths to read, once per ID as pages load.
+const restoredImports = new WeakMap<SceneGraph, Set<string>>()
+const restoredClones = new WeakSet<SceneNode>()
 export function restoreInstanceAltText(graph: SceneGraph) {
+  const loaded = restoredImports.get(graph) ?? new Set<string>()
+  restoredImports.set(graph, loaded)
   const { resolve, detached, duplicates } = indexSources(graph)
   let orphaned = detached.size > 0
+  const inherited = new Set<string>()
   function restore(instance: SceneNode) {
-    if (restored.has(instance)) return
-    restored.add(instance)
+    const fromFile = instance.source.orderKey !== null
+    if (fromFile) {
+      if (loaded.has(instance.id)) return
+      loaded.add(instance.id)
+    } else {
+      if (restoredClones.has(instance)) return
+      restoredClones.add(instance)
+    }
     // An explicit outer edit takes precedence over marks inherited from a nested instance.
     const outer = enclosingInstance(graph, instance)
     if (outer) restore(outer)
-    // A local clone has no saved order key. It copies the live children, so its last autosave paths can predate Undo.
-    const stored = instance.source.orderKey === null ? [] : instance.pluginData.filter(isStoredOverride)
+    const stored = fromFile ? instance.pluginData.filter(isStoredOverride) : []
     for (const { key, value } of stored) {
       const [kind, ...path] = key.split('/')
       const copy = resolve(instance, path)
       if (!copy) { orphaned = true; continue }
       // Older files can carry a detached component layer's marker onto the rebuilt child.
       const inheritedMarker = !outer && copy.componentId && detached.has(copy.componentId)
-      if (hasOverride(copy) && !inheritedMarker) continue
+      if (inherited.has(copy.id) || (hasOverride(copy) && !inheritedMarker)) continue
       const description = kind === TEXT_KEY ? { text: value } : { decorative: true }
-      graph.applyImportedStateDuring(() => graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, description) }))
+      const pluginData = altTextData(graph, copy, description, { inherited: !!outer })
+      if (outer) inherited.add(copy.id)
+      graph.applyImportedStateDuring(() => graph.updateNode(copy.id, { pluginData }))
     }
     for (const [id, fields] of instance.instanceOverrides.descendants) {
       if (!fields.has('fills')) continue
       const copy = graph.getNode(id)
-      if (!copy?.componentId || hasOverride(copy)) continue
+      if (!copy?.componentId || hasOverride(copy) || inherited.has(id)) continue
       const source = graph.getNode(copy.componentId)
-      if (source && imagePaintHashes(source.fills).join() !== imagePaintHashes(copy.fills).join()) {
+      if (source && !samePictures(source, copy)) {
         graph.applyImportedStateDuring(() => graph.updateNode(id, { pluginData: altTextData(graph, copy, {}) }))
       }
     }

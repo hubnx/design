@@ -262,6 +262,46 @@ test('replacing a component picture removes the private description of its neste
   expect(getAltText(nested(graph)).text).toBe(text)
 })
 
+test.each([
+  ['nested', 'original'], ['outer', 'original'], ['nested', 'replacement'], ['outer', 'replacement'],
+])('sharing after replacing a reopened nested picture removes the %s description of the %s', async (where, fill) => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const inner = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', inner.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const outer = graph.createNode('COMPONENT', page.id)
+  graph.createInstance(inner.id, outer.id)
+  const nested = graph.createInstance(inner.id, outer.id)!
+  const source = () => editor.graph.getChildren(nested.id)[0]!
+  if (fill === 'replacement') {
+    editor.updateNodeWithUndo(source().id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] }, 'Replace picture')
+  }
+  const instance = graph.createInstance(outer.id, page.id)!
+  const independent = graph.createInstance(outer.id, page.id)!
+  const copy = (index: number, id = instance.id) => editor.graph.getChildren(editor.graph.getChildren(id)[index]!.id)[0]!
+  const own = () => copy(1, independent.id)
+  editor.updateNodeWithUndo(own().id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 40)))] }, 'Replace picture')
+  setAltText(editor, own().id, { text: 'Pond' })
+  const text = '123 Example Street'
+  setAltText(editor, copy(0).id, { text: 'Mountain' })
+  setAltText(editor, where === 'nested' ? source().id : copy(1).id, { text })
+  await openFigBytes(editor, await serializeDocument(editor))
+  expect(getAltText(copy(1)).text).toBe(text)
+  const values = () => Array.from(editor.graph.nodes.values()).flatMap(node => node.pluginData.map(entry => entry.value))
+  expect(values()).toContain(text)
+  editor.select([source().id])
+  await easySelection(editor, source().id)!.replacePicture(file)
+  expect.soft(getAltText(copy(1)).text).toBe('')
+  await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(copy(1).fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(getAltText(copy(0)).text).toBe('Mountain')
+  expect(getAltText(own()).text).toBe('Pond')
+  expect(own().fills[0]!.imageHash).toBe(editor.storeImage(png.subarray(0, 40)))
+  expect(values()).not.toContain(text)
+  expect(getAltText(copy(1)).text).toBe('')
+})
+
 test('a detached decorative picture used in a new component lets its replacement keep a description', async () => {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())

@@ -63,7 +63,9 @@ function close() {
   opener.value!.focus()
 }
 
-function finish() {
+function finish(event?: FocusEvent) {
+  // A label can focus its checkbox before the change event.
+  if ((event?.relatedTarget as HTMLInputElement | null)?.type === 'checkbox') return
   if (editing.value?.text.trim()) removePicture(editing.value.node.id)
   editing.value = undefined
 }
@@ -74,6 +76,7 @@ function removePicture(id: string) {
 
 function describe(id: string, description: { text: string } | { decorative: true }) {
   if (props.disabled || editor.graph !== auditedGraph) return
+  if (editing.value && (editing.value.node.id !== id || 'decorative' in description)) finish()
   const key = editing.value?.key ?? crypto.randomUUID()
   const node = setAltText(editor, id, description, key)
   if (!node) return
@@ -130,7 +133,7 @@ async function show(id: string) {
               <rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
             </svg>
             <span>{{ nodeName }}</span>
-            <button class="button-secondary" :aria-label="'Show ' + nodeName" @click="show(nodeId)">Show</button>
+            <button class="button-secondary" :aria-label="'Show ' + nodeName" @mousedown.prevent @click="show(nodeId)">Show</button>
           </div>
           <label class="description">Description
             <input type="text" :aria-label="'Description for ' + nodeName" :maxlength="ALT_TEXT_MAX_LENGTH"
@@ -139,7 +142,7 @@ async function show(id: string) {
               @keydown.enter="!$event.isComposing && closeButton?.focus()" @blur="finish">
           </label>
           <div class="row">
-            <label class="check">
+            <label class="check" @mousedown.prevent>
               <input type="checkbox" :aria-label="'Decorative, ' + nodeName" @change="describe(nodeId, { decorative: true })">
               Decorative
             </label>
@@ -154,7 +157,7 @@ async function show(id: string) {
         <li v-for="{ nodeId, nodeName, ratio, required } in issues.contrast" :key="nodeId" class="row">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12Z"/></svg>
           <span>{{ nodeName }}<br>{{ displayRatio(ratio, required) }} : 1, needs {{ required }} : 1</span>
-          <button class="button-secondary" :aria-label="'Show ' + nodeName" @click="show(nodeId)">Show</button>
+          <button class="button-secondary" :aria-label="'Show ' + nodeName" @mousedown.prevent @click="show(nodeId)">Show</button>
         </li>
       </ul>
     </section>

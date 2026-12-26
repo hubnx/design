@@ -117,6 +117,31 @@ test('duplicating after undo cannot restore a private description from the last 
   for (const layer of instances) expect(layer.pluginData.map(entry => entry.value)).not.toContain(text)
 })
 
+test('undoing deletion of a saved instance cannot bring back an undone description from autosave', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const component = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', component.id, { fills: [picturePaint(editor, 1)] })
+  const { id } = graph.createInstance(component.id, page.id)!
+  await openFigBytes(editor, await serializeDocument(editor))
+  const copy = () => editor.graph.getChildren(id)[0]!
+  const text = '123 Example Street'
+  setAltText(editor, copy().id, { text })
+  await serializeDocument(editor)
+  expect(editor.graph.getNode(id)!.pluginData.map(entry => entry.value)).toContain(text)
+  editor.undoAction()
+  expect(getAltText(copy()).text).toBe('')
+  editor.select([id])
+  editor.deleteSelected()
+  expect(editor.graph.getNode(id)).toBeUndefined()
+  editor.undoAction()
+  expect(getAltText(copy()).text).toBe('')
+  const bytes = await serializeDocument(editor, true)
+  const recipient = await parseFigFile(new Uint8Array(bytes).buffer, { populate: 'all' })
+  expect(recipient.getNode(id)!.pluginData.map(entry => entry.value)).not.toContain(text)
+  expect(getAltText(copy()).text).toBe('')
+})
+
 test('an older file with a detached override marker still opens with the replacement description', async () => {
   const { editor, instance, original, copy } = differentPictures()
   setAltText(editor, original.id, { decorative: true })
@@ -196,6 +221,31 @@ test('duplicating a pasted component layer keeps both instance descriptions dist
   setAltText(target, copies[1]!.id, { text: 'A lake' })
   await openFigBytes(target, await serializeDocument(target, true))
   expect(target.graph.getChildren(picture().parentId!).map(node => getAltText(node).text)).toEqual(['A duck', 'A lake'])
+})
+
+test.each(['reopen', 'clone', 'reopen with a replaced picture'])('an outer instance follows nested descriptions after %s', async action => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const inner = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', inner.id, { fills: [picturePaint(editor, 1)] })
+  const outer = graph.createNode('COMPONENT', page.id)
+  const nested = graph.createInstance(inner.id, outer.id)!
+  const source = () => editor.graph.getChildren(nested.id)[0]!
+  if (action === 'reopen with a replaced picture') {
+    editor.updateNodeWithUndo(source().id, { fills: [picturePaint(editor, 2)] }, 'Replace picture')
+  }
+  setAltText(editor, source().id, { text: 'A duck' })
+  const instance = graph.createInstance(outer.id, page.id)!
+  const copy = () => editor.graph.getChildren(editor.graph.getChildren(instance.id)[0]!.id)[0]!
+  const reopen = async () => openFigBytes(editor, await serializeDocument(editor, true))
+  if (action !== 'clone') await reopen()
+  expect(getAltText(copy()).text).toBe('A duck')
+  for (const text of ['A lake', '']) {
+    setAltText(editor, source().id, { text })
+    await reopen()
+    expect(getAltText(copy()).text).toBe(text)
+    expect(editor.graph.getNode(instance.id)!.pluginData.map(entry => entry.value)).not.toContain('A duck')
+  }
 })
 
 test('an explicit description wins over a nested instance’s decorative mark across repeated saves', async () => {
@@ -433,6 +483,29 @@ test.each(['layer', 'fill'])('a zero-opacity alpha mask %s hides both picture an
   expect(auditDesign(graph, page.id)).toMatchObject({ pictures: [{}], contrast: [{}] })
   graph.updateNode(mask.id, opacity === 'layer' ? { opacity: 0 } : { fills: [solid(0, 0)] })
   expect(auditDesign(graph, page.id)).toEqual({ pictures: [], contrast: [] })
+})
+
+test.each(['hidden', 'unpainted'])('an alpha mask group with only %s children hides masked issues', kind => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { width: 200, fills: [solid(255)] })
+  const mask = graph.createNode('GROUP', paper.id, { isMask: true, maskType: 'ALPHA', width: 200 })
+  const child = graph.createNode('RECTANGLE', mask.id, { width: 200, fills: [solid(0)] })
+  graph.createNode('RECTANGLE', paper.id, { fills: [image] })
+  graph.createNode('TEXT', paper.id, { x: 100, text: 'Hi', fills: [solid(204)] })
+  expect(auditDesign(graph, page.id)).toMatchObject({ pictures: [{}], contrast: [{}] })
+  graph.updateNode(child.id, kind === 'hidden' ? { visible: false } : { fills: [] })
+  expect(auditDesign(graph, page.id)).toEqual({ pictures: [], contrast: [] })
+})
+
+test('a disabled effect on an empty layer leaves the overlay contrast warning visible', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hello', fills: [solid(0)] })
+  const cover = graph.createNode('FRAME', paper.id, { fills: [solid(255)], opacity: 0.75 })
+  graph.createNode('RECTANGLE', cover.id, { fills: [], effects: [
+    { type: 'LAYER_BLUR', radius: 6, visible: false, color: solid(0).color, offset: { x: 0, y: 0 }, spread: 0 },
+  ] })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
 })
 
 test('an opaque frame with a child still hides earlier siblings inside a translucent group', () => {

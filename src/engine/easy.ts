@@ -9,7 +9,7 @@ import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
-import { findCopy, findInstanceAncestor, hasInstanceOverride as hasLayerOverride } from '@open-pencil/scene-graph/instances'
+import { findInstanceAncestor, hasInstanceOverride as hasLayerOverride, resolveCopyPath } from '@open-pencil/scene-graph/instances'
 import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
@@ -19,7 +19,7 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
-import { altTextData, restoreInstanceAltText } from './alt-text.ts'
+import { altTextData, picturePath, restoreInstanceAltText, samePictures } from './alt-text.ts'
 import { pictureCovers } from './picture-cover.ts'
 
 export { localFonts } from './user-fonts.ts'
@@ -449,10 +449,18 @@ function clearFollowingDescriptions(graph: SceneGraph, original: SceneNode, comp
   const sources = new Map<SceneNode, SceneNode | undefined>([[original, component]])
   for (const [picture, owner] of sources) {
     if (!owner) continue
+    const path = owner === picture ? [] : picturePath(graph, picture)?.map(layer => layer.id)
+    if (!path) continue
+    const nestedFill = hasLayerOverride(graph, picture.id, 'fills')
     for (const instance of graph.getInstances(owner.id)) {
-      const copy = owner === picture ? instance : findCopy(graph, instance, picture.id)
-      if (!copy || sources.has(copy) || hasLayerOverride(graph, copy.id, 'fills')) continue
-      graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, {}) })
+      const copy = resolveCopyPath(graph, instance, path)
+      if (!copy || sources.has(copy)) continue
+      // Import copies a nested fill override too. Only a separate choice on the outer instance protects it.
+      if (hasLayerOverride(graph, copy.id, 'fills')) {
+        if (!nestedFill || !samePictures(picture, copy)) continue
+        if (hasInstanceOverride(instance.instanceOverrides, instance.id, copy.id, 'fills')) continue
+      }
+      graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, {}, { inherited: true }) })
       sources.set(copy, graph.closest(copy.id, layer => layer.type === 'COMPONENT'))
     }
   }
@@ -492,8 +500,8 @@ export function easySelection(editor: Editor, id: string) {
       restoreInstanceAltText(graph)
     }
     editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'keep' }, () => {
-      editor.updateNodeWithUndo(id, changes, label)
       if (component) clearFollowingDescriptions(graph, node, component)
+      editor.updateNodeWithUndo(id, changes, label)
     }))
   }
 

@@ -29,12 +29,6 @@ export function setAltText(editor: Editor, nodeId: string, description: Descript
 
 type Color = Fill['color']
 
-function canPaint(node: SceneNode) {
-  // Text runs and vector regions can have their own paints.
-  if (node.childIds.length || node.effects.length || node.styleRuns.length || node.vectorNetwork) return true
-  return node.fills.some(paintShows) || node.strokes.some(paintShows)
-}
-
 function painted(fills: Fill[], color?: Color) {
   let opaque = false
   for (const fill of fills) {
@@ -105,6 +99,16 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
 
   const layers: Layer[] = []
 
+  function paintedChild(child: SceneNode): boolean {
+    return child.visible && child.opacity > 0 && !child.isMask && canPaint(child)
+  }
+
+  function canPaint(node: SceneNode): boolean {
+    // Text runs and vector regions can have their own paints.
+    if (node.effects.some(effect => effect.visible) || node.styleRuns.length || node.vectorNetwork) return true
+    return node.fills.some(paintShows) || node.strokes.some(paintShows) || node.childIds.some(id => paintedChild(graph.getNode(id)!))
+  }
+
   function checkText(node: SceneNode, box: Area, fills: Fill[], start: number) {
     const groups: Group[] = []
     const background = paintLayers(layers, box, start, box.position, groups)
@@ -161,7 +165,7 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
     const children = paintOrder(node).map(id => graph.getNode(id)!)
     if (box && fills.length && (node.type !== 'TEXT' || painted(fills).varied)) {
       const normal = rectangle && ['NORMAL', 'PASS_THROUGH'].includes(node.blendMode)
-      const obstructions = children.filter(child => child.visible && child.opacity && !child.isMask && canPaint(child))
+      const obstructions = children.filter(paintedChild)
       const unobstructed = (area: VisualBounds) => !obstructions.some(child => intersectVisualBounds(area, layerBounds(child)))
       if (normal && painted(fills).opaque) {
         if (!groupStart) start = layers.length

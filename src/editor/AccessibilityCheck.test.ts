@@ -11,7 +11,8 @@ type Node = {
   children: Node[]
   parent?: Node
   focus: () => void
-  onBlur?: () => void
+  onBlur?: (event?: { relatedTarget: Node | null }) => void
+  onMousedown?: (event: MouseEvent) => void
   onClick?: () => Promise<void>
   onClose?: () => void
   onInput?: (event: { target: { value: string } }) => void
@@ -110,6 +111,35 @@ test('the dialog lists both issues, counts typing live and resolves a complete d
   await nextTick()
   expect(getAltText(photo).decorative).toBe(true)
   expect(content(dialog)).not.toContain('Pond')
+})
+
+test.each(['Decorative', 'Show'])('the row stays in place through a press on %s after typing', async action => {
+  const { editor, photo, heading, open, find, opener } = mount()
+  await open()
+  const field = find('input', 'Description for Pond')
+  field.focus()
+  field.onInput!({ target: { value: 'A duck' } })
+  await nextTick()
+  const checkbox = find('input', 'Decorative, Pond')
+  const target = action === 'Show' ? find('button', 'Show Caption') : checkbox.parent!
+  const press = new Event('mousedown', { cancelable: true }) as MouseEvent
+  for (let node: Node | undefined = target; node; node = node.parent) node.onMousedown?.(press)
+  if (!press.defaultPrevented) field.onBlur?.({ relatedTarget: null })
+  await nextTick()
+  expect(find('input', 'Description for Pond') === field).toBe(true)
+  if (action === 'Show') {
+    await target.onClick!()
+    expect([...editor.state.selectedIds]).toEqual([heading.id])
+  } else {
+    // Clicking the label can move focus to the checkbox before it changes.
+    field.onBlur?.({ relatedTarget: checkbox })
+    await nextTick()
+    find('input', 'Decorative, Pond').onChange!({ target: { value: 'on' } })
+    await nextTick()
+    expect(getAltText(photo)).toEqual({ text: '', decorative: true })
+    expect(content(opener)).toBe('1')
+    expect(find('input', 'Decorative, Pond')).toBeUndefined()
+  }
 })
 
 test('a failing contrast ratio never rounds up to the required ratio in the dialog', async () => {
