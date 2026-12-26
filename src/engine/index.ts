@@ -3,6 +3,7 @@
 import { reactive } from 'vue'
 import { createDefaultEditorState, createEditor, type Editor } from '@open-pencil/core'
 import { SceneGraph } from '@open-pencil/scene-graph'
+import { restoreInstanceAltText } from './alt-text.ts'
 import { restoreUserFonts } from './user-fonts.ts'
 import { bundledIcons } from './icons.ts'
 import { renderJSX } from './templates.ts'
@@ -32,6 +33,7 @@ export function createDesignEditor() {
   const page = graph.getPages()[0]
   if (!page) throw new Error('Expected an initial page')
   const editor = createEditor({ graph, state: reactive(createDefaultEditorState(page.id)), icons: bundledIcons })
+  editor.onEditorEvent('page:shown', () => restoreInstanceAltText(editor.graph))
   const render = (source: string, options: { x?: number; y?: number } = {}) => renderJSX(graph, source, { parentId: page.id, ...options })
   return { editor, graph, page, render }
 }

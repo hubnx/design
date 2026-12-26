@@ -202,6 +202,29 @@ test.each([{ text: 'The old cover' }, { decorative: true }])('replacing a pictur
   expect(missing()).toContain(picture.id)
 })
 
+test('replacing a picture clears the description saved on the instance, even with a decorative original', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const component = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png))] })
+  setAltText(editor, original.id, { decorative: true })
+  const instance = graph.createInstance(component.id, page.id)!
+  const id = instance.childIds[0]!
+  setAltText(editor, id, { text: 'Old picture' })
+  editor.select([id])
+  await easySelection(editor, id)!.replacePicture(file)
+  const saved = async () => {
+    const target = createDesignEditor().editor
+    onTestFinished(() => target.dispose())
+    await openFigBytes(target, await serializeDocument(editor))
+    return getAltText(target.graph.getChildren(instance.id)[0]!)
+  }
+  expect(await saved()).toEqual({ text: '', decorative: false })
+  editor.undoAction()
+  expect(await saved()).toEqual({ text: 'Old picture', decorative: false })
+})
+
 test('bad bytes, a decode error or a stale target store nothing and keep Redo', async () => {
   const { editor, graph, slot, text, group, select } = fixture()
   select(slot.id).setColour('#fff000')

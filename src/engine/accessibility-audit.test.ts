@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { expect, test } from 'vitest'
 import { auditDesign, createDesignEditor, DESIGN_PLUGIN_ID, getAltText, openFigBytes, serializeDocument, setAltText } from './index.ts'
 import { layOutTemplate } from './lay-out-template.ts'
@@ -36,6 +37,33 @@ test('descriptions and decorative marks round-trip in .fig and each edit undoes 
   editor.undoAction()
   expect(photo.pluginData).toEqual(other)
   expect(editor.undo.canUndo).toBe(false)
+})
+
+test.each(['first', 'second'])('a different picture in an instance keeps its description on the %s page', async which => {
+  const { editor, graph, page: first } = createDesignEditor()
+  const page = which === 'first' ? first : graph.addPage('Second')
+  const photo = (id: number) => stillFramePaint(editor.storeImage(new Uint8Array([137, 80, 78, 71, id])))
+  const component = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', component.id, { fills: [photo(1)] })
+  const instance = graph.createInstance(component.id, page.id, { x: 200 })!
+  editor.updateNodeWithUndo(instance.childIds[0]!, { fills: [photo(2)] }, 'Replace picture')
+  const reopen = async () => {
+    await openFigBytes(editor, await serializeDocument(editor))
+    if (which === 'second') await editor.switchPage(editor.graph.getPages()[1]!.id)
+    const roots = editor.graph.getChildren(editor.state.currentPageId)
+    const picture = (type: string) => editor.graph.getChildren(roots.find(node => node.type === type)!.id)[0]!
+    return { original: picture('COMPONENT'), copy: picture('INSTANCE') }
+  }
+  const { original, copy } = await reopen()
+  expect(copy.fills[0]!.imageHash).not.toBe(original.fills[0]!.imageHash)
+  setAltText(editor, original.id, { decorative: true })
+  setAltText(editor, copy.id, { text: 'A duck' })
+  const saved = await reopen()
+  expect(getAltText(saved.original)).toEqual({ text: '', decorative: true })
+  expect(getAltText(saved.copy)).toEqual({ text: 'A duck', decorative: false })
+  setAltText(editor, saved.copy.id, {})
+  editor.undoAction()
+  expect(getAltText((await reopen()).copy)).toEqual({ text: 'A duck', decorative: false })
 })
 
 test('only visible pictures on the audited page need a description or decorative mark', () => {
@@ -148,6 +176,15 @@ test('white lettering on the Bake Sale flyer is checked against the rounded crea
   expect(issue?.required).toBe(3)
 })
 
+test('the centred Pool Party date fits the yellow pill even though its text box crosses the corners', async () => {
+  useLocalFonts()
+  const { graph, root } = await layOutTemplate(readFileSync('templates/invitation-pool-party.jsx', 'utf8'))
+  const date = graph.flattenTree(root.id).find(({ node }) => node.text === 'Sat, July 17')!.node
+  graph.updateNode(date.id, { fills: [solid(255)] })
+  const issue = auditDesign(graph, root.parentId!).contrast.find(row => row.nodeId === date.id)
+  expect(issue?.ratio).toBeCloseTo(1.26, 2)
+})
+
 test('a rounded rectangle covers text inside the arc and at its square corner, but not across the arc', () => {
   const { graph, page } = createDesignEditor()
   graph.createNode('RECTANGLE', page.id, { width: 200, height: 100, independentCorners: true,
@@ -188,6 +225,36 @@ test('only a fully opaque rectangle covering both layers hides the picture and c
   expect.soft(check()).toMatchObject({ pictures: [], contrast: [{ nodeId: text.id }] })
   graph.updateNode(cover.id, { width: 200 })
   expect(check()).toEqual({ pictures: [], contrast: [] })
+})
+
+test.each(['fill', 'layer'])('white at 75% %s opacity fades black lettering on white', opacity => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hello', fills: [solid(0)] })
+  graph.createNode('RECTANGLE', paper.id, opacity === 'fill'
+    ? { fills: [solid(255, 0.75)] } : { fills: [solid(255)], opacity: 0.75 })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
+})
+
+test.each([true, false])('a cover in a translucent group hides earlier siblings only when it paints (mask %s)', isMask => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { width: 200, fills: [solid(255)] })
+  const group = graph.createNode('GROUP', paper.id, { opacity: isMask ? 1 : 0.5 })
+  const picture = graph.createNode('RECTANGLE', group.id, { fills: [image] })
+  const text = graph.createNode('TEXT', group.id, { x: 100, text: 'Hi', fills: [solid(204)] })
+  graph.createNode('RECTANGLE', group.id, { width: 200, fills: [solid(255)], isMask })
+  expect(auditDesign(graph, page.id)).toMatchObject(isMask
+    ? { pictures: [{ nodeId: picture.id }], contrast: [{ nodeId: text.id }] }
+    : { pictures: [], contrast: [] })
+})
+
+test('a round clip hides pictures outside the curve and keeps one crossing it', () => {
+  const { graph, page } = createDesignEditor()
+  const frame = graph.createNode('FRAME', page.id, { width: 100, height: 100, clipsContent: true, cornerRadius: 50 })
+  const picture = (x: number) => graph.createNode('RECTANGLE', frame.id, { x, y: x, width: 10, height: 10, fills: [image] })
+  picture(0)
+  const visible = picture(5)
+  expect(auditDesign(graph, page.id).pictures.map(row => row.nodeId)).toEqual([visible.id])
 })
 
 test('a solid can hide a picture, but a partly covered text has no single background', () => {

@@ -18,7 +18,7 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
-import { altTextData } from './alt-text.ts'
+import { altTextData, keepInstanceAltText } from './alt-text.ts'
 import { pictureCovers } from './picture-cover.ts'
 
 export { localFonts } from './user-fonts.ts'
@@ -471,7 +471,10 @@ export function easySelection(editor: Editor, id: string) {
     if (!node || !current()) return
     endTyping()
     const changes = manualChanges(node, change(node), followed)
-    editor.runTextEditStep(() => editor.updateNodeWithUndo(id, changes, label))
+    editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'keep' }, () => {
+      editor.updateNodeWithUndo(id, changes, label)
+      if (changes.pluginData) keepInstanceAltText(graph, node)
+    }))
   }
 
   // Each stretch of characters keeps its weight and slant, as near as the new family has them.

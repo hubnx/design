@@ -1,4 +1,5 @@
 import type { Editor } from '@open-pencil/core'
+import { getTextMeasurer } from '@open-pencil/core/layout'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { compositeOver, contrastRatio } from '@open-pencil/scene-graph/color'
 import { getWorldMatrix, isTranslationOnly } from '@open-pencil/scene-graph/coordinate'
@@ -7,7 +8,7 @@ import { intersectVisualBounds, transformedRectBounds, type VisualBounds } from 
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { clipsChildren, CLIPPING_TYPES } from '@open-pencil/scene-graph/node-defaults'
 import { styleRunPieces } from '@open-pencil/scene-graph/text'
-import { altTextData, getAltText, type Description } from './alt-text.ts'
+import { altTextData, getAltText, keepInstanceAltText, type Description } from './alt-text.ts'
 import { seenFills } from './easy.ts'
 
 export { ALT_TEXT_MAX_LENGTH, getAltText } from './alt-text.ts'
@@ -18,8 +19,10 @@ export function setAltText(editor: Editor, nodeId: string, description: Descript
   const pluginData = altTextData(node, description)
   const label = 'Update alt text'
   // Easy view rolls back the entire Add text batch if the layer stays empty.
-  editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'restore', coalesceKey, ownStep: true },
-    () => editor.updateNodeWithUndo(nodeId, { pluginData }, label)))
+  editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'restore', coalesceKey, ownStep: true }, () => {
+    editor.updateNodeWithUndo(nodeId, { pluginData }, label)
+    keepInstanceAltText(editor.graph, node)
+  }))
   return node
 }
 
@@ -41,8 +44,8 @@ function painted(fills: Fill[], color?: Color) {
 type PictureIssue = { nodeId: string; nodeName: string }
 type ContrastIssue = PictureIssue & { ratio: number; required: number }
 
-type Region = { box: VisualBounds; covers: (target: VisualBounds) => boolean }
-type Layer = { box: VisualBounds } | (Region & { fills: Fill[] }) | { opacity: number } | 'end'
+type Region = { box: VisualBounds; covers: (target: VisualBounds, portion?: 'any' | 'all') => boolean }
+type Layer = { box: VisualBounds } | (Region & { fills: Fill[]; leaf: boolean }) | { opacity: number } | 'end'
 
 function insideCorner(x: number, y: number, radius: number) {
   return x >= radius || y >= radius || Math.hypot(radius - x, radius - y) <= radius
@@ -51,14 +54,15 @@ function insideCorner(x: number, y: number, radius: number) {
 // Clipping can trim a rounded rectangle, but its arcs stay centred on the original bounds.
 function rectangleRegion(node: SceneNode, bounds: VisualBounds, box: VisualBounds, clip?: Region): Region {
   const radii = nodeHasRadius(node) && nodeCornerRadii(node)
-  function covers(target: VisualBounds): boolean {
+  function covers(target: VisualBounds, portion: 'any' | 'all' = 'all'): boolean {
     if (target.minX < box.minX || target.maxX > box.maxX || target.minY < box.minY || target.maxY > box.maxY) return false
-    if (clip && !clip.covers(target)) return false
+    if (clip && !clip.covers(target, portion)) return false
     if (!radii) return true
-    const left = target.minX - bounds.minX
-    const right = bounds.maxX - target.maxX
-    const top = target.minY - bounds.minY
-    const bottom = bounds.maxY - target.maxY
+    // For any visible area, test the point farthest from each cut corner.
+    const left = (portion === 'any' ? target.maxX : target.minX) - bounds.minX
+    const right = bounds.maxX - (portion === 'any' ? target.minX : target.maxX)
+    const top = (portion === 'any' ? target.maxY : target.minY) - bounds.minY
+    const bottom = bounds.maxY - (portion === 'any' ? target.minY : target.maxY)
     return insideCorner(left, top, radii[0]) && insideCorner(right, top, radii[1]) &&
       insideCorner(right, bottom, radii[2]) && insideCorner(left, bottom, radii[3])
   }
@@ -66,32 +70,39 @@ function rectangleRegion(node: SceneNode, bounds: VisualBounds, box: VisualBound
 }
 
 // A translucent group fades the finished result, including its own background.
-function backdrop(layers: Layer[], start: number, text: VisualBounds) {
-  let color: Color | undefined
-  const groups: { under?: Color; opacity: number }[] = []
-  function fade(ink: Color | undefined, { under, opacity }: typeof groups[number]) {
-    return ink && under && compositeOver(ink, under, opacity)
-  }
-  for (let i = start; i < layers.length; i++) {
+type Group = { under?: Color; opacity: number }
+function paintLayers(layers: Layer[], text: VisualBounds, start: number, end: number, groups: Group[], ink?: Color) {
+  let color = ink
+  for (let i = start; i < end; i++) {
     const layer = layers[i]!
-    if (layer === 'end') color = fade(color, groups.pop()!)
-    else if ('opacity' in layer) groups.push({ under: color, opacity: layer.opacity })
-    else {
-      if (!intersectVisualBounds(text, layer.box)) continue
-      color = 'fills' in layer && layer.covers(text) ? painted(layer.fills, color).color : undefined
+    if (layer === 'end') {
+      const { under, opacity } = groups.pop()!
+      color = color && under && compositeOver(color, under, opacity)
+    } else if ('opacity' in layer) groups.push({ under: color, opacity: layer.opacity })
+    else if ('fills' in layer && (!ink || layer.leaf) && layer.covers(text)) {
+      const paint = painted(layer.fills, color)
+      if (!ink || !paint.varied) color = paint.color
+    } else if (!ink && intersectVisualBounds(text, layer.box)) {
+      color = undefined
     }
   }
-  return { color, display: (ink: Color) => groups.reduceRight<Color | undefined>(fade, ink) }
+  return color
 }
 
+type Area = VisualBounds & { position: number }
+
 export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNode) {
-  const pictures = new Map<VisualBounds, PictureIssue>()
-  const contrast = new Map<VisualBounds, ContrastIssue>()
+  const pictures = new Map<Area, PictureIssue>()
+  const texts = new Map<Area, () => void>()
+  const contrast: ContrastIssue[] = []
 
   const layers: Layer[] = []
 
-  function checkText(node: SceneNode, box: VisualBounds, fills: Fill[], start: number) {
-    const { color: background, display } = backdrop(layers, start, box)
+  function checkText(node: SceneNode, box: Area, fills: Fill[], start: number) {
+    const groups: Group[] = []
+    const background = paintLayers(layers, box, start, box.position, groups)
+    // Later solid layers tint both the letters and the paper seen between them.
+    const display = (ink: Color) => paintLayers(layers, box, box.position, layers.length, groups.slice(), ink)
     const behind = background && display(background)
     if (!background || !behind) return
     for (const piece of styleRunPieces(node.styleRuns, node.text.length)) {
@@ -105,47 +116,54 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
       const ratio = contrastRatio(foreground, behind)
       const required = fontSize >= 24 || (fontSize >= 18.67 && fontWeight >= 700) ? 3 : 4.5
       if (ratio < required) {
-        contrast.set(box, { nodeId: node.id, nodeName: node.name, ratio, required })
+        contrast.push({ nodeId: node.id, nodeName: node.name, ratio, required })
         return
       }
     }
   }
 
-  function visit(node: SceneNode | undefined, clip?: Region, start = 0, fading = false) {
-    if (!node?.visible || !node.opacity) return
+  function visit(node: SceneNode | undefined, clip?: Region, start = 0, groupStart = 0) {
+    if (!node?.visible || !node.opacity || node.isMask) return
     const matrix = getWorldMatrix(node, graph)
-    const bounds = transformedRectBounds(matrix, { x: 0, y: 0, width: node.width, height: node.height })
-    const box = clip ? intersectVisualBounds(clip.box, bounds) : bounds
+    const measured = node.type === 'TEXT' && node.textAlignHorizontal === 'CENTER'
+      ? getTextMeasurer()?.(node, node.width) : null
+    const width = measured?.width ?? node.width
+    const bounds = transformedRectBounds(matrix, { x: (node.width - width) / 2, y: 0, width, height: node.height })
+    const clipped = clip ? intersectVisualBounds(clip.box, bounds) : bounds
+    const box = clipped && (!clip || clip.covers(clipped, 'any')) ? { ...clipped, position: layers.length } : null
     const rectangle = box && (node.type === 'RECTANGLE' || CLIPPING_TYPES.has(node.type)) &&
       isTranslationOnly(matrix) && !nodeHasSmoothCorners(node) ? rectangleRegion(node, bounds, box, clip) : undefined
     if (clipsChildren(node)) {
       if (!box) return
-      clip = rectangle ?? { box, covers: () => false }
+      clip = rectangle ?? { box, covers: (_, portion) => portion === 'any' }
+    }
+    if (node.opacity < 1) {
+      groupStart = layers.push({ opacity: node.opacity })
+      if (box) box.position = groupStart
     }
     const fills = seenFills(graph, node)
     if (box && fills.some(fill => fill.type === 'IMAGE')) {
       const { text, decorative } = getAltText(node)
       if ((!text && !decorative) || node === editing) pictures.set(box, { nodeId: node.id, nodeName: node.name })
     }
-    if (node.opacity < 1) {
-      layers.push({ opacity: node.opacity })
-      fading = true
-    }
-    if (box && node.type === 'TEXT') checkText(node, box, fills, start)
+    if (box && node.type === 'TEXT') texts.set(box, () => checkText(node, box, fills, start))
     if (box && fills.length && (node.type !== 'TEXT' || painted(fills).varied)) {
       const normal = rectangle && ['NORMAL', 'PASS_THROUGH'].includes(node.blendMode)
-      if (normal && !fading && painted(fills).opaque) {
-        start = layers.length
-        for (const issues of [pictures, contrast]) {
-          for (const area of issues.keys()) if (rectangle.covers(area)) issues.delete(area)
+      // A container's children can paint a different foreground over its fill.
+      const leaf = !node.childIds.length
+      if (normal && (!groupStart || leaf) && painted(fills).opaque) {
+        if (!groupStart) start = layers.length
+        for (const issues of [pictures, texts]) {
+          for (const area of issues.keys()) if (area.position >= groupStart && rectangle.covers(area)) issues.delete(area)
         }
       }
-      layers.push(normal ? { ...rectangle, fills } : { box })
+      layers.push(normal ? { ...rectangle, fills, leaf } : { box })
     }
-    for (const id of paintOrder(node)) visit(graph.getNode(id), clip, start, fading)
+    for (const id of paintOrder(node)) visit(graph.getNode(id), clip, start, groupStart)
     if (node.opacity < 1) layers.push('end')
   }
 
   visit(graph.getNode(pageId))
-  return { pictures: Array.from(pictures.values()), contrast: Array.from(contrast.values()) }
+  for (const check of texts.values()) check()
+  return { pictures: Array.from(pictures.values()), contrast }
 }
