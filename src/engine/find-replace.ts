@@ -66,9 +66,12 @@ export async function focusTextMatch(editor: Editor, match?: TextMatch) {
 
 const textFields = ['text', bindingOverrideField('text')]
 
+function hasTextOverride(graph: SceneGraph, id: string) {
+  return textFields.some(field => hasInstanceOverride(graph, id, field))
+}
+
 function inheritsText(graph: SceneGraph, node: SceneNode, ranges: readonly TextMatch[]) {
-  if (node.text !== ranges[0]!.text) return false
-  if (textFields.some(field => hasInstanceOverride(graph, node.id, field))) return false
+  if (node.text !== ranges[0]!.text || hasTextOverride(graph, node.id)) return false
   const property = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')
   return !property || !graph.closest(node.id, layer => layer.type === 'INSTANCE' &&
     property.propertyId in layer.componentPropertyAssignments)
@@ -101,29 +104,43 @@ function cannotReflow(node: SceneNode) {
 
 // A shared default can change more sources than the search targeted. Identify all their
 // copies before editing, but wait to write the property until every range has been replaced.
-function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, TextMatch[]>, componentRanges: Map<string, TextMatch[]>) {
+function prepareTextProperties(editor: Editor, targets: Map<string, TextMatch[]>, componentRanges: Map<string, TextMatch[]>) {
   const { graph } = editor
   const handled = new Set<string>()
   const updates: (() => void)[] = []
-  const protectedLabel = (id: string) => !targets.has(id) && (isLocked(editor, id) || cannotReflow(graph.getNode(id)!))
+
+  // Property setters leave style runs in place. Apply the same ranges to each styled
+  // sibling's own runs, without counting it as another search hit.
+  function includeStyledSiblings(ids: string[], ranges: TextMatch[]) {
+    for (const id of ids) {
+      if (!targets.has(id) && graph.getNode(id)!.styleRuns.length) targets.set(id, ranges)
+    }
+  }
+
   for (const [id, ranges] of targets) {
     if (handled.has(id)) continue
     const node = graph.getNode(id)!
     const property = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')
     if (!property) continue
     const { propertyId } = property
+    const needsSeparateEdit = (otherId: string) => {
+      const other = graph.getNode(otherId)!
+      if (other.text !== node.text) return true
+      return !targets.has(otherId) && (isLocked(editor, otherId) || cannotReflow(other))
+    }
     const context = editor.getComponentPropertyAuthoring(id)
     if (context) {
       const owner = context.owners.find(layer => layer.componentPropertyDefinitions.some(def => def.id === propertyId))
       if (!owner) continue
       const sources = editor.getComponentPropertyBindings(owner.id, propertyId).map(binding => binding.nodeId)
       for (const source of sources) handled.add(source)
-      if (sources.some(protectedLabel)) {
+      if (sources.some(needsSeparateEdit)) {
         for (const source of sources) {
           if (targets.has(source)) editor.bindComponentProperty(source, 'TEXT', null)
         }
       } else {
         for (const source of sources) componentRanges.set(source, ranges)
+        includeStyledSiblings(sources, ranges)
         updates.push(() => editor.setComponentPropertyDefault(owner.id, propertyId, node.text))
       }
       continue
@@ -133,15 +150,20 @@ function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, Text
     if (!instance) continue
     const copies = findComponentPropertyTargets(graph, instance, propertyId).map(copy => copy.node.id)
     for (const copy of copies) handled.add(copy)
-    if (!copies.some(protectedLabel)) {
+    // Easy edits are per-label overrides unless an assignment already drives the group.
+    // An assignment itself records a text override on every label.
+    const assigned = propertyId in instance.componentPropertyAssignments
+    if (!assigned && copies.some(copy => hasTextOverride(graph, copy))) continue
+    if (!copies.some(needsSeparateEdit)) {
+      includeStyledSiblings(copies, ranges)
       updates.push(() => {
         if (instance.componentPropertyAssignments[propertyId] !== node.text) {
           editor.setInstanceComponentProperty(instance.id, propertyId, node.text)
         }
       })
-    } else if (propertyId in instance.componentPropertyAssignments) {
+    } else if (assigned) {
       // An assignment wins over individual text overrides on reopen. Keep its current
-      // values as per-label overrides instead, so the locked sibling keeps its text.
+      // values as per-label overrides instead, so untouched siblings keep their text.
       for (const copy of copies) recordInstanceOverride(graph, copy, ['text'])
       const assignments = { ...instance.componentPropertyAssignments }
       delete assignments[propertyId]

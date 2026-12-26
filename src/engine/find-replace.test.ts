@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { enableTyping } from '../../tests/helpers/enable-typing.ts'
+import { editField } from './easy.ts'
 import { createDesignEditor, findTextMatches, focusTextMatch, openFigBytes, replaceTextMatches, serializeDocument } from './index.ts'
 
 function createEditor() {
@@ -135,6 +136,66 @@ function sharedLabels(text: string) {
   editor.bindComponentProperty(second.id, 'TEXT', property)
   return { editor, graph, state, component, first, second, property }
 }
+
+test.each([
+  { target: 'first', custom: 'My birthday', expected: ['dog', 'My birthday'] },
+  { target: 'first', custom: 'cat', expected: ['dog', 'cat'] },
+  { target: 'second', custom: 'My cat', expected: ['cat', 'My dog'] },
+  { target: 'both', custom: 'My cat', expected: ['dog', 'My dog'] },
+])('Easy text "$custom" stays independent when replacing in $target', async ({ target, custom, expected }) => {
+  const { editor, graph, component } = sharedLabels('cat')
+  const page = graph.addPage('Back')
+  const instance = graph.createInstance(component.id, page.id)!
+  await editor.switchPage(page.id)
+  const second = graph.getChildren(instance.id)[1]!
+  // Retyping the default can leave an independent label with the same spelling.
+  editField(editor, second, { text: '', caret: 0, inputType: 'deleteContentBackward' }, 'label')
+  editField(editor, second, { text: custom, caret: custom.length, inputType: 'insertText' }, 'label')
+  editor.undo.clear()
+
+  const matches = findTextMatches(graph, 'cat', { pageId: page.id })
+  const selectedId = target === 'first' ? instance.childIds[0] : second.id
+  const selected = target === 'both' ? matches : matches.filter(match => match.nodeId === selectedId)
+  const action = target === 'both' ? 'Replace all' : 'Replace'
+  expect(replaceTextMatches(editor, selected, 'dog', action).replaced).toBe(target === 'both' ? 2 : 1)
+  editor.flushComponentSync()
+  expect.soft(graph.getChildren(instance.id).map(layer => layer.text)).toEqual(expected)
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  await reopened.switchPage(reopened.graph.getPages()[1]!.id)
+  const copy = reopened.graph.getChildren(reopened.state.currentPageId)[0]!
+  expect(reopened.graph.getChildren(copy.id).map(layer => layer.text)).toEqual(expected)
+  editor.undoAction()
+  editor.flushComponentSync()
+  expect(graph.getChildren(instance.id).map(layer => layer.text)).toEqual(['cat', custom])
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+const boldSale = (start: number) => [{ start, length: 4, style: { fontWeight: 700 } }]
+
+test.each(['default', 'inherited', 'assigned'])('Replace moves sibling formatting with shared %s text', async scope => {
+  const { editor, graph, state, component, property } = sharedLabels(scope === 'assigned' ? 'lion sale' : 'cat sale')
+  const owner = scope === 'default' ? component : graph.createInstance(component.id, state.currentPageId)!
+  if (scope === 'assigned') editor.setInstanceComponentProperty(owner.id, property, 'cat sale')
+  const [first, second] = graph.getChildren(owner.id)
+  editor.updateNodeWithUndo(second!.id, { styleRuns: boldSale(4) })
+  editor.flushComponentSync()
+  editor.undo.clear()
+
+  const match = findTextMatches(graph, 'cat').find(item => item.nodeId === first!.id)!
+  expect(replaceTextMatches(editor, [match], 'kitten', 'Replace').replaced).toBe(1)
+  editor.flushComponentSync()
+  const expected = [{ text: 'kitten sale', styleRuns: [] }, { text: 'kitten sale', styleRuns: boldSale(7) }]
+  expect.soft(graph.getChildren(owner.id)).toMatchObject(expected)
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const saved = reopened.graph.getChildren(reopened.state.currentPageId).at(-1)!
+  expect(reopened.graph.getChildren(saved.id)).toMatchObject(expected)
+  editor.undoAction()
+  editor.flushComponentSync()
+  expect(graph.getNode(second!.id)).toMatchObject({ text: 'cat sale', styleRuns: boldSale(4) })
+  expect(editor.undo.canUndo).toBe(false)
+})
 
 test('Replace all discards stale matches when committing typing changes a shared default', async () => {
   const { editor, graph, state, component, first, second } = sharedLabels('cat')
@@ -387,7 +448,6 @@ test.each(['Replace', 'Replace all'])('%s keeps instance formatting on the same 
   const source = graph.createNode('TEXT', component.id, { text: 'cat sale' })
   const instance = graph.createInstance(component.id, state.currentPageId)!
   const copy = graph.getChildren(instance.id)[0]!
-  const boldSale = (start: number) => [{ start, length: 4, style: { fontWeight: 700 } }]
   editor.updateNodeWithUndo(copy.id, { styleRuns: boldSale(4) })
   await Promise.resolve()
   editor.undo.clear()
