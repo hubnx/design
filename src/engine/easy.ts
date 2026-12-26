@@ -1,5 +1,6 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
 import { DEFAULT_FONT_FAMILY, HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import { createSceneGeometry, pressesTinyLayer, rotationHandleLayout, selectionBounds, selectionHandleRect, transformZoneAt } from '@open-pencil/core/geometry'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, runsAfterTyping, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
@@ -8,7 +9,7 @@ import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
-import { findInstanceAncestor } from '@open-pencil/scene-graph/instances'
+import { findCopy, findInstanceAncestor } from '@open-pencil/scene-graph/instances'
 import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
@@ -18,7 +19,7 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
-import { altTextData, keepInstanceAltText } from './alt-text.ts'
+import { altTextData, restoreInstanceAltText } from './alt-text.ts'
 import { pictureCovers } from './picture-cover.ts'
 
 export { localFonts } from './user-fonts.ts'
@@ -471,9 +472,20 @@ export function easySelection(editor: Editor, id: string) {
     if (!node || !current()) return
     endTyping()
     const changes = manualChanges(node, change(node), followed)
+    const component = changes.pluginData && graph.closest(node.id, layer => layer.type === 'COMPONENT')
+    if (component) {
+      populateAllFigPages(graph)
+      restoreInstanceAltText(graph)
+    }
     editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'keep' }, () => {
       editor.updateNodeWithUndo(id, changes, label)
-      if (changes.pluginData) keepInstanceAltText(graph, node)
+      if (!component) return
+      for (const instance of graph.getInstances(component.id)) {
+        const copy = component === node ? instance : findCopy(graph, instance, node.id)
+        if (copy && !hasInstanceOverride(graph, copy.id, 'fills')) {
+          graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, {}) })
+        }
+      }
     }))
   }
 
@@ -535,7 +547,7 @@ export function easySelection(editor: Editor, id: string) {
       }
       const index = fills.indexOf(picture)
       commit(`Replace picture ${file.name}`, node => ({
-        fills: fills.with(index, paint), pluginData: altTextData(node, {}),
+        fills: fills.with(index, paint), pluginData: altTextData(graph, node, {}),
       }), field => field.startsWith(`fills/${index}/`))
     },
   }

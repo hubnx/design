@@ -202,6 +202,35 @@ test.each([{ text: 'The old cover' }, { decorative: true }])('replacing a pictur
   expect(missing()).toContain(picture.id)
 })
 
+test.each(['first', 'second'])('replacing a component picture clears descriptions only on copies following its fill on the %s page', async which => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const component = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const copies = which === 'first' ? page : graph.addPage('Second')
+  const follows = graph.createInstance(component.id, copies.id)!
+  const own = graph.createInstance(component.id, page.id)!
+  editor.updateNodeWithUndo(own.childIds[0]!, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] }, 'Replace picture')
+  setAltText(editor, original.id, { text: 'Lake' })
+  setAltText(editor, follows.childIds[0]!, { text: 'Lake in winter' })
+  setAltText(editor, own.childIds[0]!, { text: 'Mountain' })
+  if (which === 'second') await openFigBytes(editor, await serializeDocument(editor))
+  editor.select([original.id])
+  await easySelection(editor, original.id)!.replacePicture(file)
+  const target = createDesignEditor().editor
+  onTestFinished(() => target.dispose())
+  await openFigBytes(target, await serializeDocument(editor))
+  if (which === 'second') await target.switchPage(copies.id)
+  const copy = target.graph.getChildren(follows.id)[0]!
+  expect(copy.fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(getAltText(copy).text).toBe('')
+  expect(getAltText(target.graph.getChildren(own.id)[0]!).text).toBe('Mountain')
+  editor.undoAction()
+  if (which === 'second') await editor.switchPage(copies.id)
+  expect(getAltText(editor.graph.getChildren(follows.id)[0]!).text).toBe('Lake in winter')
+})
+
 test('replacing a picture clears the description saved on the instance, even with a decorative original', async () => {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())

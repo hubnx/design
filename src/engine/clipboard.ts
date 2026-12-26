@@ -6,6 +6,7 @@ import { layoutAuthoredNodes } from '@open-pencil/core/layout'
 import { fontManager, prepareGraphFonts } from '@open-pencil/core/text'
 import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { classifyOpenFile } from '../open-formats.ts'
+import { keepInstanceAltText } from './alt-text.ts'
 import { addArrivals, addOnTop, destination, placeAt, putOnTop, readPicture, skipLocked, startingSize, startingStyle, viewportCentre, type Arrival } from './easy.ts'
 
 type Point = { x: number; y: number }
@@ -44,6 +45,7 @@ export function createLayerClipboard(editor: Editor) {
     editor.flushNudge() // else a nudge just before it would be recorded after the cut or the paste
     const layers = editor.getSelectedNodes()
     if (!layers.length) return null
+    keepInstanceAltText(editor.graph)
     const id = crypto.randomUUID()
     const html = `<span ${MARK}="${id}"></span>`
     // It takes the layers as they are now, before its first wait.

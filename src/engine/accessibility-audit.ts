@@ -4,11 +4,12 @@ import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { compositeOver, contrastRatio } from '@open-pencil/scene-graph/color'
 import { getWorldMatrix, isTranslationOnly } from '@open-pencil/scene-graph/coordinate'
 import { nodeCornerRadii, nodeHasRadius, nodeHasSmoothCorners } from '@open-pencil/scene-graph/corners'
-import { intersectVisualBounds, transformedRectBounds, type VisualBounds } from '@open-pencil/scene-graph/geometry'
+import { intersectVisualBounds, transformedRectBounds, unionVisualBounds, type VisualBounds } from '@open-pencil/scene-graph/geometry'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
+import { isVisibleMask, maskRuns } from '@open-pencil/scene-graph/masks'
 import { clipsChildren, CLIPPING_TYPES } from '@open-pencil/scene-graph/node-defaults'
 import { styleRunPieces } from '@open-pencil/scene-graph/text'
-import { altTextData, getAltText, keepInstanceAltText, type Description } from './alt-text.ts'
+import { altTextData, getAltText, type Description } from './alt-text.ts'
 import { seenFills } from './easy.ts'
 
 export { ALT_TEXT_MAX_LENGTH, getAltText } from './alt-text.ts'
@@ -16,12 +17,11 @@ export { ALT_TEXT_MAX_LENGTH, getAltText } from './alt-text.ts'
 export function setAltText(editor: Editor, nodeId: string, description: Description, coalesceKey?: string) {
   const node = editor.graph.getNode(nodeId)
   if (!node) return
-  const pluginData = altTextData(node, description)
+  const pluginData = altTextData(editor.graph, node, description)
   const label = 'Update alt text'
   // Easy view rolls back the entire Add text batch if the layer stays empty.
   editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'restore', coalesceKey, ownStep: true }, () => {
     editor.updateNodeWithUndo(nodeId, { pluginData }, label)
-    keepInstanceAltText(editor.graph, node)
   }))
   return node
 }
@@ -45,7 +45,7 @@ type PictureIssue = { nodeId: string; nodeName: string }
 type ContrastIssue = PictureIssue & { ratio: number; required: number }
 
 type Region = { box: VisualBounds; covers: (target: VisualBounds, portion?: 'any' | 'all') => boolean }
-type Layer = { box: VisualBounds } | (Region & { fills: Fill[]; leaf: boolean }) | { opacity: number } | 'end'
+type Layer = { box: VisualBounds } | (Region & { fills: Fill[]; unobstructed: (area: VisualBounds) => boolean }) | { opacity: number } | 'end'
 
 function insideCorner(x: number, y: number, radius: number) {
   return x >= radius || y >= radius || Math.hypot(radius - x, radius - y) <= radius
@@ -79,7 +79,7 @@ function paintLayers(layers: Layer[], text: VisualBounds, start: number, end: nu
       const { under, opacity } = groups.pop()!
       color = color && under && compositeOver(color, under, opacity)
     } else if ('opacity' in layer) groups.push({ under: color, opacity: layer.opacity })
-    else if ('fills' in layer && (!ink || layer.leaf) && layer.covers(text)) {
+    else if ('fills' in layer && layer.covers(text) && (!ink || layer.unobstructed(text))) {
       const paint = painted(layer.fills, color)
       if (!ink || !paint.varied) color = paint.color
     } else if (!ink && intersectVisualBounds(text, layer.box)) {
@@ -122,6 +122,10 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
     }
   }
 
+  function layerBounds(node: SceneNode) {
+    return transformedRectBounds(getWorldMatrix(node, graph), { x: 0, y: 0, width: node.width, height: node.height })
+  }
+
   function visit(node: SceneNode | undefined, clip?: Region, start = 0, groupStart = 0) {
     if (!node?.visible || !node.opacity || node.isMask) return
     const matrix = getWorldMatrix(node, graph)
@@ -147,19 +151,37 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
       if ((!text && !decorative) || node === editing) pictures.set(box, { nodeId: node.id, nodeName: node.name })
     }
     if (box && node.type === 'TEXT') texts.set(box, () => checkText(node, box, fills, start))
+    const children = paintOrder(node).map(id => graph.getNode(id)!)
     if (box && fills.length && (node.type !== 'TEXT' || painted(fills).varied)) {
       const normal = rectangle && ['NORMAL', 'PASS_THROUGH'].includes(node.blendMode)
-      // A container's children can paint a different foreground over its fill.
-      const leaf = !node.childIds.length
-      if (normal && (!groupStart || leaf) && painted(fills).opaque) {
+      // Children elsewhere leave the frame's foreground colour known over this text.
+      const unobstructed = (area: VisualBounds) => !children.some(child =>
+        child.visible && child.opacity && !child.isMask && intersectVisualBounds(area, layerBounds(child)))
+      if (normal && (!groupStart || !children.length) && painted(fills).opaque) {
         if (!groupStart) start = layers.length
         for (const issues of [pictures, texts]) {
           for (const area of issues.keys()) if (area.position >= groupStart && rectangle.covers(area)) issues.delete(area)
         }
       }
-      layers.push(normal ? { ...rectangle, fills, leaf } : { box })
+      layers.push(normal ? { ...rectangle, fills, unobstructed } : { box })
     }
-    for (const id of paintOrder(node)) visit(graph.getNode(id), clip, start, groupStart)
+    let next = 0
+    for (const run of maskRuns(children, isVisibleMask)) {
+      for (; next < run.start; next++) visit(children[next], clip, start, groupStart)
+      next = run.end
+      const masks = children.slice(run.start, run.maskedStart)
+      const bounds = masks.reduce<VisualBounds | null>((area, mask) => unionVisualBounds(area, layerBounds(mask)), null)!
+      const box = clip ? intersectVisualBounds(clip.box, bounds) : bounds
+      if (!box) continue
+      // The bounds limit what can show, but don't prove a mask is opaque.
+      const mask = masks[0]!
+      const solid = masks.length === 1 && mask.type === 'RECTANGLE' && mask.maskType === 'ALPHA' && mask.opacity === 1 &&
+        isTranslationOnly(getWorldMatrix(mask, graph)) && !nodeHasSmoothCorners(mask) && painted(seenFills(graph, mask)).opaque
+      const masked: Region = solid ? rectangleRegion(mask, bounds, box, clip)
+        : { box, covers: (area, portion) => portion === 'any' && (!clip || clip.covers(area, portion)) }
+      for (let i = run.maskedStart; i < run.end; i++) visit(children[i], masked, start, groupStart)
+    }
+    for (; next < children.length; next++) visit(children[next], clip, start, groupStart)
     if (node.opacity < 1) layers.push('end')
   }
 

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
+import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
+import { createLayerClipboard, readyToCopy } from './clipboard.ts'
 import { auditDesign, createDesignEditor, DESIGN_PLUGIN_ID, getAltText, openFigBytes, serializeDocument, setAltText } from './index.ts'
 import { layOutTemplate } from './lay-out-template.ts'
 import { useLocalFonts } from './node-fonts.ts'
@@ -39,14 +41,21 @@ test('descriptions and decorative marks round-trip in .fig and each edit undoes 
   expect(editor.undo.canUndo).toBe(false)
 })
 
-test.each(['first', 'second'])('a different picture in an instance keeps its description on the %s page', async which => {
+function differentPictures(which = 'first') {
   const { editor, graph, page: first } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
   const page = which === 'first' ? first : graph.addPage('Second')
   const photo = (id: number) => stillFramePaint(editor.storeImage(new Uint8Array([137, 80, 78, 71, id])))
   const component = graph.createNode('COMPONENT', page.id)
-  graph.createNode('RECTANGLE', component.id, { fills: [photo(1)] })
+  const original = graph.createNode('RECTANGLE', component.id, { fills: [photo(1)] })
   const instance = graph.createInstance(component.id, page.id, { x: 200 })!
-  editor.updateNodeWithUndo(instance.childIds[0]!, { fills: [photo(2)] }, 'Replace picture')
+  const copy = graph.getChildren(instance.id)[0]!
+  editor.updateNodeWithUndo(copy.id, { fills: [photo(2)] }, 'Replace picture')
+  return { editor, component, original, instance, copy }
+}
+
+test.each(['first', 'second'])('a different picture in an instance keeps its description on the %s page', async which => {
+  const { editor } = differentPictures(which)
   const reopen = async () => {
     await openFigBytes(editor, await serializeDocument(editor))
     if (which === 'second') await editor.switchPage(editor.graph.getPages()[1]!.id)
@@ -64,6 +73,48 @@ test.each(['first', 'second'])('a different picture in an instance keeps its des
   setAltText(editor, saved.copy.id, {})
   editor.undoAction()
   expect(getAltText((await reopen()).copy)).toEqual({ text: 'A duck', decorative: false })
+})
+
+test.each(['before reopening', 'during export'])('deleting a component picture %s removes its instance description from the shared file', async when => {
+  const { editor, original, instance, copy } = differentPictures()
+  const text = '123 Example Street'
+  setAltText(editor, copy.id, { text })
+  await openFigBytes(editor, await serializeDocument(editor))
+  expect(getAltText(editor.graph.getChildren(instance.id)[0]!).text).toBe(text)
+  editor.select([original.id])
+  const writing = when === 'during export' ? serializeDocument(editor, true) : undefined
+  editor.deleteSelected()
+  // Older files still have the deleted layer's description on the instance.
+  if (!writing) await openFigBytes(editor, await exportFigFile(editor.graph))
+  const bytes = await (writing ?? serializeDocument(editor, true))
+  const recipient = await parseFigFile(new Uint8Array(bytes).buffer, { populate: 'all' })
+  expect(recipient.getChildren(instance.id)).toHaveLength(0)
+  expect(recipient.getNode(instance.id)!.pluginData.map(entry => entry.value)).not.toContain(text)
+})
+
+test('cutting and pasting a component with its instance keeps the different picture description', async () => {
+  const { editor, component, instance, original, copy } = differentPictures()
+  setAltText(editor, original.id, { decorative: true })
+  setAltText(editor, copy.id, { text: 'A duck' })
+  await readyToCopy()
+  const clipboard = createLayerClipboard(editor)
+  editor.select([component.id, instance.id])
+  const cut = clipboard.cut()!
+  await cut.whole
+  await clipboard.paste({ ...cut, files: [] })
+  const pasted = editor.getSelectedNodes().find(node => node.type === 'INSTANCE')!
+  await openFigBytes(editor, await serializeDocument(editor))
+  const picture = editor.graph.getChildren(pasted.id)[0]!
+  expect(picture.fills[0]!.imageHash).toBe(copy.fills[0]!.imageHash)
+  expect(getAltText(picture)).toEqual({ text: 'A duck', decorative: false })
+})
+
+test('a different instance picture does not inherit Decorative when reopened', async () => {
+  const { editor, instance, original } = differentPictures()
+  setAltText(editor, original.id, { decorative: true })
+  await openFigBytes(editor, await exportFigFile(editor.graph))
+  const picture = editor.graph.getChildren(instance.id)[0]!
+  expect(auditDesign(editor.graph, editor.state.currentPageId).pictures.map(issue => issue.nodeId)).toEqual([picture.id])
 })
 
 test('only visible pictures on the audited page need a description or decorative mark', () => {
@@ -246,6 +297,26 @@ test.each([true, false])('a cover in a translucent group hides earlier siblings 
   expect(auditDesign(graph, page.id)).toMatchObject(isMask
     ? { pictures: [{ nodeId: picture.id }], contrast: [{ nodeId: text.id }] }
     : { pictures: [], contrast: [] })
+})
+
+test('a cover clipped to a small mask leaves the picture and pale text beside it visible', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { width: 300, fills: [solid(255)] })
+  const picture = graph.createNode('RECTANGLE', paper.id, { fills: [image] })
+  const text = graph.createNode('TEXT', paper.id, { x: 100, text: 'Hi', fills: [solid(204)] })
+  graph.createNode('RECTANGLE', paper.id, { x: 200, fills: [image] })
+  graph.createNode('RECTANGLE', paper.id, { x: 200, isMask: true, fills: [solid(0)] })
+  graph.createNode('RECTANGLE', paper.id, { width: 300, fills: [solid(0)] })
+  expect(auditDesign(graph, page.id)).toMatchObject({ pictures: [{ nodeId: picture.id }], contrast: [{ nodeId: text.id }] })
+})
+
+test('a translucent foreground frame still fades text when a child is beside it', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { width: 200, fills: [solid(255)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hello', fills: [solid(0)] })
+  const cover = graph.createNode('FRAME', paper.id, { width: 200, fills: [solid(255)], opacity: 0.75 })
+  graph.createNode('RECTANGLE', cover.id, { x: 100, fills: [solid(0)] })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
 })
 
 test('a round clip hides pictures outside the curve and keeps one crossing it', () => {

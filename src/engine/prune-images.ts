@@ -2,6 +2,7 @@ import { parseFigFile, populateAllFigPages } from '@open-pencil/core/io/formats/
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { computeImageHash } from '@open-pencil/scene-graph/images'
 import { layerDependencies } from '@open-pencil/scene-graph/transfer'
+import { keepInstanceAltText, restoreInstanceAltText } from './alt-text.ts'
 
 // For each opened file: the pictures it came with, and those of them that came from another program. The engine writes
 // back records it can't read, and any of them can use one of those in Figma, so none of those is ever cut.
@@ -26,13 +27,26 @@ export function keepArrivedPictures(graph: SceneGraph, file: Uint8Array) {
  * they show, and where that fails it throws. A design saved here, far more often, keeps a picture too many instead.
  */
 export async function withoutUnusedPictures<T extends { data: unknown }>(graph: SceneGraph, write: () => Promise<T>, toShare = false): Promise<T> {
+  keepInstanceAltText(graph)
   const seen = toShare ? undefined : watchPictures(graph)
   try {
-    const file = await write()
-    if (!graph.images.size) return file
+    let file = await write()
+    if (!graph.images.size && !toShare) return file
     try {
-      const zip = file.data as Uint8Array
-      const archive = readArchive(zip)
+      let zip = file.data as Uint8Array
+      let archive = readArchive(zip)
+      let shared = toShare && await picturesShownIn(zip)
+      // A deletion during the write, or on an unloaded page, can leave a description without a layer.
+      if (shared === null) {
+        populateAllFigPages(graph)
+        keepInstanceAltText(graph)
+        file = await write()
+        zip = file.data as Uint8Array
+        archive = readArchive(zip)
+        shared = await picturesShownIn(zip)
+        if (!shared) throw new Error('The design still contains descriptions of deleted pictures.')
+      }
+      if (!graph.images.size) return file
       const written = new Set(archive.entries.map(({ picture }) => picture))
       // The engine writes a picture that has another name in the design, as in older files, under its content's hash.
       const inFile = (hashes: Iterable<string>) => new Set([...hashes].map(hash => {
@@ -42,7 +56,7 @@ export async function withoutUnusedPictures<T extends { data: unknown }>(graph: 
       const theirs = inFile(opened.get(graph)?.outside ?? [])
       // Marked where they stand and before anything is cut, so a file given back whole says it too.
       for (const { picture, at } of archive.entries) if (picture && !theirs.has(picture)) view(zip).setUint32(at + 38, OURS, true)
-      const shown = seen ? inFile(seen.pictures()) : await picturesShownIn(zip)
+      const shown = shared || inFile(seen!.pictures())
       return { ...file, data: onlyWith(zip, archive, picture => theirs.has(picture) || shown.has(picture)) }
     } catch (error) {
       if (toShare) throw error
@@ -55,6 +69,7 @@ export async function withoutUnusedPictures<T extends { data: unknown }>(graph: 
 /** What the layers of a written file show, whatever has become of the design since. */
 async function picturesShownIn(zip: Uint8Array) {
   const graph = await parseFigFile(zip.slice().buffer as ArrayBuffer, { populate: 'all' })
+  if (restoreInstanceAltText(graph).orphaned) return null
   return new Set(layerDependencies(graph, [...graph.nodes.values()]).images)
 }
 
