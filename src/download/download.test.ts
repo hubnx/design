@@ -1,5 +1,5 @@
 // @vitest-environment vue-client
-import { createRenderer } from 'vue'
+import { createRenderer, nextTick } from 'vue'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import * as engine from '../engine/index.ts'
 import DownloadDialog from './DownloadDialog.vue'
@@ -72,18 +72,21 @@ class Control extends EventTarget {
   [key: string]: unknown
   options: Control[] = []
   open = false
+  focus() {}
   showModal() { this.open = true }
   close() { this.open = false }
 }
 
 function mountDialog() {
   const selects: Control[] = []
+  const controls: Control[] = []
   const form = new Control()
   const renderer = createRenderer<Control, Control>({
     createElement(tag) {
       if (tag === 'form') return form
       const element = new Control()
       element.tag = tag
+      controls.push(element)
       if (tag === 'select') selects.push(element)
       return element
     },
@@ -96,8 +99,24 @@ function mountDialog() {
   const app = renderer.createApp(DownloadDialog)
   app.mount(new Control())
   onTestFinished(() => app.unmount())
-  return { selects, submit: () => (form.onSubmit as (event: Event) => Promise<void>)(new Event('submit')) }
+  return { controls, selects, submit: () => (form.onSubmit as (event: Event) => Promise<void>)(new Event('submit')) }
 }
+
+test('changing scale updates the same live dimensions output', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  const { editor, graph, page } = engine.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  graph.createNode('FRAME', page.id, { width: 400, height: 300 })
+  vi.spyOn(engine, 'useEditor').mockReturnValue(editor)
+  Object.assign(downloadChoices(0), { scale: 1, prefs: { format: 'png', quality: 90, limit: 0 } })
+  const { controls } = mountDialog()
+  await vi.waitFor(() => expect(controls.some(control => control.text === '400 × 300 px')).toBe(true), { timeout: 10_000 })
+  const output = controls.find(control => control.tag === 'output')
+  expect(output?.text).toBe('400 × 300 px')
+  controls.find(control => control.name === 'scale' && control.value === 2)!.dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(output?.text).toBe('800 × 600 px')
+})
 
 test.each([
   { format: 'jpg', limit: 500_000 },

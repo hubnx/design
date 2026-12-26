@@ -57,7 +57,8 @@ function mountPart(part: Component, props: Record<string, unknown>) {
       return parent.children[parent.children.indexOf(node) + 1] ?? null
     },
   })
-  const app = renderer.createApp(part, props)
+  const announce = vi.fn()
+  const app = renderer.createApp(part, { ...props, onAnnounce: announce })
   app.mount(root)
   const fire = <T extends object>(type: string, event: T) => {
     for (const fn of listeners.get(type) ?? []) fn(event as unknown as Event)
@@ -65,6 +66,7 @@ function mountPart(part: Component, props: Record<string, unknown>) {
   }
   return {
     app,
+    announce,
     root,
     fire,
     keydown: (init: Partial<KeyboardEvent>) =>
@@ -120,7 +122,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   state.saveError = 'Changes haven’t been saved in this browser.'
   state.exportErrors = [{ id: 7, message: 'Couldn’t save “Flyer” as a file. Try again.' }]
   await nextTick()
-  const alerts = findAll(root, (n) => n.role === 'alert')
+  const alerts = findAll(root, (n) => n.class === 'inline-error')
   expect(alerts).toHaveLength(2)
   expect(textContent(alerts[1])).toContain('Couldn’t save “Flyer” as a file. Try again.')
   const alert = alerts[0]!
@@ -137,7 +139,7 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   ;(dismissFile.onClick as () => void)()
   expect(storage.dismissExport).toHaveBeenCalledExactlyOnceWith(7)
   await nextTick()
-  expect(findAll(root, (n) => n.role === 'alert')).toHaveLength(1)
+  expect(findAll(root, (n) => n.class === 'inline-error')).toHaveLength(1)
 
   // Conflict notice shows words and Dismiss.
   state.notice = 'Saved as “Flyer (copy)” because another tab updated the original.'
@@ -265,5 +267,22 @@ test('blocked browser settings still show the notice and let it go', async () =>
   await press('Dismiss')
   expect(text()).toBe('')
   expect(error).toHaveBeenCalledTimes(2)
+  app.unmount()
+})
+
+test('a failed export and later autosaves each announce only what changed', async () => {
+  const state = reactive<AutosaveState>({
+    phase: 'ready', loadError: null, saveError: null, id: 'doc-1', title: 'Flyer', job: 'flyer',
+    status: 'saved', notice: null, openError: null, exportErrors: [],
+  })
+  const { app, announce } = mountControls({ state } as AutosaveController)
+  const message = 'Couldn’t save “Flyer” as a file. Try again.'
+  state.exportErrors.push({ id: 1, message })
+  await nextTick()
+  state.status = 'saving'
+  await nextTick()
+  state.status = 'saved'
+  await nextTick()
+  expect(announce.mock.calls).toEqual([[message], ['Saving…'], ['Saved']])
   app.unmount()
 })

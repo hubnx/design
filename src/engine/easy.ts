@@ -1,14 +1,19 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
-import { HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import { DEFAULT_FONT_FAMILY, HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
 import { createSceneGeometry, pressesTinyLayer, rotationHandleLayout, selectionBounds, selectionHandleRect, transformZoneAt } from '@open-pencil/core/geometry'
-import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
+import { collectNodeFontFaces, fontManager, nearestFamilyFace, runsAfterTyping, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToFill, colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
+import { findInstanceAncestor } from '@open-pencil/scene-graph/instances'
+import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
+import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
+import { DEFAULT_HISTORY_LIMIT } from '@open-pencil/scene-graph/undo'
+import { variableBindingOwner } from '@open-pencil/scene-graph/variables'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
@@ -20,6 +25,147 @@ export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
 export function isLocked(editor: Editor, id: string) {
   return Boolean(editor.graph.closest(id, node => node.locked))
+}
+
+/** A value set by hand leaves the variable it followed, which would undo it when the file is opened. */
+function manualChanges(node: SceneNode, changes: Partial<SceneNode>, followed: (field: string) => boolean) {
+  const follows = (bound: Record<string, string> = {}) => Object.keys(bound).some(followed)
+  const free = (bound: Record<string, string>) => Object.fromEntries(Object.entries(bound).filter(([field]) => !followed(field)))
+  if (follows(node.boundVariables)) changes.boundVariables = free(node.boundVariables)
+  const runs = changes.styleRuns ?? node.styleRuns
+  if (runs.some(run => follows(run.style.boundVariables))) {
+    changes.styleRuns = runs.map(run => run.style.boundVariables
+      ? { ...run, style: { ...run.style, boundVariables: free(run.style.boundVariables) } } : run)
+  }
+  return changes
+}
+
+const bindingFields = ['boundVariables', bindingOverrideField('text')]
+const textFields = ['text', 'styleRuns', 'textParagraphs', 'width', 'height', ...bindingFields]
+
+function fieldState(graph: SceneGraph, node: SceneNode, instance?: SceneNode) {
+  const { text, styleRuns, textParagraphs, boundVariables } = node
+  const inherited = new Map<string, string[]>()
+  function remember(owner: SceneNode, fields: string[]) {
+    inherited.set(owner.id, fields.filter(field => !hasInstanceOverride(owner.instanceOverrides, owner.id, node.id, field)))
+  }
+  if (instance) {
+    remember(instance, textFields)
+    // A binding on a nested copy is also recorded on its outer instance.
+    const owner = variableBindingOwner(graph, node)
+    if (owner !== instance) remember(owner, bindingFields)
+  }
+  return { changes: { text, styleRuns, textParagraphs, boundVariables }, inherited, groupStart: false }
+}
+
+export type FieldInput = { text: string; caret: number; inputType: string; insertedLength?: number }
+type FieldState = ReturnType<typeof fieldState>
+type FieldHistory = { states: FieldState[]; index: number; group?: string }
+const fieldHistory = new WeakMap<SceneNode, FieldHistory>()
+
+function historyFor(graph: SceneGraph, node: SceneNode, instance?: SceneNode): FieldHistory | undefined {
+  const history = fieldHistory.get(node)
+  const current = history?.states[history.index]?.changes
+  // Undo from the toolbar or formatting on the canvas can change the same layer.
+  if (current && current.text === node.text && current.styleRuns === node.styleRuns &&
+      current.textParagraphs === node.textParagraphs && current.boundVariables === node.boundVariables) return history
+  fieldHistory.delete(node)
+  if (instance || node.styleRuns.length || node.textParagraphs.length || 'text' in node.boundVariables) {
+    return { states: [fieldState(graph, node, instance)], index: 0 }
+  }
+}
+
+// updateNode claims the fields it writes even when Undo returns them to their inherited values.
+function restoreInheritance(graph: SceneGraph, node: SceneNode, state: FieldState) {
+  for (const [id, fields] of state.inherited) {
+    const owner = graph.getNode(id)
+    if (!owner) continue
+    graph.willChangeNode(owner)
+    for (const field of fields) deleteInstanceOverride(owner.instanceOverrides, id, node.id, field)
+    graph.updateNode(id, { instanceOverrides: owner.instanceOverrides })
+  }
+}
+
+// The browser groups keystrokes itself. Match the value it restored to the formatting
+// it had then, even when several inputs made up one native Undo or Redo.
+export function editField(editor: Editor, node: SceneNode, { text, caret, inputType, insertedLength = 1 }: FieldInput, coalesceKey: string) {
+  const instance = findInstanceAncestor(editor.graph, node.id)
+  const history = historyFor(editor.graph, node, instance)
+  let restore = -1
+  if (history && inputType === 'historyUndo') {
+    const { states, index } = history
+    const match = states.findLastIndex((state, i) => i < index && state.changes.text === text)
+    // Retyping a selection can pass through its original words without their
+    // formatting. Prefer the start of that typing group when both match.
+    const start = states.findLastIndex((state, i) => i <= match && state.groupStart)
+    restore = states[start]?.changes.text === text ? start : match
+  }
+  if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.changes.text === text)
+  const restored = history?.states[restore]
+  // Undo and Redo can change just the formatting when the same words were retyped.
+  if (!restored && node.text === text) return
+  editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {
+    // The graph records a per-field override on the instance, including an explicit unbind.
+    const binding = restored?.changes.boundVariables.text
+    if (binding) editor.graph.bindVariable(node.id, 'text', binding)
+    else if (node.boundVariables.text) editor.graph.unbindVariable(node.id, 'text')
+    const changes = restored?.changes ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
+    editor.updateNode(node.id, changes)
+    if (restored) restoreInheritance(editor.graph, node, restored)
+
+    const propertyId = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')?.propertyId
+    if (!propertyId) return
+    if (instance) {
+      if (propertyId in instance.componentPropertyAssignments) editor.setInstanceComponentProperty(instance.id, propertyId, text)
+      return
+    }
+    const owner = editor.getComponentPropertyAuthoring(node.id)?.owners.find(component =>
+      component.componentPropertyDefinitions.some(definition => definition.id === propertyId))
+    if (owner) editor.setComponentPropertyDefault(owner.id, propertyId, text)
+  })
+  if (history) {
+    const group = `${coalesceKey}:${inputType}`
+    if (restore < 0) {
+      const { states, index } = history
+      // Typing over a selection starts another group even if focus and inputType stayed the same.
+      const replaced = inputType === 'insertText' && text.length - states[index]!.changes.text.length < insertedLength
+      if (replaced || group !== history.group) states[index]!.groupStart = true
+      states.length = index + 1
+      // Undo can cross several groups. Discard intermediate keystrokes before group boundaries.
+      if (states.length === DEFAULT_HISTORY_LIMIT) {
+        states.splice(Math.max(0, states.findIndex(state => !state.groupStart)), 1)
+      }
+      states.push(fieldState(editor.graph, node, instance))
+    }
+    history.group = group
+    history.index = restore < 0 ? history.states.length - 1 : restore
+    fieldHistory.set(node, history)
+  }
+  editor.requestRender()
+}
+
+/** The field reports the whole value. Give the canvas typing helpers the range that changed. */
+function fieldTextChanges(node: SceneNode, text: string, caret = text.length) {
+  const { text: before, styleRuns, textParagraphs } = node
+  if (!styleRuns.length && !textParagraphs.length) return { text }
+
+  // The text after the caret stayed put. Reserve it first so typing another copy of
+  // the next letter doesn't move the original letter's formatting onto the copy.
+  let start = 0
+  const tail = text.length - caret
+  const limit = Math.min(before.length, text.length) - tail
+  while (start < limit && before[start] === text[start]) start++
+  let end = before.length
+  let insertedEnd = text.length
+  while (end > start && insertedEnd > start && before[end - 1] === text[insertedEnd - 1]) {
+    end--
+    insertedEnd--
+  }
+  return {
+    text,
+    styleRuns: runsAfterTyping(styleRuns, before.length, start, end, insertedEnd - start),
+    textParagraphs: paragraphStylesAfterEdit(textParagraphs, before, start, end, text.slice(start, insertedEnd)),
+  }
 }
 
 // The keys that change, move or remove what is selected: the engine reads no lock for them.
@@ -320,19 +466,10 @@ export function easySelection(editor: Editor, id: string) {
     if (editingTextId && (editingTextId !== id || node!.text)) editor.commitTextEdit()
   }
 
-  /** One Undo step. A value set by hand leaves the variable it followed, which would undo it when the file is opened. */
   function commit(label: string, change: (node: SceneNode) => Partial<SceneNode>, followed: (field: string) => boolean) {
     if (!node || !current()) return
     endTyping()
-    const changes = change(node)
-    const follows = (bound: Record<string, string> = {}) => Object.keys(bound).some(followed)
-    const free = (bound: Record<string, string>) => Object.fromEntries(Object.entries(bound).filter(([field]) => !followed(field)))
-    if (follows(node.boundVariables)) changes.boundVariables = free(node.boundVariables)
-    const runs = changes.styleRuns ?? node.styleRuns
-    if (runs.some(run => follows(run.style.boundVariables))) {
-      changes.styleRuns = runs.map(run => run.style.boundVariables
-        ? { ...run, style: { ...run.style, boundVariables: free(run.style.boundVariables) } } : run)
-    }
+    const changes = manualChanges(node, change(node), followed)
     editor.runTextEditStep(() => editor.updateNodeWithUndo(id, changes, label))
   }
 

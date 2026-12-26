@@ -1,4 +1,5 @@
 // @vitest-environment vue-client
+import '../engine/test-assets.ts'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
@@ -6,6 +7,7 @@ import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { type Editor, createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
+import { computerFontFamilies, userFontFamilies } from '../engine/user-fonts.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
@@ -38,7 +40,7 @@ const editor = vi.hoisted(() => ({
     pencilState: null
     hostRestrictions: { readOnly: boolean }
   },
-  graph: { closest: () => undefined, getNode: () => undefined },
+  graph: { flattenTree: () => [], getNode: () => undefined, closest: () => undefined },
   runTextEditStep: (change: () => void) => change(),
   flushNudge: () => {},
   undo: {
@@ -114,7 +116,8 @@ function mount(search: string) {
   let url = '/editor/' + search
   const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search, pathname: '/editor/' }, history }))
-  return { ...mountComponent(EditorApp), url: () => url }
+  const mounted = mountComponent(EditorApp)
+  return { ...mounted, url: () => url, error: () => textContent(findAll(mounted.root, node => node['aria-live'] === 'polite')[0]) }
 }
 
 function resetFixture() {
@@ -221,7 +224,8 @@ test('opening a file after a template failed puts its alert away', async () => {
   ;(input.onChange as (event: unknown) => void)({ target: { files: [file], value: 'Mine.fig' } })
   const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
   await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
-  expect(error()).toBe('')
+  expect(findAll(root, node => node.class === 'shell-alert')).toHaveLength(0)
+  expect(error()).toBe('Saved')
 })
 
 test.each([
@@ -269,7 +273,7 @@ test('a file handed over while storage can’t be read says so, and Retry opens 
   click(button('Retry'))
   await vi.waitFor(() => expect(url()).toMatch(/^\/editor\/\?doc=./), { timeout: 10_000 })
   await nextTick()
-  expect(error()).toBe('')
+  expect(error()).toBe('Saved')
   expect(findAll(root, node => node['aria-label'] === 'Design title')[0]).toMatchObject({ value: 'Poster', disabled: false })
 })
 
@@ -288,6 +292,14 @@ test('a file that storage never hands over stops loading after half a minute, wi
   expect(url()).toBe('/editor/?import=key')
   expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]!.disabled).toBe(false)
 })
+
+// A repeated error needs a new DOM mutation inside the existing live region.
+function liveMessage(root: Parameters<typeof findAll>[0], message: string) {
+  const region = findAll(root, node => node['aria-live'] === 'polite')[0]!
+  const span = findAll(region, node => node.tag === 'span' && textContent(node) === message)[0]
+  expect(span).toBeDefined()
+  return span
+}
 
 test('Undo and Redo track history changes, show step hints, handle errors and release listeners on unmount', async () => {
   resetFixture()
@@ -324,11 +336,16 @@ test('Undo and Redo track history changes, show step hints, handle errors and re
   await nextTick()
 
   expect(errorSpy).toHaveBeenCalledWith('design.history.undo_failed', expect.any(Error))
-  const alert = findAll(root, (node) => node.role === 'alert')[0]!
+  const alert = findAll(root, (node) => node.class === 'inline-error')[0]!
   expect(textContent(alert)).toContain('Couldn’t undo that step.')
   const retry = findAll(alert, (node) => node.tag === 'button' && textContent(node) === 'Retry')[0]!
-  ;(retry.onClick as () => void)()
-  expect(engineUndo).toHaveBeenCalledTimes(3)
+  const first = liveMessage(root, 'Couldn’t undo that step.')
+  engineUndo.mockImplementationOnce(() => { throw new Error('boom') })
+  click(retry)
+  await nextTick()
+  expect(liveMessage(root, 'Couldn’t undo that step.') === first).toBe(false)
+  click(retry)
+  expect(engineUndo).toHaveBeenCalledTimes(4)
 
   app.unmount()
   expect(state.listeners.get('history:changed')?.size ?? 0).toBe(0)
@@ -475,7 +492,7 @@ test('opening ?doc=<id> restores the saved title and reports a missing document 
   onTestFinished(() => missing.app.unmount())
   missing.ready()
   await vi.waitFor(() => expect(missing.error()).toMatch(/wasn’t found/i), { timeout: 10_000 })
-  expect(findAll(missing.root, (node) => node.role === 'alert' && textContent(node).includes('Retry'))).toHaveLength(1)
+  expect(findAll(missing.root, (node) => node.class === 'shell-alert' && textContent(node).includes('Retry'))).toHaveLength(1)
 })
 
 // Loaded with the file, outside any test's time limit: on a busy Mac the engine alone takes most of a minute.
@@ -650,6 +667,52 @@ test('words added in Easy view land on top of the design where they are clicked,
   expect(button('Undo').disabled).toBe(true)
 })
 
+test('during canvas typing Tab moves to Done before the engine can indent', async () => {
+  const { editor, page, button } = await mountWithText()
+  const title = editor.graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Bake sale' })
+  const input = new EventTarget()
+  vi.stubGlobal('document', { querySelector: () => input })
+  editor.startTextEditing(title.id)
+  await nextTick()
+  const done = button('Done')
+  done.focus = vi.fn()
+  const tab = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab' })
+  input.dispatchEvent(tab)
+  expect(tab.defaultPrevented).toBe(true)
+  expect(done.focus).toHaveBeenCalledOnce()
+})
+
+test('the canvas leaves Tab and Shift+Tab to the browser even before a control has focus', async () => {
+  const { ignore } = await mountWithText()
+  for (const shiftKey of [false, true]) expect(ignore({ key: 'Tab', shiftKey } as KeyboardEvent)).toBe(true)
+  expect(ignore({ key: 'Enter', target: { tagName: 'A' } } as unknown as KeyboardEvent)).toBe(true)
+})
+
+test('Enter on a font disclosure stays out of the canvas shortcuts', async () => {
+  const { ignore } = await mountWithText()
+  const target = { tagName: 'SUMMARY', closest: () => null }
+  expect(ignore({ key: 'Enter', target } as unknown as KeyboardEvent)).toBe(true)
+})
+
+test('Space on either font disclosure toggles it without reaching the canvas hand tool', async () => {
+  const { root, button } = await mountWithText()
+  const saved = userFontFamilies.value
+  const local = computerFontFamilies.value
+  onTestFinished(() => { userFontFamilies.value = saved; computerFontFamilies.value = local })
+  userFontFamilies.value = ['Saved']
+  computerFontFamilies.value = ['Local']
+  click(button('Text'))
+  await nextTick()
+  const disclosures = findAll(root, node => node.tag === 'summary')
+  expect(disclosures).toHaveLength(2)
+  for (const disclosure of disclosures) {
+    const space = Object.assign(new Event('keydown', { cancelable: true }), { key: ' ' })
+    ;(disclosure.onKeydown as EventListener | undefined)?.(space)
+    expect(space.cancelBubble).toBe(true)
+    expect(space.defaultPrevented).toBe(false)
+  }
+})
+
 test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {
   const { editor, page, key } = await mountWithText()
   const group = editor.graph.createNode('GROUP', page.id, { locked: true })
@@ -808,12 +871,17 @@ test('canvas text errors use the selection bar log, message and Retry', async ()
   await nextTick()
   expect(log).toHaveBeenCalledWith('design.easy.text_edit_failed', 'edit', expect.any(Error))
   expect(error()).toContain('Couldn’t open text for editing.')
+  const first = liveMessage(root, 'Couldn’t open text for editing.')
+  vi.mocked(editor.startTextEditing).mockImplementationOnce(() => { throw new Error('boom') })
+  click(button('Retry'))
+  await nextTick()
+  expect(liveMessage(root, 'Couldn’t open text for editing.') === first).toBe(false)
   click(button('Retry'))
   expect(editor.state.editingTextId).toBe(title.id)
 })
 
 test('the selection bar finishes typing before a size change and shows font failures with Retry', async () => {
-  const { editor, page, root, button, error } = await mountWithText()
+  const { editor, page, root, button } = await mountWithText()
   const text = editor.graph.createNode('TEXT', page.id, { text: 'Before', fontSize: 20, fontFamily: 'Inter' })
   editor.select([text.id])
   editor.startTextEditing(text.id)
@@ -844,7 +912,7 @@ test('the selection bar finishes typing before a size change and shows font fail
   const changeFont = font.onChange as (event: object) => void
   const target = { value: 'Lora' }
   changeFont({ target })
-  await vi.waitFor(() => expect(error()).toContain('Font missing. Choose a replacement.'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(textContent(findAll(root, node => node.role === 'alert')[0])).toContain('Font missing. Choose a replacement.'), { timeout: 10_000 })
   expect(target.value).toBe('Inter')
   expect(log).toHaveBeenCalledWith('design.easy.font_failed', expect.any(Error))
   click(button('Retry'))
@@ -852,7 +920,7 @@ test('the selection bar finishes typing before a size change and shows font fail
 })
 
 test('a font that failed on one design says nothing about the next, though its layer has the same id', async () => {
-  const { editor, page, root, error, button } = await mountWithText()
+  const { editor, page, root, button } = await mountWithText()
   const [next, words] = [engine.createDesignEditor(), { text: 'Words', fontFamily: 'Inter' }]
   const text = editor.graph.createNode('TEXT', page.id, words)
   // As in a file opened a second time.
@@ -868,12 +936,12 @@ test('a font that failed on one design says nothing about the next, though its l
   await nextTick()
   const changeFont = findAll(root, node => node.tag === 'select')[0]!.onChange as (event: object) => void
   changeFont({ target: { value: 'Lora' } })
-  await vi.waitFor(() => expect(error()).toContain('Font missing'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(textContent(findAll(root, node => node.role === 'alert')[0])).toContain('Font missing'), { timeout: 10_000 })
   editor.replaceGraph(next.editor.graph)
   selectedNode.value = twin
   await nextTick()
   expect(button('Edit text')).toBeDefined()
-  expect(error()).toBe('')
+  expect(findAll(root, node => node.role === 'alert')).toHaveLength(0)
 })
 
 test('Uploads and Colours share one panel and cancellation keeps the selected picture and history', async () => {
@@ -918,7 +986,7 @@ test('a failed upload’s Retry goes with its page, so it never adds the picture
   markRaw(input).click = () => (input.onchange as () => void)()
   input.files = [{ name: 'Cover.png' }]
   click(button('Add picture'))
-  await vi.waitFor(() => expect(button('Retry')).toBeDefined())
+  await vi.waitFor(() => expect(button('Retry')).toBeDefined(), { timeout: 10_000 })
   await editor.switchPage(other.id)
   await nextTick()
   expect(button('Retry')).toBeUndefined()
@@ -1113,4 +1181,328 @@ test('an edit during a font check still repaints when the latest check finishes'
   await nextTick()
   expect(invalidateAllPictures).toHaveBeenCalledOnce()
   expect(repaint).toHaveBeenCalledOnce()
+})
+
+test('Retry announces a repeated text tool error', async () => {
+  const { editor, root, button } = await mountWithText()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'setTool').mockImplementation(() => { throw new Error('boom') })
+  click(button('Text'))
+  await nextTick()
+  click(button('Add text'), 1)
+  await nextTick()
+  const first = liveMessage(root, 'Couldn’t switch to the Text tool.')
+  click(button('Retry'))
+  await nextTick()
+  expect(liveMessage(root, 'Couldn’t switch to the Text tool.') === first).toBe(false)
+})
+
+test('Text offers only visible lettering, including inside groups', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const group = editor.graph.createNode('GROUP', page.id, { visible: false })
+  editor.graph.createNode('TEXT', group.id, { text: 'Inside hidden group' })
+  editor.graph.createNode('TEXT', page.id, { text: 'Hidden', visible: false })
+  const headline = editor.graph.createNode('TEXT', page.id, { text: 'Headline' })
+  click(button('Text'))
+  await nextTick()
+  const fields = findAll(root, node => node.tag === 'textarea')
+  expect(fields.map(field => field.value)).toEqual(['Headline'])
+  editor.graph.updateNode(headline.id, { visible: false })
+  ;(fields[0]!.onInput as (event: object) => void)({ target: { value: 'Late', selectionStart: 4 } })
+  expect(headline.text).toBe('Headline')
+})
+
+test('a panel edit in an imported file unbinds only the words in the same Undo step', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const { graph } = editor
+  const brand = graph.createCollection('Brand')
+  const title = graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Big Sale', fontSize: 32 })
+  editor.bindVariable(title.id, 'text', graph.createVariable('Headline', 'STRING', brand.id, title.text).id)
+  editor.bindVariable(title.id, 'fontSize', graph.createVariable('Size', 'FLOAT', brand.id, title.fontSize).id)
+  await engine.openFigBytes(editor, await engine.serializeDocument(editor))
+  const layer = editor.graph.getNode(title.id)!
+  const original = structuredClone(layer.boundVariables)
+  expect(original.text).toBeDefined()
+  expect(original.fontSize).toBeDefined()
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  ;(field.onInput as (event: object) => void)({ target: { value: 'Market', selectionStart: 6 } })
+  expect(layer.boundVariables).toEqual({ fontSize: original.fontSize })
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+  expect(reopened.graph.getNode(layer.id)?.text).toBe('Market')
+  editor.undoAction()
+  expect(layer).toMatchObject({ text: 'Big Sale', boundVariables: original })
+  editor.redoAction()
+  expect(layer).toMatchObject({ text: 'Market', boundVariables: { fontSize: original.fontSize } })
+})
+
+function focusField(field: ReturnType<typeof findAll>[number]) {
+  ;(field.onFocus as () => void)()
+  return async (value: string, inputType = 'insertText', selectionStart = value.length, data?: string) => {
+    Object.assign(field, { value, selectionStart })
+    ;(field.onInput as (event: object) => void)({ target: field, inputType, data })
+    await nextTick()
+  }
+}
+
+async function componentPanel() {
+  const { editor, page, root, button } = await mountWithText()
+  const { graph } = editor
+  const card = graph.createNode('COMPONENT', page.id, { name: 'Card', width: 200, height: 80 })
+  const headline = graph.createNode('TEXT', card.id, { name: 'Headline', text: 'Big Sale' })
+  const instance = graph.createInstance(card.id, page.id)!
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+
+  async function focus(target: 'component' | 'instance') {
+    await engine.openFigBytes(editor, await engine.serializeDocument(editor))
+    click(button('Text'))
+    await nextTick()
+    const field = findAll(root, node => node.tag === 'textarea')[target === 'instance' ? 1 : 0]!
+    return focusField(field)
+  }
+  async function edit(target: 'component' | 'instance') {
+    const input = await focus(target)
+    await input('Market')
+    await input('Market day')
+    return input
+  }
+  async function reopen() {
+    await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+    return reopened.graph
+  }
+  return { editor, graph, card, headline, instance, focus, edit, reopen }
+}
+
+async function underlinedHeadline() {
+  const panel = await componentPanel()
+  const { editor, graph, card, headline, instance, focus } = panel
+  const styleRuns = [{ start: 4, length: 4, style: { textDecoration: 'UNDERLINE' as const } }]
+  editor.updateNode(headline.id, { styleRuns })
+  graph.syncInstances(card.id)
+  const input = await focus('instance')
+  const copy = () => editor.graph.getChildren(instance.id)[0]!
+  expect(copy().styleRuns).toMatchObject(styleRuns)
+  async function typeOverSelection(words: string, tail = '') {
+    for (let end = 1; end <= words.length; end++) await input(words.slice(0, end) + tail, 'insertText', end, words[end - 1])
+  }
+  return { ...panel, input, typeOverSelection, copy, styleRuns }
+}
+
+test('native Undo of a second replacement in one focused field restores the shifted underline through save and reopen', async () => {
+  const { input, typeOverSelection, copy, reopen, instance } = await underlinedHeadline()
+  await typeOverSelection('Huge', ' Sale')
+  const before = { text: 'Huge Sale', styleRuns: [{ start: 5, length: 4, style: { textDecoration: 'UNDERLINE' } }] }
+  expect(copy()).toMatchObject(before)
+  await typeOverSelection('Huge Sale today')
+  expect(copy().styleRuns).toEqual([])
+  await input('Huge Sale', 'historyUndo')
+  expect(copy()).toMatchObject(before)
+  expect((await reopen()).getChildren(instance.id)[0]).toMatchObject(before)
+  await input('Huge Sale today', 'historyRedo')
+  expect(copy()).toMatchObject({ text: 'Huge Sale today', styleRuns: [] })
+})
+
+test.each(['Big Sale today', 'Big Sale'])('native Undo after retyping “%s” restores the original underline and inheritance', async replacement => {
+  const { editor, card, headline, instance, input, typeOverSelection, copy, styleRuns, reopen } = await underlinedHeadline()
+  await typeOverSelection(replacement)
+  expect(copy().styleRuns).toEqual([])
+  await input('Big Sale', 'historyUndo')
+  expect(copy().styleRuns).toMatchObject(styleRuns)
+  await input(replacement, 'historyRedo')
+  expect(copy()).toMatchObject({ text: replacement, styleRuns: [] })
+  await input('Big Sale', 'historyUndo')
+  const saved = await reopen()
+  expect(saved.getChildren(instance.id)[0]).toMatchObject({ text: 'Big Sale', styleRuns })
+  for (const design of [editor.graph, saved]) {
+    design.updateNode(headline.id, { text: 'Tomorrow', styleRuns: [] })
+    design.syncInstances(card.id)
+    expect(design.getChildren(instance.id)[0]).toMatchObject({ text: 'Tomorrow', styleRuns: [] })
+  }
+})
+
+test('editing inherited text in the panel persists the unbind on just that instance', async () => {
+  const { editor, graph, headline, instance, edit, reopen } = await componentPanel()
+  const word = graph.createVariable('Headline', 'STRING', graph.createCollection('Brand').id, headline.text)
+  editor.bindVariable(headline.id, 'text', word.id)
+  await edit('instance')
+  const saved = await reopen()
+  const copy = saved.getChildren(instance.id)[0]!
+  expect(copy.text).toBe('Market day')
+  expect(copy.boundVariables.text).toBeUndefined()
+  expect(saved.getNode(headline.id)!.text).toBe('Big Sale')
+  expect(saved.getNode(headline.id)!.boundVariables.text).toBeDefined()
+
+  const layer = editor.graph.getChildren(instance.id)[0]!
+  editor.undoAction()
+  expect(layer.text).toBe('Big Sale')
+  expect(layer.boundVariables.text).toBeDefined()
+  editor.redoAction()
+  expect(layer.text).toBe('Market day')
+  expect(layer.boundVariables.text).toBeUndefined()
+})
+
+test('editing a main component in the panel saves its text property default with the headline', async () => {
+  const { editor, card, headline, instance, edit, reopen } = await componentPanel()
+  editor.exposeComponentProperty(headline.id, 'TEXT', 'Headline')
+  await edit('component')
+  const saved = await reopen()
+  expect(saved.getNode(headline.id)!.text).toBe('Market day')
+  expect(saved.getNode(card.id)!.componentPropertyDefinitions[0]!.defaultValue).toBe('Market day')
+  expect(saved.getChildren(instance.id)[0]!.text).toBe('Market day')
+
+  const component = editor.graph.getNode(card.id)!
+  editor.undoAction()
+  expect(editor.graph.getNode(headline.id)!.text).toBe('Big Sale')
+  expect(component.componentPropertyDefinitions[0]!.defaultValue).toBe('Big Sale')
+  editor.redoAction()
+  expect(component.componentPropertyDefinitions[0]!.defaultValue).toBe('Market day')
+})
+
+test('editing an assigned instance headline survives a main font change and reopening', async () => {
+  const { editor, card, headline, instance, edit, reopen } = await componentPanel()
+  const property = editor.exposeComponentProperty(headline.id, 'TEXT', 'Headline')!
+  editor.setInstanceComponentProperty(instance.id, property, 'Assigned')
+  await edit('instance')
+  const assignment = () => Object.values(editor.graph.getNode(instance.id)!.componentPropertyAssignments)
+  const copy = () => editor.graph.getChildren(instance.id)[0]!
+  expect(copy().text).toBe('Market day')
+  editor.updateNode(headline.id, { fontSize: 40 })
+  editor.graph.syncInstances(card.id)
+  expect(copy()).toMatchObject({ text: 'Market day', fontSize: 40 })
+  expect(assignment()).toEqual(['Market day'])
+  const saved = await reopen()
+  expect(saved.getChildren(instance.id)[0]!.text).toBe('Market day')
+  expect(Object.values(saved.getNode(instance.id)!.componentPropertyAssignments)).toEqual(['Market day'])
+  expect(saved.getNode(card.id)!.componentPropertyDefinitions[0]!.defaultValue).toBe('Big Sale')
+  editor.undoAction()
+  expect(assignment()).toEqual(['Assigned'])
+  expect(copy().text).toBe('Assigned')
+  editor.redoAction()
+  expect(assignment()).toEqual(['Market day'])
+})
+
+test.each(['plain', 'variable'])('native Undo returns a %s headline to inheritance and keeps other instance overrides', async kind => {
+  const { editor, graph, card, headline, instance, edit, reopen } = await componentPanel()
+  if (kind === 'variable') {
+    const word = graph.createVariable('Headline', 'STRING', graph.createCollection('Brand').id, headline.text)
+    editor.bindVariable(headline.id, 'text', word.id)
+  }
+  editor.updateNode(graph.getChildren(instance.id)[0]!.id, { fontSize: 36 })
+  const input = await edit('instance')
+  await input('Big Sale', 'historyUndo')
+  if (kind === 'variable') {
+    await input('Market day', 'historyRedo')
+    expect(editor.graph.getChildren(instance.id)[0]!.text).toBe('Market day')
+    await input('Big Sale', 'historyUndo')
+    expect(editor.graph.getChildren(instance.id)[0]!.boundVariables.text).toBeDefined()
+    editor.graph.unbindVariable(headline.id, 'text')
+  }
+  editor.updateNode(headline.id, { text: 'New sale', fontSize: 48 })
+  editor.graph.syncInstances(card.id)
+  expect(editor.graph.getChildren(instance.id)[0]).toMatchObject({ text: 'New sale', fontSize: 36 })
+  const saved = await reopen()
+  expect(saved.getChildren(instance.id)[0]).toMatchObject({ text: 'New sale', fontSize: 36 })
+  saved.updateNode(headline.id, { text: 'Tomorrow' })
+  saved.syncInstances(card.id)
+  expect(saved.getChildren(instance.id)[0]!.text).toBe('Tomorrow')
+})
+
+const longWord = 'a'.repeat(200)
+const backspaces = Array.from(longWord, (_, i) => 'Big ' + longWord.slice(0, -i - 1))
+test.each([
+  { deletion: 'selected word', word: 'Sale', values: ['Big '] },
+  { deletion: 'grouped backspaces', word: 'Sale', values: ['Big Sal', 'Big Sa', 'Big S', 'Big '] },
+  { deletion: '200 grouped backspaces', word: longWord, values: backspaces },
+  { deletion: '200 grouped backspaces then a paste', word: longWord, values: backspaces, paste: 'New' },
+  { deletion: '200 grouped backspaces after typing', word: longWord, values: backspaces, prefix: 'Old ' },
+])('native Undo of $deletion in the focused field restores the underline through save and reopen', async ({ word, values, prefix = 'Big ', paste }) => {
+  const { editor, page, root, button, ignore } = await mountWithText()
+  const text = 'Big ' + word
+  const styleRuns = [{ start: 4, length: word.length, style: { textDecoration: 'UNDERLINE' as const } }]
+  const layer = editor.graph.createNode('TEXT', page.id, { text: prefix + word, styleRuns })
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  const input = focusField(field)
+  if (layer.text !== text) await input(text, 'insertText', 3)
+  expect(layer.styleRuns).toEqual(styleRuns)
+  for (const value of values) await input(value, 'deleteContentBackward')
+  if (paste) {
+    await input('Big ' + paste, 'insertFromPaste')
+    await input('Big ', 'historyUndo')
+  }
+  expect(layer.styleRuns).toEqual([])
+  expect(ignore({ key: 'z', ctrlKey: true, target: { tagName: 'TEXTAREA' } } as unknown as KeyboardEvent)).toBe(true)
+  await input(text, 'historyUndo')
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+  expect(reopened.graph.getNode(layer.id)).toMatchObject({ text, styleRuns })
+  await input('Big ', 'historyRedo')
+  expect(layer).toMatchObject({ text: 'Big ', styleRuns: [] })
+  await input(text, 'historyUndo')
+  expect(layer.styleRuns).toEqual(styleRuns)
+})
+
+test('panel input cannot erase imported path lettering when its font is unavailable', async () => {
+  const { editor, page, root, button, error } = await mountWithText()
+  const layer = editor.graph.createNode('TEXT', page.id, { name: 'Badge', text: 'A', fontFamily: 'Unavailable' })
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  const origin = { x: 0, y: 0 }
+  const textPathData = {
+    network: {
+      vertices: [origin, { x: 100, y: 0 }], regions: [],
+      segments: [{ start: 0, end: 1, tangentStart: origin, tangentEnd: origin }],
+    },
+    normalizedSize: { x: 100, y: 1 }, forward: true, tValue: 0,
+  }
+  const derivedTextGlyphs = [{ x: 0, y: 0, fontSize: 12, commandsBlob: new Uint8Array([1, 2]) }]
+  // The layer can change before Vue replaces the previous field.
+  editor.graph.updateNode(layer.id, { textPathData, derivedTextGlyphs })
+  ;(field.onInput as (event: object) => void)({ target: { value: 'B', selectionStart: 1 } })
+  await nextTick()
+  expect(layer).toMatchObject({ text: 'A', textPathData, derivedTextGlyphs })
+  expect(findAll(root, node => node.tag === 'textarea')).toHaveLength(0)
+  click(button('Edit on canvas'))
+  await nextTick()
+  expect(error()).toContain('original font')
+  expect(editor.state.editingTextId).toBeNull()
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test.each([
+  { action: 'insert', before: 'A\nBold', after: 'A!\nNew\nBold', caret: 6 },
+  { action: 'delete', before: 'A!\nNew\nBold', after: 'A\nBold', caret: 1 },
+  { action: 'replace', before: 'A\nBold', after: 'A\nStrong', caret: 8 },
+  { action: 'repeat a letter before a styled one', before: 'ABold', after: 'ABBold', caret: 2 },
+])('panel edits keep formatting through save and undo when you $action', async ({ before, after, caret }) => {
+  const { editor, page, root, button } = await mountWithText()
+  const formatting = (text: string) => {
+    const word = text.endsWith('Bold') ? 'Bold' : 'Strong'
+    return {
+      text,
+      styleRuns: [{ start: text.indexOf(word), length: word.length, style: { fontWeight: 700 } }],
+      textParagraphs: text.split('\n').map(line => line.endsWith(word)
+        ? { listType: 'ORDERED' as const, indentation: 1 }
+        : { listType: 'NONE' as const, indentation: 0 }),
+    }
+  }
+  const layer = editor.graph.createNode('TEXT', page.id, formatting(before))
+  click(button('Text'))
+  await nextTick()
+  const field = findAll(root, node => node.tag === 'textarea')[0]!
+  ;(field.onInput as (event: object) => void)({ target: { value: after, selectionStart: caret } })
+  expect(layer).toMatchObject(formatting(after))
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
+  expect(reopened.graph.getNode(layer.id)).toMatchObject(formatting(after))
+  editor.undoAction()
+  expect(layer).toMatchObject(formatting(before))
 })

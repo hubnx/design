@@ -39,15 +39,15 @@ async function listFonts() {
 </script>
 
 <template>
-  <input ref="input" type="file" accept=".ttf,.otf,.woff,.woff2" hidden @change="openFile">
+  <input ref="input" type="file" aria-label="Open font file" accept=".ttf,.otf,.woff,.woff2" hidden @change="openFile">
   <button type="button" class="button-secondary" @click="input?.click()">Open font file</button>
   <details v-if="!compact && userFontFamilies.length">
-    <summary class="button-secondary">Fonts saved in this browser ({{ userFontFamilies.length }})</summary>
+    <summary class="button-secondary" @keydown.space.stop>Fonts saved in this browser ({{ userFontFamilies.length }})</summary>
     <ul tabindex="0"><li v-for="family in userFontFamilies" :key="family">{{ family }}</li></ul>
   </details>
   <button v-if="canList && !computerFontFamilies.length" type="button" class="button-secondary" @click="listFonts">Use fonts on this computer</button>
   <details v-if="!compact && computerFontFamilies.length" open>
-    <summary class="button-secondary">Fonts on this computer ({{ computerFontFamilies.length }})</summary>
+    <summary class="button-secondary" @keydown.space.stop>Fonts on this computer ({{ computerFontFamilies.length }})</summary>
     <ul tabindex="0"><li v-for="family in computerFontFamilies" :key="family">{{ family }}</li></ul>
   </details>
   <span v-if="message" role="status">{{ message }}</span>
