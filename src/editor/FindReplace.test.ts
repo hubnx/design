@@ -23,7 +23,7 @@ const design = await vi.importActual<typeof import('../engine/index.ts')>('../en
 
 function mount(realEditor?: Editor) {
   const state = reactive({ sceneVersion: 0, currentPageId: 'front', selectedIds: new Set<string>() })
-  const editor = { state, graph: {}, onEditorEvent: () => () => {}, undo: { peekUndo: () => undefined } }
+  const editor = { state, graph: { getNode: () => ({ text: 'cat' }) }, onEditorEvent: () => () => {}, undo: { peekUndo: () => undefined } }
   engine.useEditor.mockReturnValue(realEditor ?? editor)
   if (realEditor) {
     engine.useDocumentShortcuts.mockImplementation(design.useDocumentShortcuts)
@@ -87,7 +87,8 @@ function mount(realEditor?: Editor) {
     handle({ target: field })
     await nextTick()
   }
-  return { editor, listen, button, inputs, dialog, counter, status, keydown, click, input }
+  const highlighted = () => elements.find(el => el.tag === 'mark')?.text
+  return { editor, listen, button, inputs, dialog, counter, status, keydown, click, input, highlighted }
 }
 
 test('Ctrl/⌘+F opens a non-modal dialog or selects Find again, Escape returns focus', async () => {
@@ -225,6 +226,20 @@ test('Replace follows the shape selected in Layers even though the match is its 
   await nextTick()
   await click('Replace')
   expect(labels.map(label => label.text)).toEqual(['cat', 'dog'])
+})
+
+test('Next and Previous highlight the matching characters within one layer', async () => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  graph.createNode('TEXT', page.id, { text: 'one cat, two CAT' })
+  const { click, input, highlighted } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  expect(highlighted()).toBe('cat')
+  await click('Next')
+  expect(highlighted()).toBe('CAT')
+  await click('Previous')
+  expect(highlighted()).toBe('cat')
 })
 
 test('Undo restores the focused occurrence within the same layer after Replace all', async () => {

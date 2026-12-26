@@ -124,14 +124,65 @@ test.each(['default', 'instance'])('Replace persists a component text property %
   expect(editor.undo.canUndo).toBe(false)
 })
 
-test('Replace all updates a shared text default once and preserves the locked instance on reopen', async () => {
+function sharedLabels(text: string) {
   const editor = createEditor()
   const { graph, state } = editor
   const component = graph.createNode('COMPONENT', state.currentPageId)
-  const first = graph.createNode('TEXT', component.id, { text: 'cat cat' })
+  const first = graph.createNode('TEXT', component.id, { text })
   const second = graph.createNode('TEXT', component.id)
   const property = editor.exposeComponentProperty(first.id, 'TEXT', 'Label')!
   editor.bindComponentProperty(second.id, 'TEXT', property)
+  return { editor, graph, state, component, first, second, property }
+}
+
+test('Replace protects every label of a locked instance when one match changes a shared default', async () => {
+  const { editor, graph, state, component, first, second } = sharedLabels('cat')
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  graph.updateNode(instance.id, { locked: true })
+  await Promise.resolve()
+  editor.undo.clear()
+
+  replaceTextMatches(editor, findTextMatches(graph, 'cat').slice(0, 1), 'dog', 'Replace')
+  await Promise.resolve()
+  expect([first.text, second.text]).toEqual(['dog', 'dog'])
+  expect.soft(graph.getChildren(instance.id).map(layer => layer.text)).toEqual(['cat', 'cat'])
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const [main, locked] = reopened.graph.getChildren(reopened.state.currentPageId)
+  expect(reopened.graph.getChildren(main!.id).map(layer => layer.text)).toEqual(['dog', 'dog'])
+  expect(reopened.graph.getChildren(locked!.id).map(layer => layer.text)).toEqual(['cat', 'cat'])
+  editor.undoAction()
+  expect(graph.getNode(instance.id)?.instanceOverrides.descendants.size).toBe(0)
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test.each(['inherited', 'assigned'])('Replace all on the instance page respects a locked sibling with %s text', async scope => {
+  const { editor, graph, component, second, property } = sharedLabels(scope === 'assigned' ? 'lion' : 'cat')
+  graph.updateNode(second.id, { locked: true })
+  const page = graph.addPage('Back')
+  const instance = graph.createInstance(component.id, page.id)!
+  if (scope === 'assigned') editor.setInstanceComponentProperty(instance.id, property, 'cat')
+  await editor.switchPage(page.id)
+  editor.undo.clear()
+
+  const matches = findTextMatches(graph, 'cat', { pageId: page.id })
+  expect(replaceTextMatches(editor, matches, 'dog', 'Replace all')).toEqual({ replaced: 1, skippedLocked: 1 })
+  await Promise.resolve()
+  expect.soft(graph.getChildren(instance.id).map(layer => layer.text)).toEqual(['dog', 'cat'])
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const back = reopened.graph.getPages()[1]!
+  await reopened.switchPage(back.id)
+  const [copy] = reopened.graph.getChildren(back.id)
+  expect(reopened.graph.getChildren(copy!.id).map(layer => layer.text)).toEqual(['dog', 'cat'])
+  editor.undoAction()
+  await Promise.resolve()
+  expect(graph.getChildren(instance.id).map(layer => layer.text)).toEqual(['cat', 'cat'])
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test('Replace all updates a shared text default once and preserves the locked instance on reopen', async () => {
+  const { editor, graph, state, component } = sharedLabels('cat cat')
   const instance = graph.createInstance(component.id, state.currentPageId)!
   graph.updateNode(instance.id, { locked: true })
   await Promise.resolve()
@@ -145,13 +196,7 @@ test('Replace all updates a shared text default once and preserves the locked in
 })
 
 test.each(['Replace', 'Replace all'])('%s keeps a locked source linked to its original shared text default', async action => {
-  const editor = createEditor()
-  const { graph, state } = editor
-  const component = graph.createNode('COMPONENT', state.currentPageId)
-  const first = graph.createNode('TEXT', component.id, { text: 'cat' })
-  const second = graph.createNode('TEXT', component.id)
-  const property = editor.exposeComponentProperty(first.id, 'TEXT', 'Label')!
-  editor.bindComponentProperty(second.id, 'TEXT', property)
+  const { editor, graph, component, first, second, property } = sharedLabels('cat')
   graph.updateNode(second.id, { locked: true })
   editor.undo.clear()
   const matches = findTextMatches(graph, 'cat')
@@ -217,6 +262,22 @@ test('focus switches to the matching page before selecting and zooming', async (
   })
   await focusTextMatch(editor, findTextMatches(editor.graph, 'cat')[0]!)
   expect(zoom).toHaveBeenCalledOnce()
+})
+
+test('Replace renames shapes that follow their label and Undo restores both together', () => {
+  const editor = createEditor()
+  const { graph } = editor
+  const automatic = editor.createShape('SHAPE_WITH_TEXT', 0, 0, 100, 100)
+  const custom = editor.createShape('SHAPE_WITH_TEXT', 150, 0, 100, 100)
+  graph.updateNode(automatic, { name: 'cat' })
+  graph.updateNode(custom, { name: 'Pet', autoRename: false })
+  for (const id of [automatic, custom]) graph.updateNode(graph.getChildren(id)[0]!.id, { text: 'cat' })
+  replaceTextMatches(editor, findTextMatches(graph, 'cat'), 'dog', 'Replace all')
+  expect(graph.getNode(automatic)?.name).toBe('dog')
+  expect(graph.getNode(custom)?.name).toBe('Pet')
+  editor.undoAction()
+  expect(graph.getNode(automatic)?.name).toBe('cat')
+  expect(graph.getChildren(automatic)[0]?.text).toBe('cat')
 })
 
 test.each(['Replace', 'Replace all'])('%s protects locked copies when a main component synchronizes', async label => {

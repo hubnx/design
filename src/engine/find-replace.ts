@@ -2,9 +2,11 @@ import { resizedPathTextGlyphs, type Editor } from '@open-pencil/core'
 import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import { adjustRunsForDelete, getStyleAt, insertRunsWithStyle } from '@open-pencil/core/text'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { generatedFrameOwner } from '@open-pencil/scene-graph/generated'
+import { findComponentPropertyTargets } from '@open-pencil/scene-graph/components'
+import { generatedFrameKind, generatedFrameOwner, generatedFrameText } from '@open-pencil/scene-graph/generated'
 import { copySources, hasInstanceOverride, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
 import { bindingOverrideField } from '@open-pencil/scene-graph/instances/overrides'
+import { defaultNodeName } from '@open-pencil/scene-graph/node-defaults'
 import { isLocked } from './easy.ts'
 import { openPage } from './pages.ts'
 
@@ -69,37 +71,56 @@ function cannotReflow(node: SceneNode) {
   return !!textPathData && (!box || !glyphs?.length || !resizedPathTextGlyphs(node, glyphs, box, box))
 }
 
-// On reopen the property supplies the text again, even if the layer itself was saved.
-function updateTextProperty(editor: Editor, node: SceneNode, targets: ReadonlyMap<string, TextMatch[]>) {
-  const property = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')
-  if (!property) return
-  const { propertyId } = property
-  const context = editor.getComponentPropertyAuthoring(node.id)
-  if (context) {
-    for (const owner of context.owners) {
-      const definition = owner.componentPropertyDefinitions.find(def => def.id === propertyId)
-      if (!definition) continue
-      if (definition.defaultValue === node.text) return
-      // Changing the default writes through even to locked sources outside the search.
-      const bindings = editor.getComponentPropertyBindings(owner.id, propertyId)
-      const protectedSource = bindings.some(({ nodeId }) => !targets.has(nodeId) &&
-        (isLocked(editor, nodeId) || cannotReflow(editor.graph.getNode(nodeId)!)))
-      if (protectedSource) {
-        for (const { nodeId } of bindings) {
-          if (targets.has(nodeId)) editor.bindComponentProperty(nodeId, 'TEXT', null)
+// A shared default can change more sources than the search targeted. Identify all their
+// copies before editing, but wait to write the property until every range has been replaced.
+function prepareTextProperties(editor: Editor, targets: ReadonlyMap<string, TextMatch[]>, componentText: Set<string>) {
+  const { graph } = editor
+  const handled = new Set<string>()
+  const updates: (() => void)[] = []
+  const protectedLabel = (id: string) => !targets.has(id) && (isLocked(editor, id) || cannotReflow(graph.getNode(id)!))
+  for (const id of targets.keys()) {
+    if (handled.has(id)) continue
+    const node = graph.getNode(id)!
+    const property = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')
+    if (!property) continue
+    const { propertyId } = property
+    const context = editor.getComponentPropertyAuthoring(id)
+    if (context) {
+      const owner = context.owners.find(layer => layer.componentPropertyDefinitions.some(def => def.id === propertyId))
+      if (!owner) continue
+      const sources = editor.getComponentPropertyBindings(owner.id, propertyId).map(binding => binding.nodeId)
+      for (const source of sources) handled.add(source)
+      if (sources.some(protectedLabel)) {
+        for (const source of sources) {
+          if (targets.has(source)) editor.bindComponentProperty(source, 'TEXT', null)
         }
       } else {
-        editor.setComponentPropertyDefault(owner.id, propertyId, node.text)
+        for (const source of sources) componentText.add(source)
+        updates.push(() => editor.setComponentPropertyDefault(owner.id, propertyId, node.text))
       }
-      return
+      continue
     }
-    return
+    const instance = graph.closest(id, layer => layer.type === 'INSTANCE' &&
+      editor.getInstanceComponentPropertyDefinitions(layer.id).some(def => def.id === propertyId))
+    if (!instance) continue
+    const copies = findComponentPropertyTargets(graph, instance, propertyId).map(copy => copy.node.id)
+    for (const copy of copies) handled.add(copy)
+    if (!copies.some(protectedLabel)) {
+      updates.push(() => {
+        if (instance.componentPropertyAssignments[propertyId] !== node.text) {
+          editor.setInstanceComponentProperty(instance.id, propertyId, node.text)
+        }
+      })
+    } else if (propertyId in instance.componentPropertyAssignments) {
+      // An assignment wins over individual text overrides on reopen. Keep its current
+      // values as per-label overrides instead, so the locked sibling keeps its text.
+      for (const copy of copies) recordInstanceOverride(graph, copy, ['text'])
+      const assignments = { ...instance.componentPropertyAssignments }
+      delete assignments[propertyId]
+      graph.updateNode(instance.id, { componentPropertyAssignments: assignments })
+    }
   }
-  const instance = editor.graph.closest(node.id, layer => layer.type === 'INSTANCE' &&
-    editor.getInstanceComponentPropertyDefinitions(layer.id).some(def => def.id === propertyId))
-  if (instance && instance.componentPropertyAssignments[propertyId] !== node.text) {
-    editor.setInstanceComponentProperty(instance.id, propertyId, node.text)
-  }
+  return updates
 }
 
 export function replaceTextMatches(editor: Editor, matches: TextMatch[], replacement: string, label: string) {
@@ -135,27 +156,29 @@ export function replaceTextMatches(editor: Editor, matches: TextMatch[], replace
   // Component edits reach copies even outside the search scope. Keep their overrides in the same undo step.
   if (componentText.size) populateAllFigPages(graph)
   editor.recordEdit({ label, selection: 'restore' }, () => {
+    // Writing to a linked copy would detach it from future edits to its component.
+    for (const id of targets.keys()) {
+      const node = graph.getNode(id)!
+      if (!node.componentId || !componentText.has(node.componentId)) continue
+      if (node.text !== graph.getNode(node.componentId)?.text || textFields.some(field => hasInstanceOverride(graph, id, field))) continue
+      targets.delete(id)
+    }
+    const updates = prepareTextProperties(editor, targets, componentText)
     if (componentText.size) {
       for (const node of graph.nodes.values()) {
-        if (node.type !== 'TEXT') continue
-        if (!targets.has(node.id)) {
-          const locked = isLocked(editor, node.id)
-          if (!locked && !node.textPathData) continue
-          if (copySources(graph, node).isDisjointFrom(componentText)) continue
-          if (!locked && !cannotReflow(node)) continue
-          recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
-          // Claim just the inherited text binding so other fields still follow the component.
-          if (node.boundVariables.text) graph.bindVariable(node.id, 'text', node.boundVariables.text)
-          continue
-        }
-        // Writing to a linked copy would detach it from future edits to its component.
-        if (!node.componentId || !componentText.has(node.componentId)) continue
-        if (node.text !== graph.getNode(node.componentId)?.text || textFields.some(field => hasInstanceOverride(graph, node.id, field))) continue
-        targets.delete(node.id)
+        if (node.type !== 'TEXT' || targets.has(node.id)) continue
+        const locked = isLocked(editor, node.id)
+        if (!locked && !node.textPathData) continue
+        if (copySources(graph, node).isDisjointFrom(componentText)) continue
+        if (!locked && !cannotReflow(node)) continue
+        recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
+        // Claim just the inherited text binding so other fields still follow the component.
+        if (node.boundVariables.text) graph.bindVariable(node.id, 'text', node.boundVariables.text)
       }
     }
     for (const [id, ranges] of targets) {
-      let { text, styleRuns } = graph.getNode(id)!
+      const node = graph.getNode(id)!
+      let { text, styleRuns } = node
       // Search returns ranges in reading order. Work backwards to preserve earlier offsets.
       for (const { start, end } of ranges.reverse()) {
         const style = getStyleAt(styleRuns, start)
@@ -165,9 +188,12 @@ export function replaceTextMatches(editor: Editor, matches: TextMatch[], replace
       }
       editor.unbindVariable(id, 'text')
       editor.updateNodeWithUndo(id, { text, styleRuns }, label)
+      const frame = generatedFrameOwner(graph, node)
+      if (frame?.autoRename && generatedFrameKind(frame)?.namedByText && generatedFrameText(graph, frame)?.id === id) {
+        editor.updateNodeWithUndo(frame.id, { name: text.trim() ? text : defaultNodeName(frame.type) }, label)
+      }
     }
-    // A property can drive several layers. Finish using their original offsets before it updates them.
-    for (const id of targets.keys()) updateTextProperty(editor, graph.getNode(id)!, targets)
+    for (const update of updates) update()
   })
   return { replaced, skippedLocked, ...(skippedPaths.size > 0 && { skippedPaths }) }
 }

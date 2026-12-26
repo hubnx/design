@@ -31,6 +31,17 @@ const search = computed(() => {
 })
 const matches = computed(() => search.value ?? [])
 const current = computed(() => matches.value[index.value])
+const preview = computed(() => {
+  if (!current.value) return
+  const { nodeId, start, end } = current.value
+  const text = editor.graph.getNode(nodeId)!.text
+  const context = 24
+  return {
+    before: (start > context ? '…' : '') + text.slice(Math.max(0, start - context), start),
+    match: text.slice(start, end),
+    after: text.slice(end, end + context) + (end + context < text.length ? '…' : ''),
+  }
+})
 const canReplace = computed(() => current.value && !current.value.locked && current.value.pageId === editor.state.currentPageId)
 const counter = computed(() => {
   if (!search.value) return 'Couldn’t search all pages.'
@@ -212,6 +223,7 @@ onUnmounted(() => {
             <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
           </button>
         </div>
+        <div v-if="preview" class="preview" dir="auto">{{ preview.before }}<mark>{{ preview.match }}</mark>{{ preview.after }}</div>
         <label>Replace
           <input v-model="replacement" class="title-field">
         </label>
@@ -251,6 +263,8 @@ label { display: grid; gap: var(--space-1); }
 .title-field { width: 100%; box-sizing: border-box; min-width: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-2); }
 output { margin-right: auto; font-variant-numeric: var(--font-numeric); }
+.preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+mark { background: var(--accent); color: var(--on-accent); }
 .options { justify-content: space-between; }
 .options label { display: flex; align-items: center; min-height: var(--touch-min); gap: var(--space-2); }
 input[type=checkbox] {
