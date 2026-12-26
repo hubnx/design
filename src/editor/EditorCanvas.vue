@@ -30,8 +30,11 @@ const recordNudge = (event: Event) => { if (!/^(Arrow|Shift)/.test((event as Key
 for (const press of presses) window.addEventListener(press, recordNudge, true)
 onUnmounted(() => { for (const press of presses) window.removeEventListener(press, recordNudge, true) })
 
+// The shared feedback dialog lives outside Vue, but the editor listens on window.
+const dialogOpen = () => props.dialogOpen || globalThis.document?.querySelector?.('.feedback-popup[open]')
+
 useEditorKeyboard({
-  active: () => !props.dialogOpen && !!editor.textEditor,
+  active: () => !dialogOpen() && !!editor.textEditor,
   ignore(event) {
     const target = event.target as Element | null
     // Arrows nudge the artwork only from the canvas or the page itself; a focused control keeps them.
@@ -107,7 +110,7 @@ watch(() => [editor.state.editingTextId, editor.state.sceneVersion, editor.state
 const stops: (() => void)[] = []
 onMounted(() => {
   if (!stage.value) return
-  const enabled = () => props.editable && !props.dialogOpen
+  const enabled = () => props.editable && !dialogOpen()
   canvasView = createCanvasView(editor, room())
   stops.push(
     followKeyboard(stage.value, open => { keyboardOpen = open; fitRoom() }),

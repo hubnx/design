@@ -43,6 +43,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .button-main:enabled:active, button.download:enabled:active { background: var(--accent-pressed); }
 .button-secondary { min-height: var(--height-control); padding: var(--space-0) var(--space-4); background: var(--surface-2); }
 .button-quiet { min-height: var(--height-compact); padding: var(--space-0) var(--space-2); }
+.toolbar-actions .button-quiet { min-height: var(--touch-min); padding-inline: var(--space-4); }
 .icon-button { width: var(--height-control); height: var(--height-control); padding: var(--space-0); }
 .icon-button.compact { width: var(--height-compact); height: var(--height-compact); }
 .button-secondary:enabled:hover, .button-quiet:enabled:hover, .icon-button:enabled:hover, .rail-tool:enabled:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
@@ -128,6 +129,13 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .rail-tool { flex: 1 0 var(--width-rail); min-height: var(--touch-min); }
   .rail-tool.active { box-shadow: inset var(--space-0) var(--focus-ring-width) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
   .icon-rail { width: var(--icon-bar); height: var(--icon-bar); }
+}
+
+/* On narrow phones keep Download with history and put Feedback at the end of the file row. */
+@media (max-width: 480px) and (orientation: portrait) {
+  .toolbar-actions { display: contents; }
+  .toolbar-actions > button { order: 3; margin-left: auto; }
+  .toolbar-actions .button-quiet { order: 5; }
 }
 
 /* Sideways phone (height <500 and landscape): rail and settings sit left of the canvas (§6). */

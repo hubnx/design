@@ -1,33 +1,18 @@
-import { readFileSync } from 'node:fs'
-import { relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LicensesPlaceholder, renderLicenses, shippedPackages } from '@hubnx/web-parts/licenses'
 import { otherApps, type AppSlug } from '@hubnx/web-parts/more-from-hub-nexus'
-import { createServer } from 'vite'
 import { compileTemplate } from 'vue/compiler-sfc'
 import { beforeAll, expect, test } from 'vitest'
-import config, { noticesAtSource } from '../vite.config.ts'
+import { transformedPages } from '../tests/helpers/site-pages.ts'
+import { noticesAtSource } from '../vite.config.ts'
 import { JOBS } from './jobs.ts'
 import { listTemplates, thumbnailUrl } from './templates/catalogue.ts'
 
-const pages: Record<string, string> = {}
-const information = ['about', 'privacy', 'terms', 'licenses']
+let pages: Record<string, string>
+const information = ['about', 'privacy', 'terms', 'licenses', 'feedback']
 
 beforeAll(async () => {
-  // Let Vite insert the tags in document order, without opening a port or watching files.
-  const vite = await createServer({
-    configFile: false, plugins: config.plugins,
-    server: { middlewareMode: true, watch: null, hmr: false, preTransformRequests: false },
-    optimizeDeps: { noDiscovery: true },
-  })
-  try {
-    const inputs = config.build!.rolldownOptions!.input as Record<string, string>
-    for (const [name, file] of Object.entries(inputs)) {
-      pages[name] = await vite.transformIndexHtml('/' + relative('.', file), readFileSync(file, 'utf8'))
-    }
-  } finally {
-    await vite.close()
-  }
+  pages = await transformedPages()
 })
 
 test('every page carries the icon, and every plain page links home once before main and to all information pages after it', () => {
@@ -111,7 +96,7 @@ test('information pages have distinct titles and a single heading in the reading
 
 test('About asks what is missing and shows the complete shared list once, excluding Design', () => {
   const html = pages.about
-  expect(html).toContain("<p>We want hubnx Design to be the best free design app. What's missing?</p>")
+  expect(html).toContain(`<p>We want hubnx Design to be the best free design app. What's missing? <a href="/feedback/">Tell us</a>.</p>`)
   expect(html).toMatch(/Canva.*Figma/)
   expect(html).toContain('<h2>More from Hub Nexus</h2>')
   expect(html).toContain('the next-generation productivity suite, free, with AI built in. Design is next.')

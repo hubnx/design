@@ -1,0 +1,32 @@
+@import '@hubnx/web-parts/web-parts.css' layer(web-parts);
+
+/* The shared form leaves .button and .segmented to the host app. */
+.feedback-popup { overflow-wrap: anywhere; }
+.feedback-popup [hidden] { display: none; }
+.feedback-popup .popup-close { width: var(--touch-min); height: var(--touch-min); }
+.feedback-form { grid-template-columns: minmax(0, 1fr); }
+.feedback-form :is(input, textarea) { min-width: 0; min-height: var(--touch-min); }
+@media (max-width: 899px) {
+  .feedback-form :is(input, textarea) { font-size: var(--text-phone-input); }
+}
+:is(.feedback-popup, .feedback-form) {
+  .segmented { display: flex; flex-wrap: wrap; background: var(--surface-2); border-radius: var(--radius); }
+  :is(.button, .segmented button) {
+    min-height: var(--touch-min);
+    padding: 0 var(--space-4);
+    border: 0;
+    border-radius: var(--radius);
+    font: var(--weight-medium) var(--text-control)/var(--line-height-ui) var(--font-ui);
+    color: var(--ink);
+    background: var(--surface-2);
+    cursor: pointer;
+  }
+  button[aria-pressed="true"] { color: var(--accent); background: var(--selected); }
+  button[aria-pressed="true"]::before { content: '✓ ' / ''; }
+  button:enabled:hover { box-shadow: inset 0 0 0 var(--stroke-width) var(--muted); }
+  button:enabled:active { box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink); }
+  .button-primary:enabled { color: var(--on-accent); background: var(--accent); }
+  .button-primary:enabled:hover { background: var(--accent-hover); box-shadow: none; }
+  .button-primary:enabled:active { background: var(--accent-pressed); box-shadow: none; }
+  button:disabled { color: var(--muted); background: var(--surface-2); cursor: not-allowed; }
+}
