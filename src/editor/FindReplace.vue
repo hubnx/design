@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { findTextMatches, focusTextMatch, replaceTextMatches, useEditor, type TextMatch } from '../engine/index.ts'
+import { findTextMatches, focusTextMatch, replaceTextMatches, useDocumentShortcuts, useEditor, type TextMatch } from '../engine/index.ts'
 
 const editor = useEditor()
+const documentShortcuts = useDocumentShortcuts()
 const opener = useTemplateRef<HTMLButtonElement>('opener')
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const field = useTemplateRef<HTMLInputElement>('field')
@@ -38,7 +39,18 @@ const counter = computed(() => {
 })
 
 let focused: TextMatch | undefined
+let beforeReplace = new WeakMap<object, TextMatch>()
+const stopHistory = editor.onEditorEvent('history:changed', (change, step) => {
+  if (change !== 'undo' || !step) return
+  const restored = beforeReplace.get(step)
+  if (restored) {
+    void focusTextMatch(editor)
+    focused = restored
+    status.value = ''
+  }
+})
 watch([open, query, matchCase, wholeWord, allPages], () => {
+  beforeReplace = new WeakMap()
   index.value = 0
   return navigate(0)
 })
@@ -47,8 +59,9 @@ function followSelection() {
   if (!open.value) return
   const { currentPageId: pageId, selectedIds: selected } = editor.state
   // A page switch made by Next or Previous already has an occurrence to show.
-  if (focused?.pageId === pageId && (!selected.size || selected.has(focused.nodeId))) return
-  const at = selected.size ? matches.value.findIndex(match => match.pageId === pageId && selected.has(match.nodeId)) : -1
+  const isSelected = (match: TextMatch) => selected.has(match.ownerId ?? match.nodeId)
+  if (focused?.pageId === pageId && (!selected.size || isSelected(focused))) return
+  const at = selected.size ? matches.value.findIndex(match => match.pageId === pageId && isSelected(match)) : -1
   if (at < 0 && focused?.pageId === pageId) return
   index.value = at >= 0 ? at : matches.value.findIndex(match => match.pageId === pageId)
   focused = current.value
@@ -93,6 +106,8 @@ function navigate(step: number) {
 function replace(action: 'Replace' | 'Replace all') {
   if (action === 'Replace' && !canReplace.value) return
   const targets = action === 'Replace' ? [current.value!] : matches.value
+  const anchor = current.value
+  const previous = editor.undo.peekUndo()
   let result
   try { result = replaceTextMatches(editor, targets, replacement.value, action) }
   catch {
@@ -100,8 +115,15 @@ function replace(action: 'Replace' | 'Replace all') {
     status.value = 'Couldn’t replace text. Try again.'
     return
   }
-  const { replaced, skippedLocked } = result
+  const { replaced, skippedLocked, skippedPaths } = result
+  const step = editor.undo.peekUndo()
+  if (replaced && anchor && step && step !== previous) beforeReplace.set(step, anchor)
+  const pathWarning = 'Skipped text on a path. Check for missing fonts.'
   if (action === 'Replace') {
+    if (skippedPaths) {
+      status.value = pathWarning
+      return
+    }
     // A case change can leave a match inside the replacement. Advance past it.
     const target = targets[0]!
     const end = target.start + replacement.value.length
@@ -109,8 +131,7 @@ function replace(action: 'Replace' | 'Replace all') {
     return navigate(0)
   }
   // Earlier replacements in this layer move the start of the focused occurrence.
-  const anchor = targets[index.value]
-  if (anchor && !anchor.locked) {
+  if (anchor && !anchor.locked && !skippedPaths?.has(anchor.nodeId)) {
     let start = anchor.start
     for (let i = index.value - 1; i >= 0; i--) {
       const earlier = targets[i]!
@@ -124,6 +145,7 @@ function replace(action: 'Replace' | 'Replace all') {
     const layers = new Set(targets.filter(match => match.locked).map(match => match.nodeId)).size || skippedLocked
     status.value += ` ${layers} locked layer${layers === 1 ? '' : 's'} skipped.`
   }
+  if (skippedPaths) status.value += ` ${pathWarning}`
 }
 
 function show() {
@@ -157,6 +179,7 @@ function keydown(event: KeyboardEvent) {
 
 onMounted(() => window.addEventListener?.('keydown', keydown, { capture: true }))
 onUnmounted(() => {
+  stopHistory()
   if (focused) { focused = undefined; void focusTextMatch(editor) }
   window.removeEventListener?.('keydown', keydown, { capture: true })
 })
@@ -168,7 +191,7 @@ onUnmounted(() => {
       aria-haspopup="dialog" aria-keyshortcuts="Control+F Meta+F" @click="show">
       <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
     </button>
-    <dialog ref="dialog" role="dialog" aria-labelledby="find-title">
+    <dialog ref="dialog" role="dialog" aria-labelledby="find-title" @keydown="documentShortcuts">
       <div class="panel-header">
         <h2 id="find-title">Find and replace</h2>
         <button class="icon-button" aria-label="Close" title="Close (Esc)" @click="close">

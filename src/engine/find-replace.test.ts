@@ -144,6 +144,32 @@ test('Replace all updates a shared text default once and preserves the locked in
   expect(reopened.graph.getChildren(locked!.id).map(layer => layer.text)).toEqual(['cat cat', 'cat cat'])
 })
 
+test.each(['Replace', 'Replace all'])('%s keeps a locked source linked to its original shared text default', async action => {
+  const editor = createEditor()
+  const { graph, state } = editor
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const first = graph.createNode('TEXT', component.id, { text: 'cat' })
+  const second = graph.createNode('TEXT', component.id)
+  const property = editor.exposeComponentProperty(first.id, 'TEXT', 'Label')!
+  editor.bindComponentProperty(second.id, 'TEXT', property)
+  graph.updateNode(second.id, { locked: true })
+  editor.undo.clear()
+  const matches = findTextMatches(graph, 'cat')
+  const targets = action === 'Replace' ? matches.slice(0, 1) : matches
+  expect(replaceTextMatches(editor, targets, 'dog', action))
+    .toEqual({ replaced: 1, skippedLocked: targets.length - 1 })
+  expect([first.text, second.text]).toEqual(['dog', 'cat'])
+  expect(component.componentPropertyDefinitions[0]?.defaultValue).toBe('cat')
+  expect(second.componentPropertyReferences[0]?.propertyId).toBe(property)
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const [main] = reopened.graph.getChildren(reopened.state.currentPageId)
+  expect(reopened.graph.getChildren(main!.id).map(layer => layer.text)).toEqual(['dog', 'cat'])
+  editor.undoAction()
+  expect(graph.getNode(first.id)).toMatchObject({ text: 'cat', componentPropertyReferences: [{ propertyId: property }] })
+  expect(editor.undo.canUndo).toBe(false)
+})
+
 test('Replace all leaves an already matching replacement bound to its variable', () => {
   const editor = createEditor()
   const { graph, state } = editor

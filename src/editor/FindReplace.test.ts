@@ -1,11 +1,11 @@
 // @vitest-environment vue-client
-import { createRenderer, nextTick, reactive } from 'vue'
+import { createRenderer, h, nextTick, reactive } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import type { Editor, TextMatch } from '../engine/index.ts'
 import FindReplace from './FindReplace.vue'
 
 const engine = vi.hoisted(() => ({
-  useEditor: vi.fn(), findTextMatches: vi.fn(), focusTextMatch: vi.fn(), replaceTextMatches: vi.fn(),
+  useEditor: vi.fn(), useDocumentShortcuts: vi.fn(), findTextMatches: vi.fn(), focusTextMatch: vi.fn(), replaceTextMatches: vi.fn(),
 }))
 vi.mock('../engine/index.ts', () => engine)
 
@@ -23,9 +23,10 @@ const design = await vi.importActual<typeof import('../engine/index.ts')>('../en
 
 function mount(realEditor?: Editor) {
   const state = reactive({ sceneVersion: 0, currentPageId: 'front', selectedIds: new Set<string>() })
-  const editor = { state, graph: {} }
+  const editor = { state, graph: {}, onEditorEvent: () => () => {}, undo: { peekUndo: () => undefined } }
   engine.useEditor.mockReturnValue(realEditor ?? editor)
   if (realEditor) {
+    engine.useDocumentShortcuts.mockImplementation(design.useDocumentShortcuts)
     engine.findTextMatches.mockImplementation(design.findTextMatches)
     engine.replaceTextMatches.mockImplementation(design.replaceTextMatches)
     engine.focusTextMatch.mockImplementation(design.focusTextMatch)
@@ -52,7 +53,10 @@ function mount(realEditor?: Editor) {
     setText(node, text) { node.text = text },
     insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null,
   })
-  const app = renderer.createApp(FindReplace)
+  const app = renderer.createApp({ setup() {
+    if (realEditor) design.provideEditor(realEditor)
+    return () => h(FindReplace)
+  } })
   app.mount({ tag: 'root' })
   onTestFinished(() => {
     app.unmount()
@@ -204,6 +208,79 @@ test('All pages finds and replaces on unopened pages of a reopened design', asyn
   expect(editor.graph.getChildren(back.id)[0]?.text).toBe('dog')
   editor.undoAction()
   expect(editor.graph.getChildren(back.id)[0]?.text).toBe('cat')
+})
+
+test('Replace follows the shape selected in Layers even though the match is its text child', async () => {
+  const { editor, graph } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const shapes = [0, 150].map(x => editor.createShape('SHAPE_WITH_TEXT', x, 0, 100, 100))
+  const labels = shapes.map(id => graph.getChildren(id).find(child => child.type === 'TEXT')!)
+  for (const label of labels) graph.updateNode(label.id, { text: 'cat' })
+  const { click, input } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  await input(1, 'dog')
+  expect(editor.state.selectedIds).toEqual(new Set([shapes[0]]))
+  editor.select([shapes[1]!])
+  await nextTick()
+  await click('Replace')
+  expect(labels.map(label => label.text)).toEqual(['cat', 'dog'])
+})
+
+test('Undo restores the focused occurrence within the same layer after Replace all', async () => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const label = graph.createNode('TEXT', page.id, { text: 'cat cat' })
+  const { click, input } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  await click('Next')
+  await input(1, 'dog')
+  await click('Replace all')
+  expect(label.text).toBe('dog dog')
+  editor.undoAction()
+  await nextTick()
+  await input(1, 'kitten')
+  await click('Replace')
+  expect(graph.getNode(label.id)?.text).toBe('cat kitten')
+})
+
+test('Ctrl+Z on Replace undoes the document edit and a text field keeps its own undo', async () => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const label = graph.createNode('TEXT', page.id, { text: 'cat cat' })
+  const { dialog, button, inputs, click, input } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  await input(1, 'dog')
+  await click('Replace')
+  expect(label.text).toBe('dog cat')
+  vi.stubGlobal('HTMLInputElement', class { static [Symbol.hasInstance](target: Element) { return target.tag === 'input' } })
+  vi.stubGlobal('HTMLTextAreaElement', class {})
+  vi.stubGlobal('HTMLElement', class {})
+  function undoFrom(target: Element) {
+    const event = { key: 'z', code: 'KeyZ', ctrlKey: true, preventDefault: vi.fn(), composedPath: () => [target, dialog] }
+    const handle = dialog.onKeydown as ((key: typeof event) => void) | undefined
+    handle?.(event)
+    return event.preventDefault
+  }
+  expect(undoFrom(inputs[1]!)).not.toHaveBeenCalled()
+  expect(graph.getNode(label.id)?.text).toBe('dog cat')
+  expect(undoFrom(button('Replace'))).toHaveBeenCalledOnce()
+  expect(graph.getNode(label.id)?.text).toBe('cat cat')
+})
+
+test('Replace all counts only changed occurrences within a layer', async () => {
+  const { editor, graph, page } = design.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const label = graph.createNode('TEXT', page.id, { text: 'cat Cat' })
+  const { status, click, input } = mount(editor)
+  await click('Find and replace')
+  await input(0, 'cat')
+  await input(1, 'Cat')
+  await click('Replace all')
+  expect(label.text).toBe('Cat Cat')
+  expect(status.text).toBe('Replaced 1.')
 })
 
 test('All pages follows a manual page switch and the matching layer selected there', async () => {

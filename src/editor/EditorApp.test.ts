@@ -108,6 +108,7 @@ vi.mock('../engine/index.ts', async () => ({
   serializeDocument,
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
+  useDocumentShortcuts: vi.fn(),
   CanvasRoot: 'canvas-root',
   CanvasSurface: 'canvas-surface',
 }))
@@ -541,10 +542,12 @@ test('the replacement dialog keeps Cut away from the selected layer until closed
   expect(canCut()).toBe(true)
   click(button('Choose replacement'))
   await nextTick()
-  const dialog = findAll(root, node => node.tag === 'dialog')[0]!
+  const dialog = findAll(root, node => node.tag === 'dialog' && node['aria-labelledby'] === 'fonts-title')[0]!
   expect(dialog.open).toBe(true)
   const cut = Object.assign(new Event('cut', { cancelable: true }), { clipboardData: { setData() {} } })
-  Object.defineProperty(cut, 'target', { value: button('Replace all') })
+  const replaceAll = findAll(dialog, node => node.tag === 'button' && textContent(node) === 'Replace all')[0]
+  expect(replaceAll).toBeDefined()
+  Object.defineProperty(cut, 'target', { value: replaceAll })
   window.dispatchEvent(cut)
   expect(editor.graph.getNode(text.id)).toBeDefined()
   expect(canCut()).toBe(false)
