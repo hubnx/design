@@ -92,7 +92,14 @@ export function editField(editor: Editor, node: SceneNode, { text, caret, inputT
   const instance = findInstanceAncestor(editor.graph, node.id)
   const history = historyFor(editor.graph, node, instance)
   let restore = -1
-  if (history && inputType === 'historyUndo') restore = history.states.findLastIndex((state, i) => i < history.index && state.changes.text === text)
+  if (history && inputType === 'historyUndo') {
+    const { states, index } = history
+    const match = states.findLastIndex((state, i) => i < index && state.changes.text === text)
+    // Retyping a selection can pass through its original words without their
+    // formatting. Prefer the start of that typing group when both match.
+    const start = states.findLastIndex((state, i) => i <= match && state.groupStart)
+    restore = states[start]?.changes.text === text ? start : match
+  }
   if (history && inputType === 'historyRedo') restore = history.states.findIndex((state, i) => i > history.index && state.changes.text === text)
   const restored = history?.states[restore]
   editor.recordEdit({ label: 'Edit text', selection: 'keep', coalesceKey }, () => {

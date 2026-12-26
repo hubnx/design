@@ -86,7 +86,7 @@ async function download() {
           <input v-model="transparent" type="checkbox"> Transparent background
         </label>
         <template v-if="isRaster(prefs.format)">
-          <div class="heading">Scale <span v-if="size" class="dimensions">{{ size.width }} × {{ size.height }} px</span></div>
+          <div class="heading">Scale <output v-if="size">{{ size.width }} × {{ size.height }} px</output></div>
           <div class="choices" role="group" aria-label="Scale">
             <label v-for="factor in 3" :key="factor">
               <input v-model="scale" type="radio" name="scale" :value="factor"> {{ factor }}×
@@ -148,7 +148,7 @@ input { margin: 0; }
 .choices label { flex: 1; justify-content: center; border-radius: inherit; }
 .choices label:has(:checked) { background: var(--selected); color: var(--accent); }
 :disabled, label:has(input:disabled) { cursor: not-allowed; color: var(--muted); }
-.dimensions { font-variant-numeric: var(--font-numeric); }
+output { font-variant-numeric: var(--font-numeric); }
 .download-error { color: var(--wrong); }
 svg { width: var(--icon-row); vertical-align: text-bottom; }
 ul { padding-left: var(--space-4); }

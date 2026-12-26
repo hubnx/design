@@ -7,6 +7,7 @@ import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { type Editor, createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
+import { computerFontFamilies, userFontFamilies } from '../engine/user-fonts.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
@@ -687,6 +688,31 @@ test('the canvas leaves Tab and Shift+Tab to the browser even before a control h
   expect(ignore({ key: 'Enter', target: { tagName: 'A' } } as unknown as KeyboardEvent)).toBe(true)
 })
 
+test('Enter on a font disclosure stays out of the canvas shortcuts', async () => {
+  const { ignore } = await mountWithText()
+  const target = { tagName: 'SUMMARY', closest: () => null }
+  expect(ignore({ key: 'Enter', target } as unknown as KeyboardEvent)).toBe(true)
+})
+
+test('Space on either font disclosure toggles it without reaching the canvas hand tool', async () => {
+  const { root, button } = await mountWithText()
+  const saved = userFontFamilies.value
+  const local = computerFontFamilies.value
+  onTestFinished(() => { userFontFamilies.value = saved; computerFontFamilies.value = local })
+  userFontFamilies.value = ['Saved']
+  computerFontFamilies.value = ['Local']
+  click(button('Text'))
+  await nextTick()
+  const disclosures = findAll(root, node => node.tag === 'summary')
+  expect(disclosures).toHaveLength(2)
+  for (const disclosure of disclosures) {
+    const space = Object.assign(new Event('keydown', { cancelable: true }), { key: ' ' })
+    ;(disclosure.onKeydown as EventListener | undefined)?.(space)
+    expect(space.cancelBubble).toBe(true)
+    expect(space.defaultPrevented).toBe(false)
+  }
+})
+
 test('Enter types in a text only while nothing locks it, and shows a layer without parts its settings', async () => {
   const { editor, page, key } = await mountWithText()
   const group = editor.graph.createNode('GROUP', page.id, { locked: true })
@@ -1231,12 +1257,15 @@ async function componentPanel() {
   const reopened = engine.createDesignEditor().editor
   onTestFinished(() => reopened.dispose())
 
-  async function edit(target: 'component' | 'instance') {
+  async function focus(target: 'component' | 'instance') {
     await engine.openFigBytes(editor, await engine.serializeDocument(editor))
     click(button('Text'))
     await nextTick()
     const field = findAll(root, node => node.tag === 'textarea')[target === 'instance' ? 1 : 0]!
-    const input = focusField(field)
+    return focusField(field)
+  }
+  async function edit(target: 'component' | 'instance') {
+    const input = await focus(target)
     await input('Market')
     await input('Market day')
     return input
@@ -1245,8 +1274,33 @@ async function componentPanel() {
     await engine.openFigBytes(reopened, await engine.serializeDocument(editor))
     return reopened.graph
   }
-  return { editor, graph, card, headline, instance, edit, reopen }
+  return { editor, graph, card, headline, instance, focus, edit, reopen }
 }
+
+test('native Undo of continuous retyping restores the original underline and inheritance when the text matched halfway', async () => {
+  const { editor, graph, card, headline, instance, focus, reopen } = await componentPanel()
+  const styleRuns = [{ start: 4, length: 4, style: { textDecoration: 'UNDERLINE' as const } }]
+  editor.updateNode(headline.id, { styleRuns })
+  graph.syncInstances(card.id)
+  const input = await focus('instance')
+  const copy = () => editor.graph.getChildren(instance.id)[0]!
+  expect(copy().styleRuns).toMatchObject(styleRuns)
+  const replacement = 'Big Sale today'
+  for (let end = 1; end <= replacement.length; end++) await input(replacement.slice(0, end))
+  expect(copy().styleRuns).toEqual([])
+  await input('Big Sale', 'historyUndo')
+  expect(copy().styleRuns).toMatchObject(styleRuns)
+  await input(replacement, 'historyRedo')
+  expect(copy()).toMatchObject({ text: replacement, styleRuns: [] })
+  await input('Big Sale', 'historyUndo')
+  const saved = await reopen()
+  expect(saved.getChildren(instance.id)[0]).toMatchObject({ text: 'Big Sale', styleRuns })
+  for (const design of [editor.graph, saved]) {
+    design.updateNode(headline.id, { text: 'Tomorrow', styleRuns: [] })
+    design.syncInstances(card.id)
+    expect(design.getChildren(instance.id)[0]).toMatchObject({ text: 'Tomorrow', styleRuns: [] })
+  }
+})
 
 test('editing inherited text in the panel persists the unbind on just that instance', async () => {
   const { editor, graph, headline, instance, edit, reopen } = await componentPanel()
