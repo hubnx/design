@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useEditor } from '../engine/index.ts'
 import {
-  FRAMES, SHAPES, iconLabel, insertElement, searchIcons,
+  FRAMES, SHAPES, iconLabel, insertElement, isKnownIcon, isKnownIconSync, searchIcons,
   type CanvasPoint, type ElementRequest, type FrameKind, type ShapeKind,
 } from '../engine/elements.ts'
 
@@ -101,12 +101,13 @@ function parseElementRequest(raw: string): ElementRequest | null {
     if (!data || typeof data !== 'object' || typeof data.id !== 'string') return null
     if (data.kind === 'shape' && SHAPES.some((s) => s.id === data.id)) return { kind: 'shape', id: data.id as ShapeKind }
     if (data.kind === 'frame' && FRAMES.some((f) => f.id === data.id)) return { kind: 'frame', id: data.id as FrameKind }
-    if (data.kind === 'icon' && data.id.trim().length > 0 && data.id.length <= 128) return { kind: 'icon', id: data.id }
+    if (data.kind === 'icon' && isKnownIconSync(editor, data.id) !== false) return { kind: 'icon', id: data.id }
     return null
   } catch { return null }
 }
 
 let stopDrop: (() => void) | undefined
+let mounted = true
 onMounted(() => {
   const host = typeof document !== 'undefined' ? document.getElementById('canvas') : null
   if (!host) return
@@ -116,19 +117,28 @@ onMounted(() => {
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
   }
   const onDrop = (event: DragEvent) => {
-    const raw = !dragItem ? event.dataTransfer?.getData(ELEMENT_MIME) : null
+    const external = !dragItem
+    const raw = external ? event.dataTransfer?.getData(ELEMENT_MIME) : null
     const request = dragItem ?? (raw ? parseElementRequest(raw) : null)
     dragItem = null
     if (!request || !props.canvasReady) return
     event.preventDefault(); event.stopPropagation()
     const rect = (host.querySelector('canvas') ?? host).getBoundingClientRect()
-    void place(request, editor.screenToCanvas(event.clientX - rect.left, event.clientY - rect.top))
+    const at = editor.screenToCanvas(event.clientX - rect.left, event.clientY - rect.top)
+    if (external && request.kind === 'icon' && isKnownIconSync(editor, request.id) === null) {
+      const { graph, state: { currentPageId: pageId } } = editor
+      void isKnownIcon(editor, request.id).then((valid) => {
+        if (mounted && valid && props.canvasReady && editor.graph === graph && editor.state.currentPageId === pageId) void place(request, at)
+      }, () => {})
+      return
+    }
+    void place(request, at)
   }
   host.addEventListener('dragover', onDragOver, true)
   host.addEventListener('drop', onDrop, true)
   stopDrop = () => { host.removeEventListener('dragover', onDragOver, true); host.removeEventListener('drop', onDrop, true) }
 })
-onUnmounted(() => { dragItem = null; stopDrop?.() })
+onUnmounted(() => { mounted = false; dragItem = null; stopDrop?.() })
 </script>
 
 <template>

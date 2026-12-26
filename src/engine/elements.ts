@@ -2,17 +2,21 @@
 import type { Editor } from '@open-pencil/core'
 import { iconColor, placeIcon } from '@open-pencil/core/icons'
 import type { Fill, NodeType, SceneGraph, SceneNode, Stroke, StrokeCap } from '@open-pencil/scene-graph'
+import { compositeOver, contrastRatio, readableForeground } from '@open-pencil/scene-graph/color'
 import { WHITE } from '@open-pencil/scene-graph/constants'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import { isPointInNode } from '@open-pencil/scene-graph/hit-test'
 import { readIcon } from '@open-pencil/scene-graph/icons'
+import { paintOrder } from '@open-pencil/scene-graph/layout'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { clipsChildren } from '@open-pencil/scene-graph/node-defaults'
+import { hitsShape } from '@open-pencil/scene-graph/outline'
+import { paintShows } from '@open-pencil/scene-graph/paints'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 import { claimSlotContent, slotScope } from '@open-pencil/scene-graph/slots'
 import { endEdits } from './document-io.ts'
 import { putOnTop } from './easy.ts'
-import { bundledIcons, loadLucide } from './icons.ts'
+import { bundledIcons, hasLoadedLucideIcon, loadLucide } from './icons.ts'
 
 export type ShapeKind = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'triangle' | 'star' | 'line' | 'arrow'
 export type FrameKind = 'phone' | 'browser' | 'photo-print'
@@ -48,7 +52,7 @@ const solid = (color: Color, opacity = 1): Fill => ({ type: 'SOLID', color: { ..
 const stroke = (color: Color, weight = 4, cap: StrokeCap = 'NONE'): Stroke =>
   ({ type: 'SOLID', color: { ...color }, opacity: 1, visible: true, weight, align: 'CENTER', cap })
 const solidColor = (paints: readonly { type: string; visible: boolean; color: Color; opacity?: number }[], minAlpha = 0): Color | null => {
-  const paint = paints.find((item) => item.visible && item.type === 'SOLID' && (item.opacity ?? 1) * (item.color.a ?? 1) > minAlpha)
+  const paint = paints.findLast((item) => item.visible && item.type === 'SOLID' && (item.opacity ?? 1) * (item.color.a ?? 1) > minAlpha)
   return paint ? { ...paint.color, a: 1 } : null
 }
 const sameColor = (a: Color, b: Color) =>
@@ -62,25 +66,90 @@ function containerBackground(graph: SceneGraph, containerId?: string): Color | n
   return null
 }
 
+/** Visible solid colour painted beneath `point`, walking top-to-bottom through clips and filled shapes. */
+function surfaceColorAt(graph: SceneGraph, pageId: string, point: CanvasPoint): Color | null {
+  const layers: { color: Color; alpha: number }[] = []
+  let stop = false
+  const visit = (node: SceneNode, groupOpacity: number) => {
+    if (stop || node.internalOnly || !node.visible) return
+    const opacity = groupOpacity * node.opacity
+    if (opacity <= 0) return
+    if (node.id !== pageId && clipsChildren(node) && !isPointInNode(graph, node.id, point.x, point.y)) return
+    if (node.type !== 'BOOLEAN_OPERATION') {
+      const children = paintOrder(node)
+      for (let i = children.length - 1; i >= 0; i--) {
+        const child = graph.getNode(children[i]!)
+        if (child) visit(child, opacity)
+        if (stop) return
+      }
+    }
+    if (node.id === pageId || node.isMask || node.type === 'GROUP' || node.type === 'TEXT') return
+    const fills = node.fills.filter(paintShows)
+    if (!fills.length || !isPointInNode(graph, node.id, point.x, point.y)) return
+    if (hitsShape(graph, node, point.x, point.y, 0) === false) return
+    for (let i = fills.length - 1; i >= 0; i--) {
+      const fill = fills[i]!
+      if (fill.type !== 'SOLID') {
+        if ((fill.opacity ?? 1) * opacity >= 0.5) { stop = true; return }
+        continue
+      }
+      const alpha = Math.min(1, (fill.opacity ?? 1) * (fill.color.a ?? 1) * opacity)
+      if (alpha <= 0) continue
+      layers.push({ color: fill.color, alpha })
+      if (alpha >= 0.99) { stop = true; return }
+    }
+  }
+  const page = graph.getNode(pageId)
+  if (page) visit(page, 1)
+  if (!layers.length) return null
+  let coverage = 0
+  let result: Color = { ...WHITE }
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const { color, alpha } = layers[i]!
+    result = coverage === 0 && alpha >= 0.99 ? { ...color, a: 1 } : compositeOver(color, result, alpha)
+    coverage = alpha + coverage * (1 - alpha)
+  }
+  return coverage > 0.5 ? result : null
+}
+
+function surfaceColorForBox(graph: SceneGraph, pageId: string, point: CanvasPoint, size?: { width: number; height: number }): Color | null {
+  const dx = (size?.width ?? 0) / 3
+  const dy = (size?.height ?? 0) / 3
+  const points: CanvasPoint[] = dx > 0 && dy > 0
+    ? [point, { x: point.x - dx, y: point.y - dy }, { x: point.x + dx, y: point.y - dy }, { x: point.x - dx, y: point.y + dy }, { x: point.x + dx, y: point.y + dy }]
+    : dx > 0 ? [point, { x: point.x - dx, y: point.y }, { x: point.x + dx, y: point.y }]
+      : dy > 0 ? [point, { x: point.x, y: point.y - dy }, { x: point.x, y: point.y + dy }] : [point]
+  const samples = points.map((sample) => surfaceColorAt(graph, pageId, sample))
+  let best = samples[0] ?? null
+  let bestCount = 0
+  for (const candidate of samples) {
+    const count = samples.filter((other) => (candidate === null ? other === null : other !== null && sameColor(candidate, other))).length
+    if (count > bestCount) { best = candidate; bestCount = count }
+  }
+  return best
+}
+
 export function iconLabel(name: string): string {
   const raw = (name.includes(':') ? name.slice(name.indexOf(':') + 1) : name).replaceAll('-', ' ')
   return raw ? raw[0]!.toUpperCase() + raw.slice(1) : name
 }
 
-export function elementColor(editor: Editor, containerId?: string): Color {
+export function elementColor(editor: Editor, containerId?: string, point?: CanvasPoint, size?: { width: number; height: number }): Color {
   const selected = editor.getSelectedNode()
-  const background = containerBackground(editor.graph, containerId)
+  const background = point ? surfaceColorForBox(editor.graph, editor.state.currentPageId, point, size) : containerBackground(editor.graph, containerId)
   const visible = (color: Color | null) => (color && (!background || !sameColor(color, background)) ? color : null)
+  const fallback = (): Color =>
+    !background || contrastRatio(ELEMENT_ACCENT, background) >= 3 ? { ...ELEMENT_ACCENT } : { ...readableForeground(background) }
   if (selected) {
     const tinted = readIcon(selected) ? iconColor(editor.graph, selected) : null
-    if (tinted) return visible({ ...tinted, a: 1 }) ?? visible({ ...ELEMENT_ACCENT }) ?? { ...WHITE }
-    // Skip fills that match the target container's background, and white decorative frames that carry their colour on strokes.
+    if (tinted) return visible({ ...tinted, a: 1 }) ?? fallback()
+    // Skip fills that match the visible surface beneath the insertion, and white decorative frames that carry their colour on strokes.
     const fill = selected.id === containerId ? null : visible(solidColor(selected.fills))
     const strokeColor = visible(solidColor(selected.strokes))
     const found = selected.type === 'FRAME' && fill && sameColor(fill, WHITE) && strokeColor ? strokeColor : (fill ?? strokeColor)
     if (found) return found
   }
-  return visible({ ...ELEMENT_ACCENT }) ?? { ...WHITE }
+  return fallback()
 }
 
 function containsVisiblePoint(graph: SceneGraph, pageId: string, nodeId: string, point: CanvasPoint): boolean {
@@ -108,8 +177,7 @@ function placement(editor: Editor, width: number, height: number, at?: CanvasPoi
     const children = editor.graph.getChildren(pageId)
     for (let i = children.length - 1; i >= 0; i--) {
       const child = children[i]!
-      if (child.type !== 'FRAME' || !child.visible || child.locked || readIcon(child)
-        || !editor.acceptsChildren(child.id) || child.width < width || child.height < height) continue
+      if (child.type !== 'FRAME' || !child.visible || child.locked || readIcon(child) || !editor.acceptsChildren(child.id)) continue
       if (isPointInNode(editor.graph, child.id, point.x, point.y)) { parentId = child.id; break }
     }
   }
@@ -117,6 +185,7 @@ function placement(editor: Editor, width: number, height: number, at?: CanvasPoi
   const toParent = parent && Matrix.invert(getWorldMatrix(parent, editor.graph))
   const local = toParent ? Matrix.mapPoint(toParent, point) : point
   return {
+    point,
     parentId: toParent ? parentId : pageId,
     x: Math.round(local.x - width / 2), y: Math.round(local.y - height / 2),
     layoutPositioning: (toParent && parent && parent.layoutMode !== 'NONE' ? 'ABSOLUTE' : undefined) as 'ABSOLUTE' | undefined,
@@ -193,7 +262,7 @@ function insertGeometry(editor: Editor, meta: { label: string; width: number; he
     name: meta.label, x: target.x, y: target.y, width: meta.width, height: meta.height,
     ...(target.layoutPositioning ? { layoutPositioning: target.layoutPositioning } : {}),
   }
-  return commitNode(editor, meta.label, false, target.parentId, (parentId) => make(elementColor(editor, parentId), base, parentId))
+  return commitNode(editor, meta.label, false, target.parentId, (parentId) => make(elementColor(editor, parentId, target.point, meta), base, parentId))
 }
 
 export const insertShape = (editor: Editor, kind: ShapeKind, at?: CanvasPoint): string =>
@@ -214,9 +283,23 @@ export async function insertIcon(editor: Editor, name: string, at?: CanvasPoint)
   const target = placement(editor, ELEMENT_ICON_SIZE, ELEMENT_ICON_SIZE, point)
   return commitNode(editor, iconLabel(name), true, target.parentId, (parentId) =>
     placeIcon(editor.graph, parentId, icon, {
-      size: ELEMENT_ICON_SIZE, color: elementColor(editor, parentId),
+      size: ELEMENT_ICON_SIZE, color: elementColor(editor, parentId, target.point, { width: ELEMENT_ICON_SIZE, height: ELEMENT_ICON_SIZE }),
       overrides: { x: target.x, y: target.y, ...(target.layoutPositioning && parentId === target.parentId ? { layoutPositioning: target.layoutPositioning } : {}) },
     }))
+}
+
+const ICON_ID_PATTERN = /^lucide:[a-z0-9-]+$/
+
+export function isKnownIconSync(editor: Editor, id: string): boolean | null {
+  if (id.length > 128 || !ICON_ID_PATTERN.test(id)) return false
+  return editor.iconProvider === bundledIcons ? hasLoadedLucideIcon(id) : null
+}
+
+export async function isKnownIcon(editor: Editor, id: string): Promise<boolean> {
+  const known = isKnownIconSync(editor, id)
+  if (known !== null) return known
+  if (editor.iconProvider === bundledIcons) return id.slice(7) in (await loadLucide()).icons
+  return Boolean((await editor.iconProvider.icons([id], ELEMENT_ICON_SIZE)).get(id)?.paths.length)
 }
 
 export const insertElement = (editor: Editor, request: ElementRequest, at?: CanvasPoint): Promise<string | null> | string =>
@@ -261,8 +344,16 @@ const loadLucideIndex = () => (lucideIndex ??= loadLucide()
     for (const [alias, { parent }] of Object.entries(set.aliases ?? {})) aliases.set(parent, [...(aliases.get(parent) ?? []), alias])
     return Object.keys(set.icons).map((name) => {
       const parts = name.split('-')
-      const partTags = parts.flatMap((part) => (part !== name && ICON_TAGS[part] ? ICON_TAGS[part]!.split(' ') : []))
-      const extra = [...(aliases.get(name) ?? []), ...(ICON_TAGS[name]?.split(' ') ?? []), ...partTags]
+      const inheritedTags: string[] = []
+      for (let i = 0; i < parts.length; i++) {
+        let slice = parts[i]!
+        for (let j = i; j < parts.length; j++) {
+          if (j > i) slice += `-${parts[j]}`
+          const tags = ICON_TAGS[slice]
+          if (tags) inheritedTags.push(...tags.split(' '))
+        }
+      }
+      const extra = [...(aliases.get(name) ?? []), ...inheritedTags]
       return { name, parts: new Set(parts), tagWords: new Set(extra.flatMap((token) => token.split('-'))), terms: [name, ...extra].join(' ') }
     })
   })

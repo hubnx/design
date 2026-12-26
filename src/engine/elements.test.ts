@@ -8,7 +8,7 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { createSlotProperty, ownsSlotContent } from '@open-pencil/scene-graph/slots'
 import { PNG } from 'pngjs'
-import { createDesignEditor, exportDesign, openFigBytes, provideEditor, serializeDocument, useEditorKeyboard } from './index.ts'
+import { createDesignEditor, downloadDimensions, exportDesign, openFigBytes, provideEditor, serializeDocument, useEditorKeyboard } from './index.ts'
 import { bundledIcons } from './icons.ts'
 import {
   ELEMENT_ACCENT, FRAMES, SHAPES, insertFrame, insertIcon, insertShape, searchIcons,
@@ -108,14 +108,14 @@ describe('shapes, frames and icons engine insertion', () => {
     })
     editor.select([seed.id])
 
-    const shapeId = insertShape(editor, 'ellipse')
+    const shapeId = insertShape(editor, 'ellipse', { x: 200, y: 200 })
     expect(editor.graph.getNode(shapeId)!.fills[0]?.color).toEqual(teal)
 
-    const lineId = insertShape(editor, 'line')
+    const lineId = insertShape(editor, 'line', { x: 400, y: 200 })
     expect(editor.graph.getNode(lineId)!.strokes[0]?.color).toEqual(teal)
 
-    // Selecting the stroked line carries its colour into a placed icon.
-    const iconId = await insertIcon(editor, 'lucide:star')
+    // Selecting the stroked line carries its colour into a placed icon on open canvas.
+    const iconId = await insertIcon(editor, 'lucide:star', { x: 600, y: 200 })
     const iconPath = editor.graph.getChildren(iconId!)[0]!
     expect(iconPath.strokes[0]?.color).toEqual(teal)
 
@@ -152,6 +152,10 @@ describe('shapes, frames and icons engine insertion', () => {
     const emailSearch = await searchIcons(editor, 'email search')
     expect(emailSearch.icons).toContain('lucide:mail-search')
     expect(emailSearch.icons[0]).toBe('lucide:mail-search')
+    const locationSearch = await searchIcons(editor, 'location search')
+    expect(locationSearch.icons).toContain('lucide:map-pin-search')
+    const paymentPlus = await searchIcons(editor, 'payment plus')
+    expect(paymentPlus.icons).toContain('lucide:credit-card-plus')
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -312,6 +316,44 @@ describe('shapes, frames and icons engine insertion', () => {
 
     const starId = insertShape(editor, 'star', { x: 680, y: 450 })
     expect(graph.getNode(starId)!.fills[0]?.color).toEqual(teal)
+  })
+
+  test('adding Check after Rectangle on a blank Instagram post picks a contrasting colour so the exported PNG changes', async () => {
+    const { editor, graph } = createDesignEditor()
+    editor.setViewportSize(1080, 1080)
+    editor.createShape('FRAME', 0, 0, 1080, 1080)
+
+    const rectId = insertShape(editor, 'rectangle')
+    expect(graph.getNode(rectId)!.fills[0]?.color).toEqual(ELEMENT_ACCENT)
+    const before = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 0.25 })).data as Uint8Array))
+
+    const checkId = (await insertIcon(editor, 'lucide:check'))!
+    const checkStroke = graph.getChildren(checkId)[0]?.strokes[0]?.color
+    expect(checkStroke).toEqual({ r: 1, g: 1, b: 1, a: 1 })
+
+    const after = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 0.25 })).data as Uint8Array))
+    let changedPixels = 0
+    for (let i = 0; i < before.data.length; i += 4) {
+      if (before.data[i] !== after.data[i] || before.data[i + 1] !== after.data[i + 1] || before.data[i + 2] !== after.data[i + 2]) changedPixels++
+    }
+    expect(changedPixels).toBeGreaterThan(0)
+
+    // A larger frame placed over the smaller rectangle still reads the white board beneath most of its area.
+    editor.select([rectId])
+    const phoneId = insertFrame(editor, 'phone')
+    expect(graph.getNode(phoneId)!.fills[0]?.color).toEqual(ELEMENT_ACCENT)
+  })
+
+  test('adding an oversized Phone frame to a blank 512 × 512 logo stays inside the design frame and keeps a 512 × 512 export', async () => {
+    const { editor, graph } = createDesignEditor()
+    editor.setViewportSize(512, 512)
+    const logoId = editor.createShape('FRAME', 0, 0, 512, 512)
+
+    const phoneId = insertFrame(editor, 'phone')
+    expect(graph.getNode(phoneId)!.parentId).toBe(logoId)
+    expect(downloadDimensions(editor, 'page', 1)).toEqual({ width: 512, height: 512 })
+    const exported = PNG.sync.read(Buffer.from((await exportDesign(editor, { format: 'png', scope: 'page', scale: 1 })).data as Uint8Array))
+    expect({ width: exported.width, height: exported.height }).toEqual({ width: 512, height: 512 })
   })
 
   test('insertions into a First on top auto-layout frame land on top of existing opaque layers', async () => {
@@ -584,10 +626,19 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
     }
   })
 
-  test('malformed or invalid external drag payloads are ignored without throwing', async () => {
-    const { app, page, dispatchCanvas } = mountPanel()
+  test('malformed or invalid external drag payloads are ignored without throwing or showing an unretryable error', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { app, page, root, section, button, dispatchCanvas } = mountPanel()
     try {
-      for (const raw of ['{not json', JSON.stringify({ kind: 'shape', id: 'unknown' }), JSON.stringify({ kind: 'evil', id: 'x' })]) {
+      await vi.waitFor(() => expect(button('Heart', section('Icons'))).toBeDefined(), { timeout: 10_000 })
+      const payloads = [
+        '{not json',
+        JSON.stringify({ kind: 'shape', id: 'unknown' }),
+        JSON.stringify({ kind: 'evil', id: 'x' }),
+        JSON.stringify({ kind: 'icon', id: 'not-a-lucide-id' }),
+        JSON.stringify({ kind: 'icon', id: 'lucide:not-a-real-icon' }),
+      ]
+      for (const raw of payloads) {
         const preventDefault = vi.fn()
         const stopPropagation = vi.fn()
         expect(() => dispatchCanvas('drop', {
@@ -596,7 +647,19 @@ describe('ElementsPanel click, keyboard, search and drag', () => {
         })).not.toThrow()
         expect(preventDefault).not.toHaveBeenCalled()
       }
+      await nextTick()
       expect(page.childIds).toHaveLength(0)
+      expect(findAll(root, (node) => node.role === 'alert')).toHaveLength(0)
+      expect(consoleError).not.toHaveBeenCalled()
+
+      // A valid external icon payload still inserts normally.
+      const preventDefault = vi.fn()
+      dispatchCanvas('drop', {
+        dataTransfer: { types: ['application/x-hubnx-element'], getData: () => JSON.stringify({ kind: 'icon', id: 'lucide:heart' }) },
+        clientX: 250, clientY: 200, preventDefault, stopPropagation: vi.fn(),
+      })
+      expect(preventDefault).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(page.childIds).toHaveLength(1), { timeout: 10_000 })
     } finally {
       app.unmount()
     }

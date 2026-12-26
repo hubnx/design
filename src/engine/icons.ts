@@ -4,10 +4,14 @@ import { createIconifyProvider, type IconProvider } from '@open-pencil/core/icon
 
 export type IconifyJson = { prefix: string; icons: Record<string, unknown>; aliases?: Record<string, { parent: string }>; width?: number; height?: number; info?: { name?: string; total?: number; license?: { title?: string } } }
 let lucide: Promise<IconifyJson> | undefined
+let loadedLucide: IconifyJson | undefined
 export const loadLucide = () =>
   (lucide ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } })
-    .then((module) => (module.default ?? module) as IconifyJson)
+    .then((module) => (loadedLucide = (module.default ?? module) as IconifyJson))
     .catch((error) => { lucide = undefined; throw error }))
+
+export const hasLoadedLucideIcon = (id: string): boolean | null =>
+  !id.startsWith('lucide:') ? false : loadedLucide ? id.slice(7) in loadedLucide.icons : null
 
 export const bundledIcons: IconProvider = createIconifyProvider({
   async fetchCollection(prefix, iconNames) {
