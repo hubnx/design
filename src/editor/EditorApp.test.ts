@@ -96,6 +96,8 @@ vi.mock('../engine/index.ts', async () => ({
   exportDesign: vi.fn(),
   waitForFonts: vi.fn(async () => {}),
   isRaster: () => false,
+  safeZoneChoices: () => [],
+  safeZoneShape: () => null,
   hasOpenPath: () => false,
   keepOpenPath: vi.fn(),
   keepOpenText: vi.fn(),

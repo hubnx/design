@@ -3,6 +3,7 @@
 import { onMounted, onUnmounted, useTemplateRef, watch, watchEffect } from 'vue'
 import { createCanvasView } from '../engine/canvas-view.ts'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
+import SafeZones from './SafeZones.vue'
 import { combineAsVariants } from '../engine/designer.ts'
 import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
@@ -120,6 +121,7 @@ onUnmounted(() => { for (const stop of stops) stop() })
 
 <template>
   <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField">
+    <SafeZones />
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
       <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
