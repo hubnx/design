@@ -5,6 +5,7 @@ import { easySelection, isLocked, startText } from '../engine/easy.ts'
 import EasySettings from './EasySettings.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
+import LayersButton from './LayersButton.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 import FontFileButton from './FontFileButton.vue'
@@ -13,8 +14,9 @@ const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
 const tools = ['Text', 'Uploads', 'Colours'] as const
-type Tool = typeof tools[number]
-const openPanel = computed(() => props.view.isFolded('left') ? null : tools.find(tool => tool === props.view.panel) ?? null)
+const panels = [...tools, 'Layers'] as const
+type Tool = typeof panels[number]
+const openPanel = computed(() => props.view.isFolded('left') ? null : panels.find(panel => panel === props.view.panel) ?? null)
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 type ToolAction = 'place' | 'toggle'
@@ -91,7 +93,7 @@ function runBarAction(request: BarAction) {
         <span class="rail-caption">{{ tool }}</span>
       </button>
     </nav>
-    <section v-if="openPanel" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
+    <section v-if="openPanel && openPanel !== 'Layers'" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
       <div class="panel-header">
         <h2 id="easy-panel-title">{{ openPanel }}</h2>
         <button type="button" class="icon-button compact" :aria-label="`Close ${openPanel} panel`" title="Close" @click="closePanel">
@@ -120,6 +122,7 @@ function runBarAction(request: BarAction) {
     </section>
   </div>
   <div class="easy-selection-bar" role="region" aria-label="Selection" @keydown.esc.stop="focusCanvas(editor)">
+    <LayersButton :model-value="openPanel === 'Layers'" @update:model-value="togglePanel('Layers')" />
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
       <button type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>

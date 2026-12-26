@@ -4,11 +4,12 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
+import { type Editor, createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
+import { PANEL_STORAGE_KEY } from './view.ts'
 
 type HistoryListener = () => void
 
@@ -87,6 +88,7 @@ vi.mock('../engine/index.ts', async () => ({
   createDesignEditor: vi.fn(() => ({ editor, page: { id: 'page' }, graph: editor.graph })),
   provideEditor: vi.fn(),
   useEditor: vi.fn(() => editor),
+  listLayers: (editor: Editor) => engine.listLayers(editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
   downloadDimensions: vi.fn(() => ({ width: 1080, height: 1080 })),
   exportDesign: vi.fn(),
@@ -564,6 +566,49 @@ test('Undo and Redo follow typing, undo, redo and new typing within one text ses
   await type('Monday market')
   expect(button('Redo').disabled).toBe(true)
   expect(button('Undo').disabled).toBe(false)
+})
+
+test('on a phone, Text and Layers replace each other in the left panel', async () => {
+  const { root, button } = await mountWithText()
+  Object.assign(window, { innerWidth: 320, innerHeight: 640 })
+  window.dispatchEvent(new Event('resize'))
+  const panels = () => findAll(root, node => node.class === 'easy-panel').map(node => node.id)
+  click(button('Text'))
+  await nextTick()
+  expect(panels()).toEqual(['easy-text-panel'])
+  click(button('Layers'))
+  await nextTick()
+  expect(panels()).toEqual(['easy-layers-panel'])
+  click(button('Text'))
+  await nextTick()
+  expect(panels()).toEqual(['easy-text-panel'])
+  expect(button('Layers')['aria-expanded']).toBe(false)
+})
+
+test('the saved Layers panel opens once its dock is mounted', async () => {
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === PANEL_STORAGE_KEY ? 'Layers' : null })
+  const { button } = await mountWithText()
+  expect(button('Close Layers panel')).toBeDefined()
+  expect(button('Layers')['aria-expanded']).toBe(true)
+})
+
+test('a fitted slide stays centred and fully visible when Layers opens and closes', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  editor.graph.createNode('FRAME', page.id, { width: 1600, height: 900 })
+  Object.assign(stage, { clientWidth: 1200, clientHeight: 800 })
+  editor.setViewportSize(1200, 800)
+  editor.zoomToFit()
+  const right = () => editor.state.panX + 1600 * editor.state.zoom
+  expect(right()).toBeCloseTo(1155)
+  stage.clientWidth = 900
+  click(button('Layers'))
+  await nextTick()
+  expect(right()).toBeCloseTo(855)
+  stage.clientWidth = 1200
+  click(button('Close Layers panel'))
+  await nextTick()
+  expect(right()).toBeCloseTo(1155)
 })
 
 test('keyboard Add text starts typing at the centre of the panned and zoomed view', async () => {

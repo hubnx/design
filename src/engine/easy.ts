@@ -1,4 +1,6 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
+import { HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import { createSceneGeometry, pressesTinyLayer, rotationHandleLayout, selectionBounds, selectionHandleRect, transformZoneAt } from '@open-pencil/core/geometry'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToFill, colorToHex, colorToSRGBHex, convertColor, parseColor, readableForeground } from '@open-pencil/scene-graph/color'
@@ -32,12 +34,37 @@ const toolKeys = { ...TOOL_SHORTCUTS, ...BOARD_TOOL_SHORTCUTS }
 export const hiddenToolKeys = (Object.keys(toolKeys) as (keyof typeof toolKeys)[])
   .filter(key => !['SELECT', 'HAND', 'TEXT'].includes(toolKeys[key]))
 
+export function unlockedSelection(editor: Editor) {
+  return [...editor.state.selectedIds].filter(id => !isLocked(editor, id))
+}
+
 /** Leaves the locked layers out of a selection before a key changes it. True when it held nothing else. */
 export function skipLocked(editor: Editor) {
-  const ids = [...editor.state.selectedIds]
-  const free = ids.filter(id => !isLocked(editor, id))
-  if (free.length && free.length < ids.length) editor.select(free)
-  return ids.length > 0 && !free.length
+  const free = unlockedSelection(editor)
+  const count = editor.state.selectedIds.size
+  if (free.length && free.length < count) editor.select(free)
+  return count > 0 && !free.length
+}
+
+/** Handles extend beyond the layer, in screen pixels even when the canvas is zoomed. */
+export function hitsLockedSelection(editor: Editor, point: { x: number; y: number }) {
+  const nodes = editor.getSelectedNodes()
+  if (!nodes.length) return false
+  const geometry = createSceneGeometry(editor.graph, editor.state.rotationPreview)
+  const zoom = editor.state.zoom
+  const single = nodes.length === 1 ? nodes[0] : null
+  const box = single ? selectionHandleRect(single) : selectionBounds(geometry, nodes)
+  const local = single ? geometry.toLocal(single, point) : point
+  if (!local) return false
+  if (transformZoneAt(local, box, zoom) || pressesTinyLayer(local, box, zoom)) return true
+  const rotation = single ? geometry.toWorld(single, rotationHandleLayout(single, geometry, zoom, box).handle)
+    : { x: box.x + box.width / 2, y: box.y - ROTATION_HANDLE_DISTANCE / zoom }
+  if (Math.hypot(point.x - rotation.x, point.y - rotation.y) * zoom <= HANDLE_HIT_RADIUS) return true
+  const { graph, state } = editor
+  if (!nodes.some(node => graph.isPointInNode(node.id, point.x, point.y) && isLocked(editor, node.id))) return false
+  // A normal hit test skips locked layers, so it can't tell a foreground shape from the background underneath.
+  const hit = graph.hitTestSelectable(point.x, point.y, state.currentPageId, state.selectedIds, { locked: true })
+  return !hit || hit.locked
 }
 
 function covers(fill: Fill, node: SceneNode, { images }: SceneGraph) {
