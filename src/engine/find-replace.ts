@@ -5,7 +5,7 @@ import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { findComponentPropertyTargets } from '@open-pencil/scene-graph/components'
 import { generatedFrameKind, generatedFrameOwner, generatedFrameText } from '@open-pencil/scene-graph/generated'
 import { copySources, hasInstanceOverride, recordInstanceOverride } from '@open-pencil/scene-graph/instances'
-import { bindingOverrideField } from '@open-pencil/scene-graph/instances/overrides'
+import { bindingOverrideField, getInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { defaultNodeName } from '@open-pencil/scene-graph/node-defaults'
 import { isLocked } from './easy.ts'
 import { openPage } from './pages.ts'
@@ -64,10 +64,20 @@ export async function focusTextMatch(editor: Editor, match?: TextMatch) {
   editor.zoomToSelection()
 }
 
-const textFields = ['text', bindingOverrideField('text')]
+const textBinding = bindingOverrideField('text')
 
 function hasTextOverride(graph: SceneGraph, id: string) {
-  return textFields.some(field => hasInstanceOverride(graph, id, field))
+  return hasInstanceOverride(graph, id, 'text') || hasInstanceOverride(graph, id, textBinding)
+}
+
+// A .fig stores the characters with the style runs. Treat a saved styled label
+// matching its source as inherited. A live text edit records a flag instead.
+function savedFormattingOnly(graph: SceneGraph, instance: SceneNode, id: string) {
+  const label = graph.getNode(id)!
+  return label.styleRuns.length > 0 && label.componentId !== null &&
+    graph.getNode(label.componentId)?.text === label.text &&
+    getInstanceOverride(instance.instanceOverrides, instance.id, id, 'text') === label.text &&
+    !hasInstanceOverride(graph, id, textBinding)
 }
 
 function inheritsText(graph: SceneGraph, node: SceneNode, ranges: readonly TextMatch[]) {
@@ -109,11 +119,13 @@ function prepareTextProperties(editor: Editor, targets: Map<string, TextMatch[]>
   const handled = new Set<string>()
   const updates: (() => void)[] = []
 
-  // Property setters leave style runs in place. Apply the same ranges to each styled
-  // sibling's own runs, without counting it as another search hit.
-  function includeStyledSiblings(ids: string[], ranges: TextMatch[]) {
+  // Property setters change only the text. Move sibling styles and rename shapes
+  // with the same ranges, without counting them as additional search hits.
+  function includeAffectedSiblings(ids: string[], ranges: TextMatch[]) {
     for (const id of ids) {
-      if (!targets.has(id) && graph.getNode(id)!.styleRuns.length) targets.set(id, ranges)
+      if (targets.has(id)) continue
+      const sibling = graph.getNode(id)!
+      if (sibling.styleRuns.length || automaticallyNamedFrame(graph, sibling)) targets.set(id, ranges)
     }
   }
 
@@ -140,7 +152,7 @@ function prepareTextProperties(editor: Editor, targets: Map<string, TextMatch[]>
         }
       } else {
         for (const source of sources) componentRanges.set(source, ranges)
-        includeStyledSiblings(sources, ranges)
+        includeAffectedSiblings(sources, ranges)
         updates.push(() => editor.setComponentPropertyDefault(owner.id, propertyId, node.text))
       }
       continue
@@ -153,9 +165,9 @@ function prepareTextProperties(editor: Editor, targets: Map<string, TextMatch[]>
     // Easy edits are per-label overrides unless an assignment already drives the group.
     // An assignment itself records a text override on every label.
     const assigned = propertyId in instance.componentPropertyAssignments
-    if (!assigned && copies.some(copy => hasTextOverride(graph, copy))) continue
+    if (!assigned && copies.some(copy => hasTextOverride(graph, copy) && !savedFormattingOnly(graph, instance, copy))) continue
     if (!copies.some(needsSeparateEdit)) {
-      includeStyledSiblings(copies, ranges)
+      includeAffectedSiblings(copies, ranges)
       updates.push(() => {
         if (instance.componentPropertyAssignments[propertyId] !== node.text) {
           editor.setInstanceComponentProperty(instance.id, propertyId, node.text)
@@ -180,11 +192,17 @@ function updateComponentCopies(editor: Editor, targets: ReadonlyMap<string, Text
     if (node.type !== 'TEXT' || targets.has(node.id)) continue
     const locked = isLocked(editor, node.id)
     const styled = node.styleRuns.length > 0 && hasInstanceOverride(graph, node.id, 'styleRuns')
-    if (!locked && !node.textPathData && !styled) continue
+    if (!locked && !node.textPathData && !styled && !node.boundVariables.text) continue
     const source = copySources(graph, node).values().find(id => componentRanges.has(id))
     if (!source) continue
-    if (locked || cannotReflow(node)) {
-      recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
+    const ranges = componentRanges.get(source)!
+    // The same variable can display different words in another mode. Unbinding
+    // the source would otherwise replace that translation during synchronization.
+    const translated = node.boundVariables.text && node.text !== ranges[0]!.text
+    const protectedCopy = locked || cannotReflow(node)
+    if (protectedCopy || translated) {
+      // A text override would also freeze future changes to the translated variable.
+      if (protectedCopy) recordInstanceOverride(graph, node.id, ['text', 'styleRuns'])
       const frame = automaticallyNamedFrame(graph, node)
       if (frame) recordInstanceOverride(graph, frame.id, ['name'])
       // Claim just the inherited text binding so other fields still follow the component.
@@ -192,7 +210,6 @@ function updateComponentCopies(editor: Editor, targets: ReadonlyMap<string, Text
       continue
     }
     // The copy owns its character styles. Move them with the text without recording a text override.
-    const ranges = componentRanges.get(source)!
     if (styled && inheritsText(graph, node, ranges)) {
       editor.updateTextEditNode(node.id, replacementChanges(node, ranges, replacement))
     }

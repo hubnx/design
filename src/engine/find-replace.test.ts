@@ -173,6 +173,26 @@ test.each([
 
 const boldSale = (start: number) => [{ start, length: 4, style: { fontWeight: 700 } }]
 
+test('Replace still updates both inherited labels after reopening a formatting-only override', async () => {
+  const { editor: original, graph, state, component } = sharedLabels('cat sale')
+  const instance = graph.createInstance(component.id, state.currentPageId)!
+  original.updateNodeWithUndo(instance.childIds[1]!, { styleRuns: boldSale(4) })
+  const editor = createEditor()
+  await openFigBytes(editor, await serializeDocument(original))
+  const copy = editor.graph.getChildren(editor.state.currentPageId)[1]!
+  const labels = () => editor.graph.getChildren(copy.id)
+  expect(labels()[1]).toMatchObject({ text: 'cat sale', styleRuns: boldSale(4) })
+  const match = findTextMatches(editor.graph, 'cat').find(item => item.nodeId === copy.childIds[0])!
+  replaceTextMatches(editor, [match], 'kitten', 'Replace')
+  editor.flushComponentSync()
+  const expected = [{ text: 'kitten sale' }, { text: 'kitten sale', styleRuns: boldSale(7) }]
+  expect(labels()).toMatchObject(expected)
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  const saved = reopened.graph.getChildren(reopened.state.currentPageId)[1]!
+  expect(reopened.graph.getChildren(saved.id)).toMatchObject(expected)
+})
+
 test.each(['default', 'inherited', 'assigned'])('Replace moves sibling formatting with shared %s text', async scope => {
   const { editor, graph, state, component, property } = sharedLabels(scope === 'assigned' ? 'lion sale' : 'cat sale')
   const owner = scope === 'default' ? component : graph.createInstance(component.id, state.currentPageId)!
@@ -348,6 +368,23 @@ test('focus switches to the matching page before selecting and zooming', async (
   expect(zoom).toHaveBeenCalledOnce()
 })
 
+test('Replace renames an unstyled shape when a sibling changes their shared label', () => {
+  const { editor, graph, component, first, property } = sharedLabels('cat')
+  const shape = editor.createShape('SHAPE_WITH_TEXT', 0, 0, 100, 100)
+  graph.reparentNode(shape, component.id)
+  graph.updateNode(shape, { name: 'cat' })
+  const label = graph.getChildren(shape)[0]!
+  editor.bindComponentProperty(label.id, 'TEXT', property)
+  expect(label).toMatchObject({ text: 'cat', styleRuns: [] })
+  const match = findTextMatches(graph, 'cat').find(item => item.nodeId === first.id)!
+  expect(replaceTextMatches(editor, [match], 'dog', 'Replace').replaced).toBe(1)
+  expect(label.text).toBe('dog')
+  expect(graph.getNode(shape)?.name).toBe('dog')
+  editor.undoAction()
+  expect(graph.getNode(shape)?.name).toBe('cat')
+  expect(graph.getNode(label.id)?.text).toBe('cat')
+})
+
 test('Replace renames shapes that follow their label and Undo restores both together', () => {
   const editor = createEditor()
   const { graph } = editor
@@ -417,6 +454,54 @@ test.each(['Replace', 'Replace all'])('%s protects locked copies when a main com
   await Promise.resolve()
   expect(graph.getNode(source.id)?.text).toBe('kitten')
   expect(graph.getNode(copy.id)).toMatchObject({ text: 'cat', styleRuns })
+})
+
+test('Replace all on the component page preserves a translated instance and its variable across saves', async () => {
+  const original = createEditor()
+  const { graph, state } = original
+  const component = graph.createNode('COMPONENT', state.currentPageId)
+  const source = graph.createNode('TEXT', component.id, { text: 'Buy now' })
+  const language = graph.createCollection('Language')
+  const word = graph.createVariable('Action', 'STRING', language.id, 'Buy now')
+  const french = original.addMode(language.id, 'French')!
+  original.updateVariableValue(word.id, french, 'Acheter')
+  original.bindVariable(source.id, 'text', word.id)
+  const instance = graph.createInstance(component.id, graph.addPage('Back').id)!
+  original.updateNodeWithUndo(instance.id, { variableModes: { [language.id]: french } })
+  original.flushComponentSync()
+  expect(graph.getChildren(instance.id)[0]?.text).toBe('Acheter')
+
+  const editor = createEditor()
+  await openFigBytes(editor, await serializeDocument(original))
+  const pageId = editor.state.currentPageId
+  const matches = findTextMatches(editor.graph, 'Buy now', { pageId })
+  expect(replaceTextMatches(editor, matches, 'Order now', 'Replace all').replaced).toBe(1)
+  editor.flushComponentSync()
+  const reopened = createEditor()
+  await openFigBytes(reopened, await serializeDocument(editor))
+  expect(findTextMatches(reopened.graph, 'Order now', { pageId: reopened.state.currentPageId })).toHaveLength(1)
+  await reopened.switchPage(reopened.graph.getPages()[1]!.id)
+  const copy = reopened.graph.getChildren(reopened.state.currentPageId)[0]!
+  const label = reopened.graph.getChildren(copy.id)[0]!
+  expect(label.text).toBe('Acheter')
+  const action = reopened.getVariablesByType('STRING')[0]!
+  expect(label.boundVariables.text).toBe(action.id)
+  const mode = reopened.graph.getNodeVariableModeId(label.id, action.collectionId)
+  reopened.updateVariableValue(action.id, mode, 'Commander')
+  expect(label.text).toBe('Commander')
+
+  editor.undoAction()
+  editor.flushComponentSync()
+  const restoredSource = editor.graph.getNode(matches[0]!.nodeId)!
+  expect(restoredSource.text).toBe('Buy now')
+  const back = editor.graph.getPages()[1]!
+  const restored = editor.graph.getChildren(back.id)[0]!
+  const translation = editor.graph.getChildren(restored.id)[0]!
+  expect(translation.text).toBe('Acheter')
+  expect(translation.boundVariables.text).toBe(editor.getVariablesByType('STRING')[0]!.id)
+  editor.unbindVariable(restoredSource.id, 'text')
+  editor.flushComponentSync()
+  expect(translation.boundVariables.text).toBeUndefined()
 })
 
 test('Replace all preserves a locked copy’s inherited text binding when its source is unbound', async () => {
