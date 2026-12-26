@@ -7,7 +7,7 @@ import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { auditDesign, createDesignEditor, DESIGN_PLUGIN_ID, getAltText, openFigBytes, serializeDocument, setAltText, type SceneNode } from './index.ts'
 import { addOnTop, addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText, viewportCentre } from './easy.ts'
-import { createLayerClipboard } from './clipboard.ts'
+import { createLayerClipboard, readyToCopy } from './clipboard.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -288,8 +288,7 @@ test.each([
   setAltText(editor, where === 'nested' ? source().id : copy(1).id, { text })
   await openFigBytes(editor, await serializeDocument(editor))
   expect(getAltText(copy(1)).text).toBe(text)
-  const values = () => Array.from(editor.graph.nodes.values()).flatMap(node => node.pluginData.map(entry => entry.value))
-  expect(values()).toContain(text)
+  expect(descriptions(editor.graph)).toContain(text)
   editor.select([source().id])
   await easySelection(editor, source().id)!.replacePicture(file)
   expect.soft(getAltText(copy(1)).text).toBe('')
@@ -298,8 +297,92 @@ test.each([
   expect(getAltText(copy(0)).text).toBe('Mountain')
   expect(getAltText(own()).text).toBe('Pond')
   expect(own().fills[0]!.imageHash).toBe(editor.storeImage(png.subarray(0, 40)))
-  expect(values()).not.toContain(text)
+  expect(descriptions(editor.graph)).not.toContain(text)
   expect(getAltText(copy(1)).text).toBe('')
+})
+
+function nestedPicture() {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const inner = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', inner.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  graph.createNode('RECTANGLE', inner.id, { x: 100, fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] })
+  const outer = graph.createNode('COMPONENT', page.id)
+  const nested = graph.createInstance(inner.id, outer.id)!
+  const instance = graph.createInstance(outer.id, page.id)!
+  const source = (index = 0) => editor.graph.getChildren(nested.id)[index]!
+  const nestedCopy = () => editor.graph.getChildren(instance.id)[0]!
+  const copy = () => editor.graph.getChildren(nestedCopy().id)[0]!
+  function replace(id: string, picture = file) {
+    editor.select([id])
+    return easySelection(editor, id)!.replacePicture(picture)
+  }
+  return { editor, original, source, nestedCopy, copy, replace }
+}
+
+function descriptions(graph: SceneGraph) {
+  return Array.from(graph.nodes.values()).flatMap(node => node.pluginData.map(entry => entry.value))
+}
+
+test('repeated replacements of a reopened nested picture clear a later outer description', async () => {
+  const { editor, source, copy, replace } = nestedPicture()
+  await replace(source().id, new File([png, '1'], 'First.png'))
+  await openFigBytes(editor, await serializeDocument(editor))
+  await replace(source().id, new File([png, '2'], 'Second.png'))
+  expect.soft(copy().fills[0]!.imageHash).toBe(source().fills[0]!.imageHash)
+  const text = '123 Example Street'
+  setAltText(editor, copy().id, { text })
+  expect(getAltText(copy()).text).toBe(text)
+  await replace(source().id)
+  await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(copy().fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(descriptions(editor.graph)).not.toContain(text)
+})
+
+test('copying a nested instance to another tab cannot restore a cleared description', async () => {
+  const { editor, original, source, nestedCopy, copy, replace } = nestedPicture()
+  const text = '123 Example Street'
+  setAltText(editor, source().id, { text })
+  setAltText(editor, source(1).id, { text: 'Mountain' })
+  await openFigBytes(editor, await serializeDocument(editor))
+  expect(getAltText(copy()).text).toBe(text)
+  await replace(original.id)
+  expect(getAltText(copy()).text).toBe('')
+  await readyToCopy()
+  editor.select([nestedCopy().id])
+  const taken = createLayerClipboard(editor).copy()!
+  const target = createDesignEditor().editor
+  onTestFinished(() => target.dispose())
+  await createLayerClipboard(target).paste({ html: await taken.whole, text: taken.text, files: [] })
+  await openFigBytes(target, await serializeDocument(target, true))
+  const pasted = target.graph.getChildren(target.state.currentPageId).find(node => node.type === 'INSTANCE')!
+  expect(target.graph.getChildren(pasted.id)[0]!.fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(getAltText(target.graph.getChildren(pasted.id)[1]!).text).toBe('Mountain')
+  expect(descriptions(target.graph)).not.toContain(text)
+})
+
+test.each(['Save as file', 'autosave'])('a replacement finishing during %s leaves the shared picture without its old description', async save => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const component = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const instance = graph.createInstance(component.id, page.id)!
+  const picture = () => editor.graph.getChildren(instance.id)[0]!
+  const text = '123 Example Street'
+  setAltText(editor, picture().id, { text })
+  expect(getAltText(picture()).text).toBe(text)
+  let writing!: Promise<Uint8Array>
+  vi.stubGlobal('createImageBitmap', async () => {
+    writing = serializeDocument(editor, save === 'Save as file')
+    return { width: 1, height: 1, close() {} }
+  })
+  editor.select([picture().id])
+  await easySelection(editor, picture().id)!.replacePicture(file)
+  await openFigBytes(editor, await writing)
+  if (save === 'autosave') await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(picture().fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(descriptions(editor.graph)).not.toContain(text)
 })
 
 test('a detached decorative picture used in a new component lets its replacement keep a description', async () => {

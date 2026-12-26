@@ -292,6 +292,23 @@ test('a different instance picture does not inherit Decorative when reopened', a
   expect(auditDesign(editor.graph, editor.state.currentPageId).pictures.map(issue => issue.nodeId)).toEqual([picture.id])
 })
 
+test('the live audit follows component descriptions on existing copies until edited independently', () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const component = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', component.id, { fills: [picturePaint(editor, 1)] })
+  const instance = graph.createInstance(component.id, page.id, { x: 200 })!
+  const missing = () => auditDesign(graph, page.id).pictures.map(issue => issue.nodeId)
+  expect(missing()).toContain(instance.childIds[0])
+  setAltText(editor, original.id, { text: 'Lake' })
+  expect(missing()).toEqual([])
+  editor.undoAction()
+  expect(missing()).toContain(instance.childIds[0])
+  setAltText(editor, instance.childIds[0]!, {})
+  setAltText(editor, original.id, { decorative: true })
+  expect(missing()).toEqual(instance.childIds)
+})
+
 test('only visible pictures on the audited page need a description or decorative mark', () => {
   const { editor, graph, page } = createDesignEditor()
   const photo = graph.createNode('RECTANGLE', page.id, { name: 'Lake', fills: [image, image] })
@@ -495,6 +512,16 @@ test.each(['hidden', 'unpainted'])('an alpha mask group with only %s children hi
   expect(auditDesign(graph, page.id)).toMatchObject({ pictures: [{}], contrast: [{}] })
   graph.updateNode(child.id, kind === 'hidden' ? { visible: false } : { fills: [] })
   expect(auditDesign(graph, page.id)).toEqual({ pictures: [], contrast: [] })
+})
+
+test('whitespace in a translucent overlay leaves the contrast warning visible', () => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  graph.createNode('TEXT', paper.id, { text: 'Hello', fills: [solid(0)] })
+  const cover = graph.createNode('FRAME', paper.id, { fills: [solid(255)], opacity: 0.75 })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
+  graph.createNode('TEXT', cover.id, { text: '  \n ', fills: [solid(0)] })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
 })
 
 test('a disabled effect on an empty layer leaves the overlay contrast warning visible', () => {

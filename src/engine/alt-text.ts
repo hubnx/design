@@ -1,6 +1,10 @@
-import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { copyFills } from '@open-pencil/scene-graph/copy'
 import { imagePaintHashes } from '@open-pencil/scene-graph/images'
-import { copySources, findCopy, findInstanceAncestor, instanceMainComponent } from '@open-pencil/scene-graph/instances'
+import {
+  copySources, findCopy, findInstanceAncestor, hasInstanceOverride as hasLayerOverride, instanceMainComponent, resolveCopyPath,
+} from '@open-pencil/scene-graph/instances'
+import { hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { DESIGN_PLUGIN_ID } from './templates.ts'
 
 export const ALT_TEXT_MAX_LENGTH = 250
@@ -41,7 +45,12 @@ function hasOverride(node: SceneNode) {
   return read(node, OVERRIDE_KEY) !== undefined
 }
 
-export function samePictures(source: SceneNode, copy: SceneNode) {
+function ownsDescription(node: SceneNode, depth: number) {
+  // Detaching an enclosing instance can shorten the path of an explicit edit.
+  return Number(read(node, OVERRIDE_KEY)) >= depth
+}
+
+function samePictures(source: SceneNode, copy: SceneNode) {
   return imagePaintHashes(source.fills).join() === imagePaintHashes(copy.fills).join()
 }
 
@@ -61,7 +70,7 @@ function markSource(graph: SceneGraph, source: SceneNode) {
 
 // After import a deep copy can point straight at the innermost component layer.
 // Each enclosing instance identifies which occurrence of that layer to follow.
-export function picturePath(graph: SceneGraph, node: SceneNode) {
+function picturePath(graph: SceneGraph, node: SceneNode) {
   const path: SceneNode[] = []
   let layer = node
   while (layer.parentId) {
@@ -76,11 +85,41 @@ export function picturePath(graph: SceneGraph, node: SceneNode) {
   return [layer, ...path]
 }
 
+// A copy inside another component is itself the source for that component's instances.
+export function updateFollowingDescriptions(
+  graph: SceneGraph, original: SceneNode, component: SceneNode, edit: { description: Description } | { replacement: Fill[] },
+) {
+  const replacement = 'replacement' in edit ? edit.replacement : undefined
+  const description = 'description' in edit ? edit.description : {}
+  const inheritedFills: SceneNode[] = []
+  const sources = new Map<SceneNode, SceneNode | undefined>([[original, component]])
+  for (const [picture, owner] of sources) {
+    if (!owner) continue
+    const path = owner === picture ? [] : picturePath(graph, picture)?.map(layer => layer.id)
+    if (!path) continue
+    const nestedFill = hasLayerOverride(graph, picture.id, 'fills')
+    for (const instance of graph.getInstances(owner.id)) {
+      const copy = resolveCopyPath(graph, instance, path)
+      if (!copy || sources.has(copy)) continue
+      if (!replacement && ownsDescription(copy, path.length)) continue
+      // Import copies a nested fill override too. Only a separate choice on the outer instance protects it.
+      if (hasLayerOverride(graph, copy.id, 'fills')) {
+        if (!nestedFill || !samePictures(picture, copy)) continue
+        if (hasInstanceOverride(instance.instanceOverrides, instance.id, copy.id, 'fills')) continue
+        if (replacement) inheritedFills.push(copy)
+      }
+      graph.updateNode(copy.id, { pluginData: altTextData(graph, copy, description, { inherited: true }) })
+      sources.set(copy, graph.closest(copy.id, layer => layer.type === 'COMPONENT'))
+    }
+  }
+  // The engine protects imported overrides from sync. Compare all copies against the old fills before advancing them.
+  if (replacement) for (const copy of inheritedFills) graph.updateNode(copy.id, { fills: copyFills(replacement) })
+}
+
 // A .fig rebuilds instance children from their component. Only the outer instance has its own plugin data.
 function overrideEntry(graph: SceneGraph, node: SceneNode) {
   const path = picturePath(graph, node)?.slice(1)
-  // Detaching an enclosing instance can shorten the path of an explicit edit.
-  if (!path?.length || Number(read(node, OVERRIDE_KEY)) < path.length) return
+  if (!path?.length || !ownsDescription(node, path.length)) return
   const suffix = '/' + path.map(source => read(source, SOURCE_KEY) ?? markSource(graph, source)).join('/')
   const { decorative, text } = getAltText(node)
   return { pluginId: DESIGN_PLUGIN_ID, key: (decorative ? DECORATIVE_KEY : TEXT_KEY) + suffix, value: decorative ? '1' : text }
@@ -88,15 +127,23 @@ function overrideEntry(graph: SceneGraph, node: SceneNode) {
 
 // Rebuild paths from the surviving copies. A deletion leaves no copy.
 export function keepInstanceAltText(graph: SceneGraph) {
-  const { detached, duplicates } = restoreInstanceAltText(graph)
+  const { detached, duplicates, resolve } = restoreInstanceAltText(graph)
   for (const [id, pluginData] of detached) graph.updateNode(id, { pluginData })
   for (const source of duplicates) markSource(graph, source)
   for (const ids of graph.instanceIndex.values()) for (const id of ids) {
     const instance = graph.getNode(id)!
-    if (enclosingInstance(graph, instance)) continue
     const stored = instance.pluginData.filter(isStoredOverride)
     const current: SceneNode['pluginData'] = []
-    for (const { node } of graph.flattenTree(id)) {
+    // A nested instance can become a clipboard root. Its inherited paths must still match its live pictures.
+    if (enclosingInstance(graph, instance)) {
+      for (const entry of stored) {
+        const [kind, ...path] = entry.key.split('/')
+        const copy = resolve(instance, path)
+        if (!copy) continue
+        const { text, decorative } = getAltText(copy)
+        if (kind === DECORATIVE_KEY ? decorative : !decorative && text === entry.value) current.push(entry)
+      }
+    } else for (const { node } of graph.flattenTree(id)) {
       if (!hasOverride(node)) continue
       const entry = overrideEntry(graph, node)
       if (entry) current.push(entry)
@@ -191,5 +238,5 @@ export function restoreInstanceAltText(graph: SceneGraph) {
     }
   }
   for (const ids of graph.instanceIndex.values()) for (const id of ids) restore(graph.getNode(id)!)
-  return { orphaned, detached, duplicates }
+  return { orphaned, detached, duplicates, resolve }
 }

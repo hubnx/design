@@ -10,7 +10,7 @@ import { isVisibleMask, maskRuns } from '@open-pencil/scene-graph/masks'
 import { clipsChildren, CLIPPING_TYPES } from '@open-pencil/scene-graph/node-defaults'
 import { paintShows } from '@open-pencil/scene-graph/paints'
 import { styleRunPieces } from '@open-pencil/scene-graph/text'
-import { altTextData, getAltText, type Description } from './alt-text.ts'
+import { altTextData, getAltText, updateFollowingDescriptions, type Description } from './alt-text.ts'
 import { seenFills } from './easy.ts'
 
 export { ALT_TEXT_MAX_LENGTH, getAltText } from './alt-text.ts'
@@ -22,6 +22,8 @@ export function setAltText(editor: Editor, nodeId: string, description: Descript
   const label = 'Update alt text'
   // Easy view rolls back the entire Add text batch if the layer stays empty.
   editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'restore', coalesceKey, ownStep: true }, () => {
+    const component = editor.graph.closest(nodeId, layer => layer.type === 'COMPONENT')
+    if (component) updateFollowingDescriptions(editor.graph, node, component, { description })
     editor.updateNodeWithUndo(nodeId, { pluginData }, label)
   }))
   return node
@@ -104,6 +106,7 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
   }
 
   function canPaint(node: SceneNode): boolean {
+    if (node.type === 'TEXT' && !node.text.trim()) return false
     // Text runs and vector regions can have their own paints.
     if (node.effects.some(effect => effect.visible) || node.styleRuns.length || node.vectorNetwork) return true
     return node.fills.some(paintShows) || node.strokes.some(paintShows) || node.childIds.some(id => paintedChild(graph.getNode(id)!))

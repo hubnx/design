@@ -26,21 +26,39 @@ export function keepArrivedPictures(graph: SceneGraph, file: Uint8Array) {
  * undone ones too. A file `toShare` would pass on what a person has replaced, so its own layers are read back to say what
  * they show, and where that fails it throws. A design saved here, far more often, keeps a picture too many instead.
  */
-export async function withoutUnusedPictures<T extends { data: unknown }>(graph: SceneGraph, write: () => Promise<T>, toShare = false): Promise<T> {
-  keepInstanceAltText(graph)
+export async function withoutUnusedPictures<T extends { data: unknown }>(
+  graph: SceneGraph, write: (options: { retry: boolean }) => Promise<T>, toShare = false,
+): Promise<T> {
+  async function writeStable(options: { retry: boolean }): Promise<T> {
+    keepInstanceAltText(graph)
+    // A replacement can finish between preparing the descriptions and writing the layers.
+    // A shared file also has a preview that can show any intervening edit.
+    let changed = false
+    const change = () => { changed = true }
+    const stop = toShare
+      ? graph.observeNodeChanges({ before: change, created: change, previewed: change })
+      : graph.onNodeEvents({ updated: (_, fields) => {
+        if (graph.instanceIndex.size && (fields.fills || fields.pluginData)) change()
+      } })
+    try {
+      const file = await write(options)
+      if (!changed) return file
+    } finally { stop() }
+    if (options.retry) throw new Error('The design changed again while saving. Try again.')
+    return writeStable({ retry: true })
+  }
   const seen = toShare ? undefined : watchPictures(graph)
   try {
-    let file = await write()
+    let file = await writeStable({ retry: false })
     if (!graph.images.size && !toShare) return file
     try {
       let zip = file.data as Uint8Array
       let archive = readArchive(zip)
       let shared = toShare && await picturesShownIn(zip)
-      // A deletion during the write, or on an unloaded page, can leave a description without a layer.
+      // A deletion on an unloaded page can leave a description without a layer.
       if (shared === null) {
         populateAllFigPages(graph)
-        keepInstanceAltText(graph)
-        file = await write()
+        file = await writeStable({ retry: true })
         zip = file.data as Uint8Array
         archive = readArchive(zip)
         shared = await picturesShownIn(zip)
