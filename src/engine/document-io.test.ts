@@ -2,6 +2,7 @@
 import { createEditor, type Editor } from '@open-pencil/core'
 import { computeAllLayouts } from '@open-pencil/core/layout'
 import { afterEach, expect, test, vi } from 'vitest'
+import { enableTyping } from '../../tests/helpers/enable-typing.ts'
 import { endEdits, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 
 afterEach(() => vi.restoreAllMocks())
@@ -9,9 +10,7 @@ afterEach(() => vi.restoreAllMocks())
 /** An editor whose text can be typed into without a canvas to draw on. */
 function typingEditor() {
   const editor = createEditor()
-  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
-  editor.removeCanvasRenderer(renderer)
+  enableTyping(editor)
   return editor
 }
 

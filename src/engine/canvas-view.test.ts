@@ -2,6 +2,7 @@
 import { createEditor, type Editor } from '@open-pencil/core'
 import { getAxisAlignedWorldBounds } from '@open-pencil/scene-graph/coordinate'
 import { expect, test, vi } from 'vitest'
+import { enableTyping } from '../../tests/helpers/enable-typing.ts'
 import { createCanvasView } from './canvas-view.ts'
 
 const phone = { width: 390, height: 560, margin: 16 }
@@ -10,9 +11,7 @@ const overKeyboard = { width: 390, height: 240, margin: 16 }
 /** A flyer on a canvas of this size, shown whole, with an editor that takes text. */
 function flyer(room = phone) {
   const editor = createEditor()
-  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
-  editor.removeCanvasRenderer(renderer)
+  enableTyping(editor)
   const frame = editor.graph.createNode('FRAME', editor.state.currentPageId, { width: 816, height: 1056 })
   const view = createCanvasView(editor, room)
   editor.zoomToFit()

@@ -9,7 +9,7 @@ import { standardStyleName } from '@open-pencil/scene-graph/font-style'
 import { isGradientFill } from '@open-pencil/scene-graph/gradient'
 import { imageHeader } from '@open-pencil/scene-graph/images'
 import { findInstanceAncestor } from '@open-pencil/scene-graph/instances'
-import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
+import { bindingOverrideField, deleteInstanceOverride, hasInstanceOverride, setInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { paintOrder } from '@open-pencil/scene-graph/layout'
 import { paragraphStylesAfterEdit } from '@open-pencil/scene-graph/text'
 import { DEFAULT_HISTORY_LIMIT } from '@open-pencil/scene-graph/undo'
@@ -23,7 +23,7 @@ import { pictureCovers } from './picture-cover.ts'
 export { localFonts } from './user-fonts.ts'
 export const pictureTypes = ['image/png', 'image/jpeg', 'image/webp']
 
-export function isLocked(editor: Editor, id: string) {
+export function isLocked(editor: Pick<Editor, 'graph'>, id: string) {
   return Boolean(editor.graph.closest(id, node => node.locked))
 }
 
@@ -40,7 +40,8 @@ function manualChanges(node: SceneNode, changes: Partial<SceneNode>, followed: (
   return changes
 }
 
-const bindingFields = ['boundVariables', bindingOverrideField('text')]
+export const textBinding = bindingOverrideField('text')
+const bindingFields = ['boundVariables', textBinding]
 const textFields = ['text', 'styleRuns', 'textParagraphs', 'width', 'height', ...bindingFields]
 
 function fieldState(graph: SceneGraph, node: SceneNode, instance?: SceneNode) {
@@ -75,15 +76,10 @@ function historyFor(graph: SceneGraph, node: SceneNode, instance?: SceneNode): F
   }
 }
 
-// updateNode claims the fields it writes even when Undo returns them to their inherited values.
-function restoreInheritance(graph: SceneGraph, node: SceneNode, state: FieldState) {
-  for (const [id, fields] of state.inherited) {
-    const owner = graph.getNode(id)
-    if (!owner) continue
-    graph.willChangeNode(owner)
-    for (const field of fields) deleteInstanceOverride(owner.instanceOverrides, id, node.id, field)
-    graph.updateNode(id, { instanceOverrides: owner.instanceOverrides })
-  }
+export function restoreInheritedFields(graph: SceneGraph, owner: SceneNode, nodeId: string, fields: string[]) {
+  graph.willChangeNode(owner)
+  for (const field of fields) deleteInstanceOverride(owner.instanceOverrides, owner.id, nodeId, field)
+  graph.updateNode(owner.id, { instanceOverrides: owner.instanceOverrides })
 }
 
 // The browser groups keystrokes itself. Match the value it restored to the formatting
@@ -109,9 +105,22 @@ export function editField(editor: Editor, node: SceneNode, { text, caret, inputT
     const binding = restored?.changes.boundVariables.text
     if (binding) editor.graph.bindVariable(node.id, 'text', binding)
     else if (node.boundVariables.text) editor.graph.unbindVariable(node.id, 'text')
+    else if (instance && !hasInstanceOverride(instance.instanceOverrides, instance.id, node.id, textBinding)) {
+      // Explicitly keep manual text unbound. A .fig otherwise records the same
+      // characters for a deliberate edit and for formatting alone.
+      editor.graph.willChangeNode(instance)
+      setInstanceOverride(instance.instanceOverrides, instance.id, node.id, textBinding, null)
+      editor.graph.updateNode(instance.id, { instanceOverrides: instance.instanceOverrides })
+    }
     const changes = restored?.changes ?? manualChanges(node, fieldTextChanges(node, text, caret), field => field === 'text')
     editor.updateNode(node.id, changes)
-    if (restored) restoreInheritance(editor.graph, node, restored)
+    // updateNode claims the fields it writes even when Undo returns them to their inherited values.
+    if (restored) {
+      for (const [id, fields] of restored.inherited) {
+        const owner = editor.graph.getNode(id)
+        if (owner) restoreInheritedFields(editor.graph, owner, node.id, fields)
+      }
+    }
 
     const propertyId = node.componentPropertyReferences.find(ref => ref.field === 'TEXT')?.propertyId
     if (!propertyId) return

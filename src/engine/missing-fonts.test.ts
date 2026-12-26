@@ -6,6 +6,7 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { getSharedStyles, internalCanvas, newSharedStyleId } from '@open-pencil/scene-graph/shared-styles'
 import { expect, onTestFinished, test } from 'vitest'
 import { openFigBytes, serializeDocument } from './document-io.ts'
+import { findTextMatches, replaceTextMatches } from './find-replace.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 import { availableFontFamilies, findMissingFonts, replaceMissingFont, replaceAllMissingFonts } from './missing-fonts.ts'
 import { useLocalFonts } from './node-fonts.ts'
@@ -157,6 +158,23 @@ test('opening a .fig finds a missing font even when it only appears on a later p
   expect(await findMissingFonts(editor.graph)).toMatchObject([{ family: missing }])
   expect(await replaceMissingFont(editor, missing, 'Inter')).toEqual({ updatedNodes: 1, skippedLocked: 0 })
   expect(await findMissingFonts(editor.graph)).toEqual([])
+})
+
+test('Find and replace preserves imported path lettering when its font is missing', async () => {
+  const { editor, text } = await curvedText()
+  const original = structuredClone({ text: text.text, textPathData: text.textPathData, derivedTextGlyphs: text.derivedTextGlyphs })
+  const matches = findTextMatches(editor.graph, 'Sale')
+  expect(matches).toHaveLength(1)
+  const result = replaceTextMatches(editor, matches, 'Deal', 'Replace')
+  expect(editor.graph.getNode(text.id)).toMatchObject(original)
+  expect(result.replaced).toBe(0)
+  expect(result.skippedPaths).toEqual(new Set([text.id]))
+  expect(editor.undo.canUndo).toBe(false)
+  await replaceMissingFont(editor, missing, 'Inter')
+  expect(replaceTextMatches(editor, findTextMatches(editor.graph, 'Sale'), 'Deal', 'Replace').replaced).toBe(1)
+  expect(text.text).toBe('Deal')
+  expect(text.textPathData).toEqual(original.textPathData)
+  expect(text.derivedTextGlyphs).toHaveLength(4)
 })
 
 async function curvedText() {

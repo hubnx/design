@@ -25,7 +25,14 @@ async function openFlyer() {
     await (button(label).onClick as () => void | Promise<void>)()
     await nextTick()
   }
-  return { ...shell, ...design, engine, name, button, press }
+  // Find stays mounted while closed. Download is mounted only while open.
+  const findDialog = shell.byTag('dialog')[0]!
+  const expectOnlyClosedFind = () => {
+    expect(shell.byTag('dialog')).toEqual([findDialog])
+    expect(findDialog['aria-labelledby']).toBe('find-title')
+    expect(findDialog.open).toBeFalsy()
+  }
+  return { ...shell, ...design, engine, name, button, press, findDialog, expectOnlyClosedFind }
 }
 
 test('the flyer loads its variable Caveat font from disk', async () => {
@@ -87,15 +94,18 @@ test('Retry announces the same Save as file failure again', async () => {
 })
 
 test('Tab follows the header, skipping disabled history buttons until an editable template field changes', async () => {
-  const { tree, name, byTag, press, graph, page, text, live, button } = await openFlyer()
+  const { tree, name, byTag, press, graph, page, text, live, button, findDialog, expectOnlyClosedFind } = await openFlyer()
   const tabOrder = () => {
     const header = tree(byTag('header')[0])
     expect(header.some(node => node.tabindex != null)).toBe(false)
+    expectOnlyClosedFind()
+    const closed = new Set(tree(findDialog))
     return header.filter(node => ['a', 'button', 'input'].includes(String(node.tag)) &&
-      !node.disabled && node.hidden == null).map(name)
+      !node.disabled && node.hidden == null && !closed.has(node)).map(name)
   }
   const beforeHistory = ['hubnx Design', 'Design title', 'Open', 'Save as file', 'Easy', 'Designer']
-  expect(tabOrder()).toEqual([...beforeHistory, 'Download'])
+  const afterHistory = ['Find and replace', 'Download']
+  expect(tabOrder()).toEqual([...beforeHistory, ...afterHistory])
   await press('Text')
   const headline = byTag('textarea').find(field => field.value === 'Bake Sale')!
   expect(text(headline.parent as Element)).toContain('Headline')
@@ -103,24 +113,24 @@ test('Tab follows the header, skipping disabled history buttons until an editabl
   typeIn(headline, 'Sunday market')
   await nextTick()
   expect(layer.text).toBe('Sunday market')
-  expect(tabOrder()).toEqual([...beforeHistory, 'Undo Edit text', 'Download'])
+  expect(tabOrder()).toEqual([...beforeHistory, 'Undo Edit text', ...afterHistory])
   expect(text(live()[0])).toContain('Unsaved changes')
   vi.stubGlobal('document', { activeElement: button('Undo Edit text') })
   await press('Undo Edit text')
   expect(button('Redo Edit text').focus).toHaveBeenCalledOnce()
-  expect(tabOrder()).toEqual([...beforeHistory, 'Redo Edit text', 'Download'])
+  expect(tabOrder()).toEqual([...beforeHistory, 'Redo Edit text', ...afterHistory])
   expect(headline.value).toBe('Bake Sale')
 })
 
 test('every button has a name and Escape in Download closes the modal and restores focus', async () => {
-  const { byTag, tree, text, name, button, press, live } = await openFlyer()
+  const { byTag, tree, text, name, button, press, live, expectOnlyClosedFind } = await openFlyer()
   vi.stubGlobal('localStorage', { getItem: () => null })
   const body = {}
   vi.stubGlobal('document', { body, activeElement: body })
   const opener = button('Download')
   await press('Text')
   await press('Download')
-  const dialog = byTag('dialog')[0]!
+  const dialog = byTag('dialog').find(node => node.open)!
   expect(dialog).toMatchObject({ role: 'dialog', 'aria-modal': 'true', open: true })
   expect(text(byTag('h2').find(h => h.id === dialog['aria-labelledby']))).toBe('Download')
   expect(byTag('select')[0].autofocus).toBeDefined()
@@ -140,13 +150,13 @@ test('every button has a name and Escape in Download closes the modal and restor
   ;(dialog.onCancel as (event: Event) => void)(new Event('cancel', { cancelable: true }))
   await nextTick()
   expect(dialog.open).toBe(false)
-  expect(byTag('dialog')).toHaveLength(0)
+  expectOnlyClosedFind()
   expect(opener.focus).toHaveBeenCalledOnce()
   expect(live()).toHaveLength(1)
 })
 
 test('Download and Save as file announce their results from the editor', async () => {
-  const { press, byTag, live, text } = await openFlyer()
+  const { press, byTag, live, text, expectOnlyClosedFind } = await openFlyer()
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
   const body = {}
   vi.stubGlobal('document', { body, activeElement: body })
@@ -157,7 +167,7 @@ test('Download and Save as file announce their results from the editor', async (
   await (byTag('form')[0].onSubmit as (event: Event) => Promise<void>)(new Event('submit'))
   await nextTick()
   expect(send).toHaveBeenCalledWith(data, 'image/png', expect.stringMatching(/\.png$/))
-  expect(byTag('dialog')).toHaveLength(0)
+  expectOnlyClosedFind()
   await vi.waitFor(() => expect(text(live()[0])).toContain('Download started.'), { timeout: 10_000 })
   const write = vi.fn()
   window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: vi.fn() }) })

@@ -108,9 +108,14 @@ vi.mock('../engine/index.ts', async () => ({
   serializeDocument,
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
+  useDocumentShortcuts: vi.fn(),
   CanvasRoot: 'canvas-root',
   CanvasSurface: 'canvas-surface',
 }))
+
+function isDownloadDialog(node: { tag?: string; [key: string]: unknown }) {
+  return node.tag === 'dialog' && node['aria-labelledby'] === 'download-title'
+}
 
 function mount(search: string) {
   let url = '/editor/' + search
@@ -360,7 +365,7 @@ test('opening Download ends a path in progress first, so its size and selection 
   expect(keepOpenPath).not.toHaveBeenCalled()
   click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
   await nextTick()
-  expect(findAll(root, node => node.tag === 'dialog')).toHaveLength(1)
+  expect(findAll(root, isDownloadDialog)).toHaveLength(1)
   expect(keepOpenPath).toHaveBeenCalledExactlyOnceWith(editor)
 })
 
@@ -374,7 +379,7 @@ test('the Download dialog says what stays out once the fonts are in that the des
   ready()
   click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!)
   await nextTick()
-  const dialog = () => textContent(findAll(root, node => node.tag === 'dialog')[0])
+  const dialog = () => textContent(findAll(root, isDownloadDialog)[0])
   expect(dialog()).not.toContain('left out')
   fonts.resolve()
   await vi.waitFor(() => expect(dialog()).toContain('left out'), { timeout: 10_000 })
@@ -405,7 +410,7 @@ test('Download waits for a design, and its dialog goes, with a file still being 
   vi.stubGlobal('document', { createElement })
   onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
   const button = findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!
-  const dialogs = () => findAll(root, node => node.tag === 'dialog')
+  const dialogs = () => findAll(root, isDownloadDialog)
   const pressShortcut = async () => {
     vi.mocked(useEditorKeyboard).mock.lastCall![0]!.shortcuts!.find(({ id }) => id === 'download')!.run({} as KeyboardEvent)
     await nextTick()
@@ -537,10 +542,12 @@ test('the replacement dialog keeps Cut away from the selected layer until closed
   expect(canCut()).toBe(true)
   click(button('Choose replacement'))
   await nextTick()
-  const dialog = findAll(root, node => node.tag === 'dialog')[0]!
+  const dialog = findAll(root, node => node.tag === 'dialog' && node['aria-labelledby'] === 'fonts-title')[0]!
   expect(dialog.open).toBe(true)
   const cut = Object.assign(new Event('cut', { cancelable: true }), { clipboardData: { setData() {} } })
-  Object.defineProperty(cut, 'target', { value: button('Replace all') })
+  const replaceAll = findAll(dialog, node => node.tag === 'button' && textContent(node) === 'Replace all')[0]
+  expect(replaceAll).toBeDefined()
+  Object.defineProperty(cut, 'target', { value: replaceAll })
   window.dispatchEvent(cut)
   expect(editor.graph.getNode(text.id)).toBeDefined()
   expect(canCut()).toBe(false)

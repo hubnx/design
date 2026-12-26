@@ -21,7 +21,7 @@ vi.mock('../../src/engine/index.ts', async () => {
     useSelectionState: () => ({ selectedNode: ref(null), selectedCount: ref(0) }),
     downloadDimensions: () => ({ width: 1, height: 1 }),
     waitForFonts: vi.fn(), isRaster: () => true, exportDesign: vi.fn(), keepOpenPath: vi.fn(), openFigBytes: vi.fn(), serializeDocument: vi.fn(), hasOpenPath: () => false, keepOpenText: vi.fn(),
-    useEditorKeyboard: vi.fn(), CanvasRoot, CanvasSurface: 'canvas-surface' }
+    useEditorKeyboard: vi.fn(), useDocumentShortcuts: vi.fn(), CanvasRoot, CanvasSurface: 'canvas-surface' }
 })
 
 // Vue can mount the shell without a browser. Keep the canvas events and a small tree, so the alert's text can be read.

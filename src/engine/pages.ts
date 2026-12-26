@@ -3,9 +3,9 @@ import type { Editor } from '@open-pencil/core'
 import { endEdits } from './document-io.ts'
 
 /** Shows a page. What is being typed, drawn or moved ends on the page it was started on, also when it started while this one loaded. */
-export async function openPage(editor: Editor, id: string) {
+export async function openPage(editor: Editor, id: string, wanted = () => true) {
   const ready = await editor.preparePage(id) // null once another page or design was asked for
-  if (!ready || id === editor.state.currentPageId) return
+  if (!ready || !wanted() || id === editor.state.currentPageId) return
   endEdits(editor)
   editor.cancelGesture()
   editor.commitPageSwitch(ready)

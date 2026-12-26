@@ -5,6 +5,7 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
+import { enableTyping } from '../../tests/helpers/enable-typing.ts'
 import { createDesignEditor, openFigBytes, serializeDocument, type SceneNode } from './index.ts'
 import { addOnTop, addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText, viewportCentre } from './easy.ts'
 import { createLayerClipboard } from './clipboard.ts'
@@ -89,10 +90,7 @@ test('a text styled in parts shows its first character, whose size and colour th
 
 test('a font chosen while typing loads the faces of every character, as it goes to them all', async () => {
   const { editor, text, select } = fixture()
-  // Gives the engine its text editor, without a drawing surface.
-  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
-  editor.removeCanvasRenderer(renderer)
+  enableTyping(editor)
   const load = vi.spyOn(fontManager, 'loadFont').mockResolvedValue(new ArrayBuffer(1))
   const controls = select(text.id)
   editor.startTextEditing(text.id)
@@ -344,9 +342,7 @@ test('pasted words are black or white by what is behind the first of them', asyn
 function typist() {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())
-  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
-  editor.setCanvasKit(kit, renderer)
-  editor.removeCanvasRenderer(renderer)
+  enableTyping(editor)
   const design = graph.createNode('FRAME', page.id, { width: 1080, height: 1080, layoutMode: 'VERTICAL', itemReverseZIndex: true,
     primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
   const cards = [1, 2].map(() => graph.createNode('RECTANGLE', design.id, { width: 1080, height: 540 }))
