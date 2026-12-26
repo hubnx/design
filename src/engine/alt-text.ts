@@ -4,7 +4,7 @@ import { imagePaintHashes } from '@open-pencil/scene-graph/images'
 import {
   copySources, findCopy, findInstanceAncestor, hasInstanceOverride as hasLayerOverride, instanceMainComponent, resolveCopyPath,
 } from '@open-pencil/scene-graph/instances'
-import { hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
+import { cloneInstanceOverrideState, deleteInstanceOverride, hasInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
 import { DESIGN_PLUGIN_ID } from './templates.ts'
 
 export const ALT_TEXT_MAX_LENGTH = 250
@@ -12,6 +12,7 @@ const TEXT_KEY = 'alt-text'
 const DECORATIVE_KEY = 'alt-decorative'
 const OVERRIDE_KEY = 'alt-override'
 const SOURCE_KEY = 'alt-source'
+const INHERITED_FILL_KEY = 'alt-inherited-fill'
 
 function read(node: SceneNode, key: string) {
   return node.pluginData.find(entry => entry.pluginId === DESIGN_PLUGIN_ID && entry.key === key)?.value
@@ -27,6 +28,12 @@ function enclosingInstance(graph: SceneGraph, node: SceneNode) {
   return node.parentId ? findInstanceAncestor(graph, node.parentId) : undefined
 }
 
+function instanceDepth(graph: SceneGraph, node: SceneNode) {
+  let depth = 0
+  for (let owner = enclosingInstance(graph, node); owner; owner = enclosingInstance(graph, owner)) depth++
+  return depth
+}
+
 export function altTextData(graph: SceneGraph, node: SceneNode, description: Description, { inherited = false } = {}) {
   const pluginData = node.pluginData.filter(({ pluginId, key }) =>
     pluginId !== DESIGN_PLUGIN_ID || (key !== TEXT_KEY && key !== DECORATIVE_KEY && key !== OVERRIDE_KEY))
@@ -35,9 +42,10 @@ export function altTextData(graph: SceneGraph, node: SceneNode, description: Des
   if (description.decorative) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: DECORATIVE_KEY, value: '1' })
   if (inherited) return pluginData
   // A clone copies the marker too. Keep the depth of the edit so a deeper copy can ignore it.
-  let depth = 0
-  for (let owner = enclosingInstance(graph, node); owner; owner = enclosingInstance(graph, owner)) depth++
-  if (depth) pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: OVERRIDE_KEY, value: String(depth) })
+  const depth = instanceDepth(graph, node)
+  if (depth || node.type === 'INSTANCE') {
+    pluginData.push({ pluginId: DESIGN_PLUGIN_ID, key: OVERRIDE_KEY, value: String(depth) })
+  }
   return pluginData
 }
 
@@ -55,7 +63,8 @@ function samePictures(source: SceneNode, copy: SceneNode) {
 }
 
 function isStoredOverride({ pluginId, key }: SceneNode['pluginData'][number]) {
-  return pluginId === DESIGN_PLUGIN_ID && (key.startsWith(TEXT_KEY + '/') || key.startsWith(DECORATIVE_KEY + '/'))
+  return pluginId === DESIGN_PLUGIN_ID &&
+    (key.startsWith(TEXT_KEY + '/') || key.startsWith(DECORATIVE_KEY + '/') || key.startsWith(INHERITED_FILL_KEY + '/'))
 }
 
 // Paste and .fig export can each renumber the layers. Keep a path segment on the
@@ -116,17 +125,33 @@ export function updateFollowingDescriptions(
   if (replacement) for (const copy of inheritedFills) graph.updateNode(copy.id, { fills: copyFills(replacement) })
 }
 
-// A .fig rebuilds instance children from their component. Only the outer instance has its own plugin data.
-function overrideEntry(graph: SceneGraph, node: SceneNode) {
-  const path = picturePath(graph, node)?.slice(1)
-  if (!path?.length || !ownsDescription(node, path.length)) return
+function followsNestedFill(graph: SceneGraph, node: SceneNode, path: SceneNode[]) {
+  const source = resolveCopyPath(graph, path[0]!, path.slice(1).map(layer => layer.id))
+  return source && hasLayerOverride(graph, source.id, 'fills') && samePictures(source, node)
+}
+
+// Export writes nested fill overrides on the outer instance too. Remember which
+// ones still follow the nested picture so that import can drop the extra claim.
+function keepOverrides(
+  graph: SceneGraph, instance: SceneNode, depth: number, node: SceneNode, current: SceneNode['pluginData'],
+) {
+  const nestedFill = !depth && node.fills.some(fill => fill.type === 'IMAGE') &&
+    !hasInstanceOverride(instance.instanceOverrides, instance.id, node.id, 'fills') && hasLayerOverride(graph, node.id, 'fills')
+  if (!hasOverride(node) && !nestedFill) return
+  const path = picturePath(graph, node)?.slice(depth + 1)
+  if (!path?.length) return
+  const follows = nestedFill && followsNestedFill(graph, node, path)
+  const described = ownsDescription(node, path.length + depth)
+  if (!follows && !described) return
   const suffix = '/' + path.map(source => read(source, SOURCE_KEY) ?? markSource(graph, source)).join('/')
+  if (follows) current.push({ pluginId: DESIGN_PLUGIN_ID, key: INHERITED_FILL_KEY + suffix, value: '1' })
+  if (!described) return
   const { decorative, text } = getAltText(node)
-  return { pluginId: DESIGN_PLUGIN_ID, key: (decorative ? DECORATIVE_KEY : TEXT_KEY) + suffix, value: decorative ? '1' : text }
+  current.push({ pluginId: DESIGN_PLUGIN_ID, key: (decorative ? DECORATIVE_KEY : TEXT_KEY) + suffix, value: decorative ? '1' : text })
 }
 
 // Rebuild paths from the surviving copies. A deletion leaves no copy.
-export function keepInstanceAltText(graph: SceneGraph) {
+export function keepInstanceAltText(graph: SceneGraph, clipboardRoots?: ReadonlySet<string>) {
   const { detached, duplicates, resolve } = restoreInstanceAltText(graph)
   for (const [id, pluginData] of detached) graph.updateNode(id, { pluginData })
   for (const source of duplicates) markSource(graph, source)
@@ -135,18 +160,18 @@ export function keepInstanceAltText(graph: SceneGraph) {
     const stored = instance.pluginData.filter(isStoredOverride)
     const current: SceneNode['pluginData'] = []
     // A nested instance can become a clipboard root. Its inherited paths must still match its live pictures.
-    if (enclosingInstance(graph, instance)) {
+    const depth = instanceDepth(graph, instance)
+    if (depth) {
       for (const entry of stored) {
         const [kind, ...path] = entry.key.split('/')
         const copy = resolve(instance, path)
-        if (!copy) continue
+        if (!copy || kind === INHERITED_FILL_KEY || ownsDescription(copy, depth + path.length)) continue
         const { text, decorative } = getAltText(copy)
         if (kind === DECORATIVE_KEY ? decorative : !decorative && text === entry.value) current.push(entry)
       }
-    } else for (const { node } of graph.flattenTree(id)) {
-      if (!hasOverride(node)) continue
-      const entry = overrideEntry(graph, node)
-      if (entry) current.push(entry)
+    }
+    if (!depth || clipboardRoots?.has(id)) {
+      for (const { node } of graph.flattenTree(id)) keepOverrides(graph, instance, depth, node, current)
     }
     if (stored.length === current.length && stored.every(({ key, value }, i) =>
       current[i]!.key === key && current[i]!.value === value)) continue
@@ -164,7 +189,7 @@ function indexSources(graph: SceneGraph) {
     // Detach leaves paths on the frame and override markers on its pictures. Keep the descriptions themselves.
     function leftByDetach(entry: SceneNode['pluginData'][number]) {
       if (isStoredOverride(entry)) return node.type !== 'INSTANCE'
-      return entry.pluginId === DESIGN_PLUGIN_ID && entry.key === OVERRIDE_KEY && !enclosingInstance(graph, node)
+      return entry.pluginId === DESIGN_PLUGIN_ID && entry.key === OVERRIDE_KEY && !findInstanceAncestor(graph, node.id)
     }
     if (node.pluginData.some(leftByDetach)) detached.set(node.id, node.pluginData.filter(entry => !leftByDetach(entry)))
     const key = read(node, SOURCE_KEY)
@@ -215,18 +240,27 @@ export function restoreInstanceAltText(graph: SceneGraph) {
     const outer = enclosingInstance(graph, instance)
     if (outer) restore(outer)
     const stored = fromFile ? instance.pluginData.filter(isStoredOverride) : []
+    let overrides: SceneNode['instanceOverrides'] | undefined
     for (const { key, value } of stored) {
       const [kind, ...path] = key.split('/')
       const copy = resolve(instance, path)
       if (!copy) { orphaned = true; continue }
+      if (kind === INHERITED_FILL_KEY) {
+        const layers = picturePath(graph, copy)?.slice(1)
+        if (!layers?.length || !followsNestedFill(graph, copy, layers)) continue
+        overrides ??= cloneInstanceOverrideState(instance.instanceOverrides)
+        deleteInstanceOverride(overrides, instance.id, copy.id, 'fills')
+        continue
+      }
       // Older files can carry a detached component layer's marker onto the rebuilt child.
       const inheritedMarker = !outer && copy.componentId && detached.has(copy.componentId)
-      if (inherited.has(copy.id) || (hasOverride(copy) && !inheritedMarker)) continue
+      if (inherited.has(copy.id) || (ownsDescription(copy, instanceDepth(graph, copy)) && !inheritedMarker)) continue
       const description = kind === TEXT_KEY ? { text: value } : { decorative: true }
       const pluginData = altTextData(graph, copy, description, { inherited: !!outer })
       if (outer) inherited.add(copy.id)
       graph.applyImportedStateDuring(() => graph.updateNode(copy.id, { pluginData }))
     }
+    if (overrides) graph.applyImportedStateDuring(() => graph.updateNode(instance.id, { instanceOverrides: overrides }))
     for (const [id, fields] of instance.instanceOverrides.descendants) {
       if (!fields.has('fills')) continue
       const copy = graph.getNode(id)

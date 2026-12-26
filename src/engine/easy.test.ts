@@ -325,7 +325,7 @@ function descriptions(graph: SceneGraph) {
   return Array.from(graph.nodes.values()).flatMap(node => node.pluginData.map(entry => entry.value))
 }
 
-test('repeated replacements of a reopened nested picture clear a later outer description', async () => {
+test.each([0, 1, 2])('replacing a nested picture clears a later outer description (extra reopens: %i)', async reopens => {
   const { editor, source, copy, replace } = nestedPicture()
   await replace(source().id, new File([png, '1'], 'First.png'))
   await openFigBytes(editor, await serializeDocument(editor))
@@ -333,11 +333,38 @@ test('repeated replacements of a reopened nested picture clear a later outer des
   expect.soft(copy().fills[0]!.imageHash).toBe(source().fills[0]!.imageHash)
   const text = '123 Example Street'
   setAltText(editor, copy().id, { text })
+  for (let i = 0; i < reopens; i++) await openFigBytes(editor, await serializeDocument(editor))
   expect(getAltText(copy()).text).toBe(text)
+  const previous = copy().fills[0]!.imageHash!
+  expect(editor.graph.images.has(previous)).toBe(true)
   await replace(source().id)
   await openFigBytes(editor, await serializeDocument(editor, true))
   expect(copy().fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(editor.graph.images.has(previous)).toBe(false)
   expect(descriptions(editor.graph)).not.toContain(text)
+})
+
+async function copyInstanceToAnotherTab(editor: ReturnType<typeof createDesignEditor>['editor'], instance: SceneNode) {
+  await readyToCopy()
+  editor.select([instance.id])
+  const taken = createLayerClipboard(editor).copy()!
+  const target = createDesignEditor().editor
+  onTestFinished(() => target.dispose())
+  await createLayerClipboard(target).paste({ html: await taken.whole, text: taken.text, files: [] })
+  return target
+}
+
+test.each(['original', 'replacement'])('copying a nested instance to another tab keeps a new outer description of the %s', async kind => {
+  const { editor, nestedCopy, copy, source, replace } = nestedPicture()
+  if (kind === 'replacement') await replace(source().id, new File([png, '1'], 'First.png'))
+  await openFigBytes(editor, await serializeDocument(editor))
+  if (kind === 'replacement') await replace(source().id)
+  setAltText(editor, copy().id, { text: 'A lake' })
+  const target = await copyInstanceToAnotherTab(editor, nestedCopy())
+  const pasted = target.getSelectedNodes()[0]!
+  const picture = target.graph.getChildren(pasted.id)[0]!
+  expect.soft(getAltText(picture).text).toBe('A lake')
+  expect(picture.fills[0]!.imageHash).toBe(source().fills[0]!.imageHash)
 })
 
 test('copying a nested instance to another tab cannot restore a cleared description', async () => {
@@ -349,12 +376,7 @@ test('copying a nested instance to another tab cannot restore a cleared descript
   expect(getAltText(copy()).text).toBe(text)
   await replace(original.id)
   expect(getAltText(copy()).text).toBe('')
-  await readyToCopy()
-  editor.select([nestedCopy().id])
-  const taken = createLayerClipboard(editor).copy()!
-  const target = createDesignEditor().editor
-  onTestFinished(() => target.dispose())
-  await createLayerClipboard(target).paste({ html: await taken.whole, text: taken.text, files: [] })
+  const target = await copyInstanceToAnotherTab(editor, nestedCopy())
   await openFigBytes(target, await serializeDocument(target, true))
   const pasted = target.graph.getChildren(target.state.currentPageId).find(node => node.type === 'INSTANCE')!
   expect(target.graph.getChildren(pasted.id)[0]!.fills[0]!.imageHash).toBe(editor.storeImage(png))

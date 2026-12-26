@@ -45,7 +45,7 @@ export function createLayerClipboard(editor: Editor) {
     editor.flushNudge() // else a nudge just before it would be recorded after the cut or the paste
     const layers = editor.getSelectedNodes()
     if (!layers.length) return null
-    keepInstanceAltText(editor.graph)
+    keepInstanceAltText(editor.graph, editor.state.selectedIds)
     const id = crypto.randomUUID()
     const html = `<span ${MARK}="${id}"></span>`
     // It takes the layers as they are now, before its first wait.

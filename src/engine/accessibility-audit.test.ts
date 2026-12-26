@@ -292,6 +292,28 @@ test('a different instance picture does not inherit Decorative when reopened', a
   expect(auditDesign(editor.graph, editor.state.currentPageId).pictures.map(issue => issue.nodeId)).toEqual([picture.id])
 })
 
+test.each(['page', 'component'])('an instance root on a %s keeps its own image description when the component is described', async parent => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const frame = graph.createNode('FRAME', page.id, { fills: [picturePaint(editor, 1)] })
+  editor.select([frame.id])
+  editor.createComponentFromSelection()
+  expect(frame.type).toBe('COMPONENT')
+  const owner = parent === 'page' ? page : graph.createNode('COMPONENT', page.id)
+  const id = editor.createInstanceFromComponent(frame.id, 200, 0, owner.id)!
+  const instance = () => editor.graph.getNode(id)!
+  setAltText(editor, id, { text: 'A duck' })
+  const outer = parent === 'component' && graph.createInstance(owner.id, page.id)
+  if (outer) setAltText(editor, outer.childIds[0]!, { text: 'A pond' })
+  setAltText(editor, frame.id, { text: 'A lake' })
+  expect.soft(getAltText(instance()).text).toBe('A duck')
+  await openFigBytes(editor, await serializeDocument(editor))
+  setAltText(editor, frame.id, { decorative: true })
+  await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(getAltText(instance())).toEqual({ text: 'A duck', decorative: false })
+  if (outer) expect(getAltText(editor.graph.getChildren(outer.id)[0]!).text).toBe('A pond')
+})
+
 test('the live audit follows component descriptions on existing copies until edited independently', () => {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())
@@ -489,6 +511,17 @@ test.each([true, false])('a cover in a translucent group hides earlier siblings 
   expect(auditDesign(graph, page.id)).toMatchObject(isMask
     ? { pictures: [{ nodeId: picture.id }], contrast: [{ nodeId: text.id }] }
     : { pictures: [], contrast: [] })
+})
+
+test.each(['layer', 'fill'])('an alpha mask at 25% %s opacity fades black text on white', opacity => {
+  const { graph, page } = createDesignEditor()
+  const paper = graph.createNode('FRAME', page.id, { fills: [solid(255)] })
+  graph.createNode('RECTANGLE', paper.id, {
+    isMask: true, maskType: 'ALPHA', opacity: opacity === 'layer' ? 0.25 : 1,
+    fills: [solid(0, opacity === 'fill' ? 0.25 : 1)],
+  })
+  graph.createNode('TEXT', paper.id, { text: 'Hi', fills: [solid(0)] })
+  expect(auditDesign(graph, page.id).contrast[0]?.ratio).toBeCloseTo(1.83, 2)
 })
 
 test.each(['layer', 'fill'])('a zero-opacity alpha mask %s hides both picture and text issues', opacity => {

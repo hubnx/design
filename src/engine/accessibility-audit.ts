@@ -32,16 +32,15 @@ export function setAltText(editor: Editor, nodeId: string, description: Descript
 type Color = Fill['color']
 
 function painted(fills: Fill[], color?: Color) {
-  let opaque = false
+  let opacity = 0
   for (const fill of fills) {
     if (fill.type !== 'SOLID' || (fill.blendMode && fill.blendMode !== 'NORMAL')) return { varied: true }
     const alpha = fill.opacity * fill.color.a
-    if (alpha === 1) {
-      color = fill.color
-      opaque = true
-    } else if (color) color = compositeOver(fill.color, color, alpha)
+    opacity += (1 - opacity) * alpha
+    if (alpha === 1) color = fill.color
+    else if (color) color = compositeOver(fill.color, color, alpha)
   }
-  return { color, opaque }
+  return { color, opacity }
 }
 
 type PictureIssue = { nodeId: string; nodeName: string }
@@ -170,7 +169,7 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
       const normal = rectangle && ['NORMAL', 'PASS_THROUGH'].includes(node.blendMode)
       const obstructions = children.filter(paintedChild)
       const unobstructed = (area: VisualBounds) => !obstructions.some(child => intersectVisualBounds(area, layerBounds(child)))
-      if (normal && painted(fills).opaque) {
+      if (normal && painted(fills).opacity === 1) {
         if (!groupStart) start = layers.length
         for (const issues of [pictures, texts]) {
           for (const area of issues.keys()) if (area.position >= groupStart && rectangle.covers(area)) issues.delete(area)
@@ -190,11 +189,15 @@ export function auditDesign(graph: SceneGraph, pageId: string, editing?: SceneNo
       if (!box) continue
       // The bounds limit what can show, but don't prove a mask is opaque.
       const mask = masks[0]!
-      const solid = masks.length === 1 && mask.type === 'RECTANGLE' && mask.maskType === 'ALPHA' && mask.opacity === 1 &&
-        isTranslationOnly(getWorldMatrix(mask, graph)) && !nodeHasSmoothCorners(mask) && painted(seenFills(graph, mask)).opaque
-      const masked: Region = solid ? rectangleRegion(mask, bounds, box, clip)
+      const rectangleMask = masks.length === 1 && mask.type === 'RECTANGLE' && mask.maskType === 'ALPHA' &&
+        isTranslationOnly(getWorldMatrix(mask, graph)) && !nodeHasSmoothCorners(mask)
+      const fillOpacity = rectangleMask && painted(seenFills(graph, mask)).opacity
+      const masked: Region = fillOpacity ? rectangleRegion(mask, bounds, box, clip)
         : { box, covers: (area, portion) => portion === 'any' && (!clip || clip.covers(area, portion)) }
-      for (let i = run.maskedStart; i < run.end; i++) visit(children[i], masked, start, groupStart)
+      const opacity = fillOpacity ? fillOpacity * mask.opacity : 1
+      const maskGroup = opacity < 1 ? layers.push({ opacity }) : groupStart
+      for (let i = run.maskedStart; i < run.end; i++) visit(children[i], masked, start, maskGroup)
+      if (opacity < 1) layers.push('end')
     }
     for (; next < children.length; next++) visit(children[next], clip, start, groupStart)
     if (node.opacity < 1) layers.push('end')
