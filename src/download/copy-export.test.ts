@@ -1,4 +1,6 @@
+import { setImmediate } from 'node:timers/promises'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
+import { enableTyping } from '../../tests/helpers/enable-typing.ts'
 import * as engine from '../engine/index.ts'
 import { copyExport } from './copy-export.ts'
 
@@ -58,12 +60,15 @@ test.each(['write throws', 'write rejects', 'constructor throws'])('%s before a 
   if (failure === 'write throws') write.mockImplementationOnce(() => { throw refused })
   if (failure === 'write rejects') write.mockRejectedValueOnce(refused)
   if (failure === 'constructor throws') vi.stubGlobal('ClipboardItem', class { constructor() { throw refused } })
-  const result = await copyExport(editor, png)
+  const copying = copyExport(editor, png)
+  await setImmediate()
+  expect.soft(log).not.toHaveBeenCalled()
+  file.reject(refused) // The browser never consumed its promise. Vitest reports unhandled rejections.
+  const result = await copying
   expect(result.error).toMatch(/clipboard.*Download/i)
   expect(result.error).not.toContain(refused.message)
   expect(log).toHaveBeenCalledExactlyOnceWith('design.copy_export.failed')
   expect(exportDesign).toHaveBeenCalledOnce()
-  file.reject(refused) // The browser never consumed its promise. Vitest reports unhandled rejections.
 })
 
 test.each(['write', 'ClipboardItem'])('missing %s leaves Download available without exporting', async api => {
@@ -103,15 +108,63 @@ test.each(['cleared', 'replaced'])('a selection %s while fonts load never copies
   const copying = copyExport(editor, { ...png, format: 'svg' })
   expect(write).toHaveBeenCalledOnce()
   editor.select(change === 'cleared' ? [] : [other.id])
-  expect((await copying).error).toBeTruthy()
+  expect((await copying).error).toMatch(/selection changed/i)
   await expect(write.mock.calls[0][0][0].parts['text/plain']).rejects.toThrow()
 })
 
-test('a missing picture never puts its layer name in export or copy logs', async () => {
-  const { editor, log, graph, layer } = setup()
+test('a missing picture names its layer only in the dialog, even when write rejects with the blob', async () => {
+  const { editor, log, graph, layer, write } = setup()
+  write.mockImplementationOnce(async ([item]) => { await item.parts['image/png'] })
   graph.updateNode(layer.id, {
     name: 'Private layer', fills: [{ ...layer.fills[0], type: 'IMAGE', imageHash: 'lost' }],
   })
-  expect((await copyExport(editor, png)).error).toMatch(/export/i)
+  expect((await copyExport(editor, png)).error).toContain('The picture on “Private layer” is missing. Replace it and try again.')
+  await expect(write.mock.calls[0][0][0].parts['image/png']).rejects.not.toThrow(/Private layer/)
   expect(log.mock.calls).toEqual([['design.export.failed', 'png'], ['design.copy_export.failed']])
+})
+
+test('an oversized PNG explains how to reduce its pixel count', async () => {
+  const { editor, graph, layer } = setup()
+  graph.updateNode(layer.id, { width: 5000, height: 5000 })
+  expect((await copyExport(editor, { ...png, scale: 2 })).error).toMatch(/lower scale or a smaller selection/i)
+})
+
+test.each([
+  { source: 'component', refused: true },
+  { source: 'variable', refused: true },
+  { source: 'instance', refused: false },
+])('copying $source text keeps typing in one Undo step (refused: $refused)', async ({ source, refused }) => {
+  const { editor, graph, page, layer, write } = setup()
+  enableTyping(editor)
+  const parent = source === 'variable' ? page : graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('TEXT', parent.id, { text: 'Before', width: 180, height: 30, fills: layer.fills })
+  const text = source === 'instance' ? graph.getChildren(graph.createInstance(parent.id, page.id)!.id)[0]! : original
+  if (source === 'variable') {
+    const word = graph.createVariable('Word', 'STRING', graph.createCollection('Brand').id, 'Before')
+    editor.bindVariable(text.id, 'text', word.id)
+    editor.undo.clear()
+  }
+  editor.select([text.id])
+  const before = await engine.exportDesign(editor, png)
+  editor.startTextEditing(text.id)
+  editor.textEditor!.selectAll()
+  function type(words: string) {
+    editor.textEditor!.insert(words, text)
+    editor.updateTextEditNode(text.id, { text: editor.textEditor!.state!.text })
+  }
+  type('After')
+  expect(editor.undo.canUndo).toBe(false)
+  if (refused) write.mockRejectedValueOnce(new Error('refused'))
+  const { error } = await copyExport(editor, png)
+  if (refused) expect(error).toMatch(/clipboard/i)
+  else expect(error).toBe('')
+  const blob = await write.mock.calls[0][0][0].parts['image/png']
+  expect(new Uint8Array(await blob.arrayBuffer())).not.toEqual(before.data)
+  expect(editor.state.editingTextId).toBe(text.id)
+  expect.soft(editor.undo.canUndo).toBe(false)
+  type(' all')
+  editor.commitTextEdit()
+  expect(text.text).toBe('After all')
+  editor.undoAction()
+  expect(text.text).toBe('Before')
 })

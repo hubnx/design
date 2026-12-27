@@ -1,4 +1,4 @@
-import { exportDesign, type DesignExportOptions, type Editor } from '../engine/index.ts'
+import { exportDesign, ExportError, type DesignExportOptions, type Editor } from '../engine/index.ts'
 
 function failed(error: string, warnings: string[] = []) {
   console.error('design.copy_export.failed')
@@ -19,24 +19,25 @@ export async function copyExport(editor: Editor, options: DesignExportOptions) {
     return failed('Close this dialog and select a layer to copy as PNG or SVG.')
   }
 
-  let warnings: string[] = []
-  const exportFailure = new Error('Couldn’t export the selection. Check the selected layers and try again.')
+  const clipboardFailure = 'Couldn’t copy to the clipboard. Allow clipboard access and try again, or use Download.'
   try {
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
       return failed('Copying is unavailable in this browser. You can still use Download.')
     }
     const type = format === 'png' ? 'image/png' : 'text/plain'
-    const blob = exportDesign(editor, { ...options, selectionStillValid })
-      .then(result => {
-        warnings = result.warnings
-        return new Blob([result.data as BlobPart], { type })
-      }).catch(() => { throw exportFailure })
+    const file = exportDesign(editor, { ...options, clipboard: { selectionStillValid } })
+    // Keep layer names in the dialog, out of the promise handed to the browser.
+    const blob = file.then(result => new Blob([result.data as BlobPart], { type }))
+      .catch(() => { throw new Error('Export failed') })
 
-    // Start the write in the click. A browser can refuse without ever reading its promised data.
-    await Promise.all([blob, write(type, blob)])
+    // Start the write in the click, but keep the dialog busy even if the browser refuses before reading the blob.
+    const [result, data, clipboard] = await Promise.allSettled([file, blob, write(type, blob)])
+    if (result.status === 'rejected' && result.reason instanceof ExportError) return failed(result.reason.message)
+    const warnings = result.status === 'fulfilled' ? result.value.warnings : []
+    if (clipboard.status === 'rejected') return failed(clipboardFailure, warnings)
+    if (data.status === 'rejected') return failed('Couldn’t export the selection. Check the selected layers and try again.', warnings)
     return { error: '', warnings }
-  } catch (cause) {
-    return failed(cause === exportFailure ? exportFailure.message
-      : 'Couldn’t copy to the clipboard. Allow clipboard access and try again, or use Download.', warnings)
+  } catch {
+    return failed(clipboardFailure)
   }
 }

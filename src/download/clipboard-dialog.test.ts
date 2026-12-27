@@ -1,4 +1,5 @@
 // @vitest-environment vue-client
+import { setImmediate } from 'node:timers/promises'
 import { nextTick } from 'vue'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
@@ -134,6 +135,30 @@ test('one PNG export uses the form choices and waits for acceptance. Only Downlo
   expect(dialog.close).toHaveBeenCalledWith('Download started.')
 })
 
+test('an early clipboard refusal blocks a second export until the first finishes', async () => {
+  const exportDesign = engine.exportDesign
+  const { button, check, exporting, write } = mount()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await check('selection')
+  const resume = Promise.withResolvers<void>()
+  exporting.mockImplementationOnce(async (...args) => {
+    await resume.promise
+    return exportDesign(...args)
+  })
+  write.mockRejectedValueOnce(new Error('refused'))
+  const copy = button('Copy as PNG')
+  const pending = click(copy)
+  await setImmediate() // Let the refusal reach the dialog while the export is still held.
+  expect.soft(copy.disabled).toBe(true)
+  expect.soft(button('Download').disabled).toBe(true)
+  const retry = click(copy)
+  expect.soft(exporting).toHaveBeenCalledOnce()
+  resume.resolve()
+  await Promise.all([pending, retry])
+  expect(copy.disabled).toBe(false)
+  expect(button('Download').disabled).toBe(false)
+})
+
 test('a refused SVG copy leaves Download ready and retries with the same choices and visible export warnings', async () => {
   const { button, check, format, dialog, message, editor, frame, exporting, write, tag } = mount()
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -145,6 +170,7 @@ test('a refused SVG copy leaves Download ready and retries with the same choices
   await click(button('Copy SVG code'))
   await nextTick()
   expect(message()).toMatch(/clipboard.*Download/i)
+  expect(message()).toContain('GLASS')
   expect(tag('svg')).toBeDefined()
   expect(button('Download').disabled).toBe(false)
   expect(button('Copy SVG code').disabled).toBe(false)
