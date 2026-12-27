@@ -17,6 +17,7 @@ import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 import { templatePath } from './src/templates/paths.ts'
 import { textToCodePlugin } from './scripts/text-to-code-plugin.ts'
+import { editorPreloadPlugin } from './scripts/engine-preload-plugin.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const thumbnailScript = page('./scripts/render-template-thumbnails.ts')
@@ -164,6 +165,7 @@ export default defineConfig({
     canvasTextLabel,
     templateMetadata,
     templateTrees,
+    editorPreloadPlugin(),
     {
       name: 'design-template-pages',
       configResolved(config) {
