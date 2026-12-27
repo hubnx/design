@@ -1,0 +1,28 @@
+/* The shell marks the opening html tag before first paint. Keep the bars' surface under the system bars. */
+[data-phone] body:not(:has(#app)), [data-phone] #app {
+  box-sizing: border-box;
+  padding: var(--edge-top, 0px) var(--edge-right, 0px) var(--edge-bottom, 0px) var(--edge-left, 0px);
+}
+[data-phone] .shell-notice {
+  margin-bottom: calc(-1 * var(--edge-bottom, 0px));
+  padding-bottom: calc(var(--space-2) + var(--edge-bottom, 0px));
+}
+
+/* Top-layer dialogs sit outside the padded layout. */
+[data-phone] dialog:modal {
+  inset: var(--edge-top, 0px) var(--edge-right, 0px) var(--edge-bottom, 0px) var(--edge-left, 0px);
+  max-height: calc(100dvh - var(--edge-top, 0px) - var(--edge-bottom, 0px) - 2 * var(--gutter-dialog));
+}
+[data-phone] dialog {
+  max-width: calc(100% - var(--edge-left, 0px) - var(--edge-right, 0px) - 2 * var(--gutter-dialog));
+}
+/* Find and replace is fixed below the top bar, anchored to it where supported. */
+[data-phone] .topbar dialog:not(:modal) {
+  --bar: var(--height-topbar);
+  top: calc(var(--edge-top, 0px) + var(--bar) + var(--space-2));
+  right: calc(var(--edge-right, 0px) + var(--gutter-dialog));
+  max-height: calc(100dvh - var(--edge-top, 0px) - var(--bar) - var(--edge-bottom, 0px) - var(--space-8));
+}
+@supports (top: anchor(bottom)) {
+  [data-phone] .topbar dialog:not(:modal) { --bar: anchor-size(--find-topbar height); }
+}

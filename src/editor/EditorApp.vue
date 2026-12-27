@@ -290,7 +290,7 @@ async function openTemplate(id: string) {
   </div>
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
-  <main class="editor-main" :data-view="view.effective">
+  <main class="editor-main" :data-view="view.effective" :data-band="view.band">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
