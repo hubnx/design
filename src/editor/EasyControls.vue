@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageColour from './PageColour.vue'
 import { computed, nextTick, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, editField, isLocked, startText, type FieldInput } from '../engine/easy.ts'
@@ -210,6 +211,7 @@ function runBarAction(request: BarAction) {
       <span class="selection-label">{{ selectedCount === 1 ? (selectedNode?.name || 'Selected layer') : `${selectedCount} layers selected` }}</span>
     </template>
     <template v-else>
+      <PageColour />
       <span v-if="pageSize" class="selection-dimensions">{{ pageSize.width }} × {{ pageSize.height }} px</span>
       <span v-else class="selection-hint">Empty page</span>
     </template>
