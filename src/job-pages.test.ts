@@ -70,8 +70,27 @@ test('each job has one search intent and its own instructions after the tool', (
   expect(descriptions.size).toBe(JOBS.length)
 })
 
+function expectPreviewHints(html: string, count: number) {
+  const images = html.match(/<img\b[^>]*>/g) ?? []
+  expect(images).toHaveLength(count)
+  expect(html.match(/fetchpriority="high"/g) ?? []).toHaveLength(count ? 1 : 0)
+  for (const [index, image] of images.entries()) {
+    if (index === 0) expect(image).toContain('fetchpriority="high"')
+    else expect(image).not.toContain('fetchpriority=')
+    if (index < 4) {
+      expect(image).not.toContain('loading="lazy"')
+      expect(image).not.toContain('decoding=')
+    } else {
+      expect(image).toContain('loading="lazy"')
+      expect(image).toContain('decoding="async"')
+    }
+  }
+}
+
 test.each(JOBS)('$slug links straight to its sized blank and every matching template in catalogue order', job => {
-  const main = pages[job.slug]!.match(/<main\b[^>]*>(.*?)<\/main>/s)![1]!
+  const html = pages[job.slug]!
+  expect(html).not.toMatch(/<link\b[^>]*\/thumbnails\//)
+  const main = html.match(/<main\b[^>]*>(.*?)<\/main>/s)![1]!
   expect(main).not.toMatch(/<script|<button|tabindex|aria-(?:selected|current|pressed)/)
   const links = [...main.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs)]
   const launches = links.map(([, href]) => {
@@ -79,19 +98,31 @@ test.each(JOBS)('$slug links straight to its sized blank and every matching temp
     return parseEditorLaunch(new URL(href!, 'https://design.hubnx.com').search)
   })
   expect(launches[0]).toEqual({ kind: 'job', job })
+  expect(links[0]![1]).toBe(`/editor/?job=${job.slug}`)
   expect(links[0]![2]).toContain('Start blank')
   expect(links[0]![2]).toContain(`${job.defaultWidth} × ${job.defaultHeight} px`)
   const templates = listTemplates(job.slug)
   expect(launches.slice(1)).toEqual(templates.map(({ id }) => ({ kind: 'template', template: id })))
   expect(new Set(links.map(link => link[1])).size).toBe(links.length)
-  expect(main.match(/<img\b/g)).toHaveLength(templates.length)
+  expectPreviewHints(main, templates.length)
   for (const [index, { title, width, height, id }] of templates.entries()) {
+    expect(links[index + 1]![1]).toBe(`/editor/?template=${encodeURIComponent(id)}`)
     const card = links[index + 1]![2]!
-    expect(card).toContain(`src="${thumbnailUrl(id)}"`)
+    expect(card.match(/<img\b/g)).toHaveLength(1)
+    expect(card).toContain(` src="${thumbnailUrl(id)}"`)
     expect(card).toContain('alt=""')
     expect(card).toContain(`width="${width}" height="${height}"`)
     expect(card).toContain(`<span>${escapeHtml(title)}</span>`)
     expect(card).toContain(`<small>${width} × ${height} px</small>`)
+  }
+})
+
+test('jobContent prioritises the first available preview and defers images after four', () => {
+  const job = JOBS[0]
+  const templates = listTemplates(job.slug)
+  const html = entry(job)
+  for (const count of [1, 0, 4, 5]) {
+    expectPreviewHints(jobContent(html, job, templates.slice(0, count)), count)
   }
 })
 
