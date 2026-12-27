@@ -176,3 +176,22 @@ test('Download and Save as file announce their results from the editor', async (
   expect(write).toHaveBeenCalledWith(data)
   expect(text(live()[0])).toContain('File saved.')
 })
+
+// What the picture leaves out, web-parts tests in a browser. Here: the design shows nowhere outside such a place.
+test('a report’s picture leaves out the title, the words and the names of a design', async () => {
+  const { graph, page, tree, text, press, byTag, name } = await openFlyer()
+  graph.updateNode(page.id, { name: 'Own page' })
+  for (const { node } of graph.flattenTree(page.id)) {
+    graph.updateNode(node.id, node.type === 'TEXT' ? { name: 'Own layer', text: 'Own words' } : { name: 'Own layer' })
+  }
+  typeIn(byTag('input').find(field => field['aria-label'] === 'Design title')!, 'Own title')
+  await nextTick()
+  const isLeftOut = (node?: Element): boolean => !!node && ('data-private' in node || isLeftOut(node.parent as Element | undefined))
+  const own = () => tree().filter(node => /^Own /.test(String(node.value ?? node.text ?? '').trim()))
+  for (const [open, shows] of [['Text', 'Own words'], ['Layers', 'Own layer'], ['Find and replace', 'Own title'], ['Accessibility check', 'Own title'], ['Designer', 'Own page']]) {
+    await press(open!)
+    await nextTick()
+    expect(own().map(node => String(node.value ?? text(node)).trim()), open).toContain(shows)
+    expect(own().filter(node => !isLeftOut(node)).map(name), open).toEqual([])
+  }
+})

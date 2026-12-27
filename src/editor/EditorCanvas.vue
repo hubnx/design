@@ -123,9 +123,8 @@ onUnmounted(() => { for (const stop of stops) stop() })
 
 <template>
   <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField">
-    <CanvasRoot v-slot="surface" @ready.once="emit('ready')" @failed="emit('failed', $event)">
-      <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys"
-        style="width: 100%; height: 100%; display: block" @beforecapture="surface.renderNow()" />
+    <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
+      <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
     <p id="canvas-keys" class="canvas-keys">Enter opens or edits a layer. Tab goes to the next. F6 goes to its settings. Esc lets go.</p>
   </div>

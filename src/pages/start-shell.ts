@@ -173,6 +173,8 @@ async function showRecent() {
   )))
   recent = document.createElement('section')
   recent.className = 'recent'
+  // A report's picture leaves the designs out.
+  recent.dataset.private = ''
   recent.append(heading, list)
   document.querySelector('main.start .open-section')!.after(recent)
 }

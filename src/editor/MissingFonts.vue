@@ -124,7 +124,7 @@ async function replace(row?: Row) {
       <FontFileButton compact />
       <button ref="opener" class="button-secondary" aria-haspopup="dialog" @click="show">Choose replacement</button>
     </div>
-    <dialog ref="dialog" role="dialog" aria-labelledby="fonts-title" @close="closed">
+    <dialog ref="dialog" data-private role="dialog" aria-labelledby="fonts-title" @close="closed">
       <div class="heading">
         <h2 id="fonts-title">Replace missing fonts</h2>
         <button class="button-quiet" @click="dialog?.close()">Close</button>

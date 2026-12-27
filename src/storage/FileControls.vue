@@ -69,7 +69,7 @@ onUnmounted(() => {
 
 <template>
   <div class="file-controls" role="group" aria-label="File">
-    <input class="title-field" type="text" aria-label="Design title" :disabled="disabled" :value="storage.state.title"
+    <input class="title-field" data-private type="text" aria-label="Design title" :disabled="disabled" :value="storage.state.title"
       @input="storage.setTitle(($event.target as HTMLInputElement).value)" @blur="storage.commitTitle()"
       @keydown.enter="($event.target as HTMLInputElement).blur()">
     <span v-if="storage.state.phase === 'loading'" class="save-status" role="status">Opening…</span>
@@ -79,14 +79,14 @@ onUnmounted(() => {
     </span>
     <span v-for="alert in alerts" :key="alert.key" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-      <span>{{ alert.message }}</span>
+      <span data-private>{{ alert.message }}</span>
       <button type="button" class="button-quiet" @click="alert.act()">{{ alert.label }}</button>
       <button v-if="alert.dismiss" type="button" class="button-quiet" @click="alert.dismiss()">Dismiss</button>
     </span>
     <span v-if="storage.state.notice" class="notice-group">
       <span class="save-notice">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01" /></svg>
-        <span>{{ storage.state.notice }}</span>
+        <span data-private>{{ storage.state.notice }}</span>
       </span>
       <button type="button" class="button-quiet" @click="storage.dismissNotice()">Dismiss</button>
     </span>

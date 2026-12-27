@@ -279,12 +279,14 @@ async function openTemplate(id: string) {
   </div>
   <div v-if="cannotAdd" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-    <span>{{ cannotAdd }}</span>
+    <span data-private>{{ cannotAdd }}</span>
     <button type="button" class="button-quiet" @click="cannotAdd = ''">Dismiss</button>
   </div>
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
-  <main class="editor-main" :data-view="view.effective">
+  <!-- Designs are never uploaded, so a report's picture leaves out what is marked data-private: all that shows the design,
+    its words or its names. The marks elsewhere in the editor are the few places outside this one. -->
+  <main class="editor-main" data-private :data-view="view.effective">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
@@ -297,7 +299,7 @@ async function openTemplate(id: string) {
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <ClearingNotice :storage="storage" />
-  <div class="visually-hidden" :aria-live="downloadOpen ? undefined : 'polite'">
+  <div class="visually-hidden" data-private :aria-live="downloadOpen ? undefined : 'polite'">
     <span :key="announcement.key">{{ announcement.message }}</span>
     <span :key="historyError?.key">{{ historyError?.message }}</span>
     <span>{{ activeFailure?.message }}</span>

@@ -44,7 +44,7 @@ function pictureSize(bytes: number) {
       </div>
       <button type="button" class="button-secondary" aria-haspopup="dialog" @click="dialog?.showModal()">Manage memory</button>
     </div>
-    <dialog ref="dialog" role="dialog" aria-labelledby="memory-title">
+    <dialog ref="dialog" data-private role="dialog" aria-labelledby="memory-title">
       <header>
         <h2 id="memory-title">Manage memory</h2>
         <button type="button" class="button-quiet" @click="dialog?.close()">Close</button>

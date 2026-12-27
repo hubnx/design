@@ -112,7 +112,7 @@ async function show(id: string) {
     <span v-if="count" class="badge" aria-hidden="true">{{ count }}</span>
   </button>
   <!-- OpenPencil checks the explicit role before taking keyboard shortcuts on window. -->
-  <dialog v-if="visible" ref="dialog" role="dialog" aria-labelledby="audit-title" aria-describedby="audit-summary" @close="close">
+  <dialog v-if="visible" ref="dialog" data-private role="dialog" aria-labelledby="audit-title" aria-describedby="audit-summary" @close="close">
     <header>
       <h2 id="audit-title">Accessibility check</h2>
       <button ref="closeButton" type="button" class="button-quiet" autofocus @click="dialog?.close()">Close</button>
