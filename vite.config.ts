@@ -1,10 +1,11 @@
 /// <reference types="vitest/config" />
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { hash } from 'node:crypto'
 import { globSync, readdirSync, readFileSync } from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig, runnerImport, type Plugin } from 'vite'
+import { defineConfig, runnerImport, type Plugin, type ViteDevServer } from 'vite'
 import { licensesPage } from '@hubnx/web-parts/licenses'
 import { canvasTextLabel } from './src/engine/canvas-text.ts'
 import { JOBS, getJob } from './src/jobs.ts'
@@ -14,9 +15,16 @@ import { startContent } from './src/pages/start-content.ts'
 import { templateTree } from './src/engine/template-tree.ts'
 import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
+import { templatePath } from './src/templates/paths.ts'
 import { textToCodePlugin } from './scripts/text-to-code-plugin.ts'
+import { editorPreloadPlugin } from './scripts/engine-preload-plugin.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+const thumbnailScript = page('./scripts/render-template-thumbnails.ts')
+// Spawn Node directly so dev refresh never imports through Vite's closed config runner.
+const runThumbnails = (dir: string) => new Promise<void>((resolve, reject) => {
+  execFile(process.execPath, [thumbnailScript], { cwd: dir }, (error) => (error ? reject(error) : resolve()))
+})
 // The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
 // OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
 const fontNotices = () => {
@@ -47,30 +55,72 @@ export const noticesAtSource = () => {
   return Object.fromEntries(files.map((name) => [name.slice(0, -4).replace('__', '/'), readFileSync(folder + name, 'utf8')]))
 }
 
-function readMetadata() {
-  return Object.fromEntries(globSync('templates/**/*.jsx').map(file =>
-    ['/' + file.replaceAll('\\', '/'), parseTemplateMeta(readFileSync(file, 'utf8'))]))
+function readMetadata(root = page('.')) {
+  const entries: Record<string, ReturnType<typeof parseTemplateMeta>> = {}
+  const files: string[] = []
+  const warnings: string[] = []
+  for (const file of globSync('templates/**/*.jsx', { cwd: root })) {
+    const path = '/' + file.replaceAll('\\', '/')
+    files.push(path)
+    try {
+      templatePath(path.slice('/templates/'.length))
+      const source = readFileSync(join(root, file), 'utf8')
+      const meta = parseTemplateMeta(source)
+      templateTree(source)
+      entries[path] = meta
+    } catch (error) {
+      warnings.push(`design.template.skipped: ${file}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return { entries, files, warnings }
 }
 
-let metadata: ReturnType<typeof readMetadata> | undefined
-const templateMetadata: Plugin = {
-  name: 'design-template-metadata',
-  resolveId(id) {
-    if (id === 'virtual:template-meta') return '\0' + id
-  },
-  load(id) {
-    if (id !== '\0virtual:template-meta') return
-    metadata ??= readMetadata()
-    for (const path of Object.keys(metadata)) this.addWatchFile(page('.' + path))
-    return `export default ${JSON.stringify(metadata)}`
-  },
-  watchChange(file) {
-    if (file.endsWith('.jsx')) {
+const isTemplateFile = (root: string, file: string) => {
+  const rel = relative(join(root, 'templates'), file)
+  return !rel.startsWith('..') && !isAbsolute(rel) && rel.endsWith('.jsx')
+}
+
+export function createTemplateMetadataPlugin(
+  options: { root?: string; refreshThumbnails?: (root: string) => Promise<unknown> } = {},
+): Plugin {
+  let root = options.root ?? page('.')
+  let metadata: ReturnType<typeof readMetadata> | undefined
+  let devServer: ViteDevServer | undefined
+  let refresh = Promise.resolve()
+  const refreshThumbnails = options.refreshThumbnails ?? runThumbnails
+  return {
+    name: 'design-template-metadata',
+    configResolved(config) {
+      if (!options.root) root = config.root
+    },
+    configureServer(server) {
+      if (!server.config.server.middlewareMode) devServer = server
+    },
+    resolveId(id) {
+      if (id === 'virtual:template-meta') return '\0' + id
+    },
+    load(id) {
+      if (id !== '\0virtual:template-meta') return
+      metadata ??= readMetadata(root)
+      for (const path of metadata.files) this.addWatchFile(join(root, path.slice(1)))
+      for (const warning of metadata.warnings) this.warn(warning)
+      return `export default ${JSON.stringify(metadata.entries)}`
+    },
+    async watchChange(file) {
+      if (!isTemplateFile(root, file)) return
       metadata = undefined
       catalogue = undefined
-    }
-  },
+      if (!devServer || (this.environment && this.environment.name !== 'client')) return
+      const mod = devServer.moduleGraph.getModuleById('\0virtual:template-meta')
+      if (mod) devServer.moduleGraph.invalidateModule(mod)
+      refresh = refresh.then(() => refreshThumbnails(root), () => refreshThumbnails(root))
+        .catch((error) => { console.error('design.thumbnail.failed', file, error) })
+      await refresh
+    },
+  }
 }
+
+const templateMetadata = createTemplateMetadataPlugin()
 
 // `/templates/x.jsx?tree` is the template as a plain tree, built here in Node: the browser never turns JSX text into
 // a tree itself, because that runs `new Function`, which the site's content policy refuses (src/engine/template-tree.ts).
@@ -81,8 +131,13 @@ export const templateTrees: Plugin = {
     const [file, query] = id.split('?')
     if (query !== 'tree' || !file!.endsWith('.jsx')) return
     this.addWatchFile(file!)
-    const tree = templateTree(readFileSync(file!, 'utf8'))
-    return { code: `export default JSON.parse(${JSON.stringify(JSON.stringify(tree))})`, moduleType: 'js' }
+    try {
+      const tree = templateTree(readFileSync(file!, 'utf8'))
+      return { code: `export default JSON.parse(${JSON.stringify(JSON.stringify(tree))})`, moduleType: 'js' }
+    } catch (error) {
+      this.warn(`design.template.skipped: ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      return { code: 'export default null', moduleType: 'js' }
+    }
   },
 }
 
@@ -110,12 +165,13 @@ export default defineConfig({
     canvasTextLabel,
     templateMetadata,
     templateTrees,
+    editorPreloadPlugin(),
     {
       name: 'design-template-pages',
       configResolved(config) {
         // Build runs thumbnails before Vite. Dev needs them before Vite indexes public/.
         if (config.command === 'serve' && this.meta.watchMode && !config.server.middlewareMode) {
-          execFileSync('pnpm', ['thumbnails'], { stdio: 'inherit' })
+          execFileSync(process.execPath, [thumbnailScript], { cwd: config.root, stdio: 'inherit' })
         }
       },
       transformIndexHtml: {

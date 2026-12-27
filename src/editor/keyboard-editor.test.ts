@@ -104,7 +104,7 @@ test('Tab follows the header, skipping disabled history buttons until an editabl
       !node.disabled && node.hidden == null && !closed.has(node)).map(name)
   }
   const beforeHistory = ['hubnx Design', 'Design title', 'Open', 'Save as file', 'Easy', 'Designer']
-  const afterHistory = ['Find and replace', 'Download']
+  const afterHistory = ['Find and replace', 'Accessibility check', 'Download']
   expect(tabOrder()).toEqual([...beforeHistory, ...afterHistory])
   await press('Text')
   const headline = byTag('textarea').find(field => field.value === 'Bake Sale')!

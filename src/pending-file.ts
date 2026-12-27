@@ -3,8 +3,12 @@ import { finish, inTime } from './storage/browser-store.ts'
 
 const DAY_MS = 86_400_000
 
-interface PendingFile { key: string; file: File; staged: number }
+// Its bytes, not the File itself: Safari can't store one in a private window (webkit.org/b/268037), nor read it back on
+// the next page in an ordinary one.
+interface PendingFile { key: string; bytes: ArrayBuffer; name: string; type: string; staged: number }
 const expired = ({ staged }: PendingFile) => Date.now() - staged > DAY_MS
+/** The file itself couldn’t be read, so nothing is wrong with the browser’s storage. */
+export class FileNotRead extends Error {}
 export interface PendingFileStore {
   put(key: string, file: File): Promise<void>
   take(key: string): Promise<File | null>
@@ -37,14 +41,21 @@ export function createPendingFileStore(idb: IDBFactory | undefined = globalThis.
     } finally { db.close() }
   })
   return {
-    put: (key, file) => run(files => {
-      files.put({ key, file, staged: Date.now() } satisfies PendingFile)
-      return () => undefined
-    }),
+    async put(key, file) {
+      // One still on its way from the cloud may never arrive.
+      const bytes = await inTime(() => file.arrayBuffer()).catch((cause: unknown) => { throw new FileNotRead('Couldn’t read the file.', { cause }) })
+      await run(files => {
+        files.put({ key, bytes, name: file.name, type: file.type, staged: Date.now() } satisfies PendingFile)
+        return () => undefined
+      })
+    },
     take: key => run(files => {
       const found = files.get(key) as IDBRequest<PendingFile | undefined>
       files.delete(key)
-      return () => found.result && !expired(found.result) ? found.result.file : null
+      return () => {
+        const stored = found.result
+        return stored && !expired(stored) ? new File([stored.bytes], stored.name, { type: stored.type }) : null
+      }
     }),
     clean: () => run(() => () => undefined),
   }

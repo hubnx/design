@@ -6,9 +6,9 @@ import { colorToFill } from '@open-pencil/scene-graph/color'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { enableTyping } from '../../tests/helpers/enable-typing.ts'
-import { createDesignEditor, openFigBytes, serializeDocument, type SceneNode } from './index.ts'
+import { auditDesign, createDesignEditor, DESIGN_PLUGIN_ID, getAltText, openFigBytes, serializeDocument, setAltText, type SceneNode } from './index.ts'
 import { addOnTop, addPicture, easySelection, hiddenToolKeys, layerKeys, layersOf, localFonts, placeAt, skipLocked, startingStyle, startText, viewportCentre } from './easy.ts'
-import { createLayerClipboard } from './clipboard.ts'
+import { createLayerClipboard, readyToCopy } from './clipboard.ts'
 import { fontCatalogue } from './font-catalogue.ts'
 
 const ink = { ...colorToFill('#11223380'), opacity: 0.75 }
@@ -179,6 +179,281 @@ test.each([
   expect(slot).toMatchObject(after)
   expect(text).toEqual(sibling)
   expect(group).toEqual(parent)
+})
+
+test.each([{ text: 'The old cover' }, { decorative: true }])('replacing a picture clears %j in the same undo step', async description => {
+  const { editor, graph, group, select } = fixture()
+  pictureSized(1, 1)
+  const other = [{ pluginId: 'another', key: 'alt-text', value: 'Keep' }]
+  const picture = graph.createNode('RECTANGLE', group.id, { fills: [photo], pluginData: other })
+  setAltText(editor, picture.id, description)
+  const before = getAltText(picture)
+  const missing = () => auditDesign(graph, editor.state.currentPageId).pictures.map(row => row.nodeId)
+  expect(missing()).not.toContain(picture.id)
+  await select(picture.id).replacePicture(file)
+  expect(missing()).toContain(picture.id)
+  expect(picture.pluginData).toEqual(other)
+  editor.undoAction()
+  expect(picture.fills).toEqual([photo])
+  expect(getAltText(picture)).toEqual(before)
+  editor.redoAction()
+  expect(missing()).toContain(picture.id)
+})
+
+test.each(['first', 'second'])('replacing a component picture clears descriptions only on copies following its fill on the %s page', async which => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const component = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const copies = which === 'first' ? page : graph.addPage('Second')
+  const follows = graph.createInstance(component.id, copies.id)!
+  const own = graph.createInstance(component.id, page.id)!
+  editor.updateNodeWithUndo(own.childIds[0]!, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] }, 'Replace picture')
+  setAltText(editor, original.id, { text: 'Lake' })
+  setAltText(editor, follows.childIds[0]!, { text: 'Lake in winter' })
+  setAltText(editor, own.childIds[0]!, { text: 'Mountain' })
+  if (which === 'second') await openFigBytes(editor, await serializeDocument(editor))
+  editor.select([original.id])
+  await easySelection(editor, original.id)!.replacePicture(file)
+  const target = createDesignEditor().editor
+  onTestFinished(() => target.dispose())
+  await openFigBytes(target, await serializeDocument(editor))
+  if (which === 'second') await target.switchPage(copies.id)
+  const copy = target.graph.getChildren(follows.id)[0]!
+  expect(copy.fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(getAltText(copy).text).toBe('')
+  expect(getAltText(target.graph.getChildren(own.id)[0]!).text).toBe('Mountain')
+  editor.undoAction()
+  if (which === 'second') await editor.switchPage(copies.id)
+  expect(getAltText(editor.graph.getChildren(follows.id)[0]!).text).toBe('Lake in winter')
+})
+
+test('replacing a component picture removes the private description of its nested copy from the shared file', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const inner = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', inner.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const outer = graph.createNode('COMPONENT', page.id)
+  graph.createInstance(inner.id, outer.id)
+  const instance = graph.createInstance(outer.id, page.id)!
+  const independent = graph.createInstance(outer.id, page.id)!
+  const nested = (root: SceneGraph, id = instance.id) => root.getChildren(root.getChildren(id)[0]!.id)[0]!
+  const own = nested(graph, independent.id)
+  editor.updateNodeWithUndo(own.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] }, 'Replace picture')
+  setAltText(editor, own.id, { text: 'Mountain' })
+  const text = '123 Example Street'
+  setAltText(editor, nested(graph).id, { text })
+  expect(getAltText(nested(graph)).text).toBe(text)
+  editor.select([original.id])
+  await easySelection(editor, original.id)!.replacePicture(file)
+  expect.soft(getAltText(nested(graph)).text).toBe('')
+  const recipient = createDesignEditor().editor
+  onTestFinished(() => recipient.dispose())
+  await openFigBytes(recipient, await serializeDocument(editor, true))
+  expect(nested(recipient.graph).fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(recipient.graph.getNode(instance.id)!.pluginData.map(entry => entry.value)).not.toContain(text)
+  expect(getAltText(nested(recipient.graph)).text).toBe('')
+  expect(getAltText(nested(recipient.graph, independent.id)).text).toBe('Mountain')
+  editor.undoAction()
+  expect(getAltText(nested(graph)).text).toBe(text)
+})
+
+test.each([
+  ['nested', 'original'], ['outer', 'original'], ['nested', 'replacement'], ['outer', 'replacement'],
+])('sharing after replacing a reopened nested picture removes the %s description of the %s', async (where, fill) => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const inner = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', inner.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const outer = graph.createNode('COMPONENT', page.id)
+  graph.createInstance(inner.id, outer.id)
+  const nested = graph.createInstance(inner.id, outer.id)!
+  const source = () => editor.graph.getChildren(nested.id)[0]!
+  if (fill === 'replacement') {
+    editor.updateNodeWithUndo(source().id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] }, 'Replace picture')
+  }
+  const instance = graph.createInstance(outer.id, page.id)!
+  const independent = graph.createInstance(outer.id, page.id)!
+  const copy = (index: number, id = instance.id) => editor.graph.getChildren(editor.graph.getChildren(id)[index]!.id)[0]!
+  const own = () => copy(1, independent.id)
+  editor.updateNodeWithUndo(own().id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 40)))] }, 'Replace picture')
+  setAltText(editor, own().id, { text: 'Pond' })
+  const text = '123 Example Street'
+  setAltText(editor, copy(0).id, { text: 'Mountain' })
+  setAltText(editor, where === 'nested' ? source().id : copy(1).id, { text })
+  await openFigBytes(editor, await serializeDocument(editor))
+  expect(getAltText(copy(1)).text).toBe(text)
+  expect(descriptions(editor.graph)).toContain(text)
+  editor.select([source().id])
+  await easySelection(editor, source().id)!.replacePicture(file)
+  expect.soft(getAltText(copy(1)).text).toBe('')
+  await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(copy(1).fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(getAltText(copy(0)).text).toBe('Mountain')
+  expect(getAltText(own()).text).toBe('Pond')
+  expect(own().fills[0]!.imageHash).toBe(editor.storeImage(png.subarray(0, 40)))
+  expect(descriptions(editor.graph)).not.toContain(text)
+  expect(getAltText(copy(1)).text).toBe('')
+})
+
+function nestedPicture() {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const inner = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', inner.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  graph.createNode('RECTANGLE', inner.id, { x: 100, fills: [stillFramePaint(editor.storeImage(png.subarray(0, 30)))] })
+  const outer = graph.createNode('COMPONENT', page.id)
+  const nested = graph.createInstance(inner.id, outer.id)!
+  const instance = graph.createInstance(outer.id, page.id)!
+  const source = (index = 0) => editor.graph.getChildren(nested.id)[index]!
+  const nestedCopy = () => editor.graph.getChildren(instance.id)[0]!
+  const copy = () => editor.graph.getChildren(nestedCopy().id)[0]!
+  function replace(id: string, picture = file) {
+    editor.select([id])
+    return easySelection(editor, id)!.replacePicture(picture)
+  }
+  return { editor, original, source, nestedCopy, copy, replace }
+}
+
+function descriptions(graph: SceneGraph) {
+  return Array.from(graph.nodes.values()).flatMap(node => node.pluginData.map(entry => entry.value))
+}
+
+test.each([0, 1, 2])('replacing a nested picture clears a later outer description (extra reopens: %i)', async reopens => {
+  const { editor, source, copy, replace } = nestedPicture()
+  await replace(source().id, new File([png, '1'], 'First.png'))
+  await openFigBytes(editor, await serializeDocument(editor))
+  await replace(source().id, new File([png, '2'], 'Second.png'))
+  expect.soft(copy().fills[0]!.imageHash).toBe(source().fills[0]!.imageHash)
+  const text = '123 Example Street'
+  setAltText(editor, copy().id, { text })
+  for (let i = 0; i < reopens; i++) await openFigBytes(editor, await serializeDocument(editor))
+  expect(getAltText(copy()).text).toBe(text)
+  const previous = copy().fills[0]!.imageHash!
+  expect(editor.graph.images.has(previous)).toBe(true)
+  await replace(source().id)
+  await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(copy().fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(editor.graph.images.has(previous)).toBe(false)
+  expect(descriptions(editor.graph)).not.toContain(text)
+})
+
+async function copyInstanceToAnotherTab(editor: ReturnType<typeof createDesignEditor>['editor'], instance: SceneNode) {
+  await readyToCopy()
+  editor.select([instance.id])
+  const taken = createLayerClipboard(editor).copy()!
+  const target = createDesignEditor().editor
+  onTestFinished(() => target.dispose())
+  await createLayerClipboard(target).paste({ html: await taken.whole, text: taken.text, files: [] })
+  return target
+}
+
+test.each(['original', 'replacement'])('copying a nested instance to another tab keeps a new outer description of the %s', async kind => {
+  const { editor, nestedCopy, copy, source, replace } = nestedPicture()
+  if (kind === 'replacement') await replace(source().id, new File([png, '1'], 'First.png'))
+  await openFigBytes(editor, await serializeDocument(editor))
+  if (kind === 'replacement') await replace(source().id)
+  setAltText(editor, copy().id, { text: 'A lake' })
+  const target = await copyInstanceToAnotherTab(editor, nestedCopy())
+  const pasted = target.getSelectedNodes()[0]!
+  const picture = target.graph.getChildren(pasted.id)[0]!
+  expect.soft(getAltText(picture).text).toBe('A lake')
+  expect(picture.fills[0]!.imageHash).toBe(source().fills[0]!.imageHash)
+})
+
+test('copying a nested instance to another tab cannot restore a cleared description', async () => {
+  const { editor, original, source, nestedCopy, copy, replace } = nestedPicture()
+  const text = '123 Example Street'
+  setAltText(editor, source().id, { text })
+  setAltText(editor, source(1).id, { text: 'Mountain' })
+  await openFigBytes(editor, await serializeDocument(editor))
+  expect(getAltText(copy()).text).toBe(text)
+  await replace(original.id)
+  expect(getAltText(copy()).text).toBe('')
+  const target = await copyInstanceToAnotherTab(editor, nestedCopy())
+  await openFigBytes(target, await serializeDocument(target, true))
+  const pasted = target.graph.getChildren(target.state.currentPageId).find(node => node.type === 'INSTANCE')!
+  expect(target.graph.getChildren(pasted.id)[0]!.fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(getAltText(target.graph.getChildren(pasted.id)[1]!).text).toBe('Mountain')
+  expect(descriptions(target.graph)).not.toContain(text)
+})
+
+test.each(['Save as file', 'autosave'])('a replacement finishing during %s leaves the shared picture without its old description', async save => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const component = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const instance = graph.createInstance(component.id, page.id)!
+  const picture = () => editor.graph.getChildren(instance.id)[0]!
+  const text = '123 Example Street'
+  setAltText(editor, picture().id, { text })
+  expect(getAltText(picture()).text).toBe(text)
+  let writing!: Promise<Uint8Array>
+  vi.stubGlobal('createImageBitmap', async () => {
+    writing = serializeDocument(editor, save === 'Save as file')
+    return { width: 1, height: 1, close() {} }
+  })
+  editor.select([picture().id])
+  await easySelection(editor, picture().id)!.replacePicture(file)
+  await openFigBytes(editor, await writing)
+  if (save === 'autosave') await openFigBytes(editor, await serializeDocument(editor, true))
+  expect(picture().fills[0]!.imageHash).toBe(editor.storeImage(png))
+  expect(descriptions(editor.graph)).not.toContain(text)
+})
+
+test('a detached decorative picture used in a new component lets its replacement keep a description', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const component = graph.createNode('COMPONENT', page.id)
+  graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png.subarray(0, 20)))] })
+  const detached = graph.createInstance(component.id, page.id)!
+  setAltText(editor, detached.childIds[0]!, { decorative: true })
+  const source = () => editor.graph.getChildren(detached.id)[0]!
+  const marker = { pluginId: DESIGN_PLUGIN_ID, key: 'alt-override', value: '1' }
+  expect(source().pluginData).toContainEqual(marker)
+  editor.select([detached.id])
+  editor.detachInstance()
+  editor.createComponentFromSelection()
+  const instance = graph.createInstance(detached.id, page.id)!
+  const picture = () => editor.graph.getChildren(instance.id)[0]!
+  expect(getAltText(picture()).decorative).toBe(true)
+  editor.select([picture().id])
+  await easySelection(editor, picture().id)!.replacePicture(file)
+  setAltText(editor, picture().id, { text: 'A duck' })
+  for (let i = 0; i < 2; i++) {
+    await openFigBytes(editor, await serializeDocument(editor, true))
+    expect.soft(getAltText(picture())).toEqual({ text: 'A duck', decorative: false })
+    expect(getAltText(source()).decorative).toBe(true)
+    expect.soft(source().pluginData).not.toContainEqual(marker)
+  }
+})
+
+test('replacing a picture clears the description saved on the instance, even with a decorative original', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  pictureSized(1, 1)
+  const component = graph.createNode('COMPONENT', page.id)
+  const original = graph.createNode('RECTANGLE', component.id, { fills: [stillFramePaint(editor.storeImage(png))] })
+  setAltText(editor, original.id, { decorative: true })
+  const instance = graph.createInstance(component.id, page.id)!
+  const id = instance.childIds[0]!
+  setAltText(editor, id, { text: 'Old picture' })
+  editor.select([id])
+  await easySelection(editor, id)!.replacePicture(file)
+  const saved = async () => {
+    const target = createDesignEditor().editor
+    onTestFinished(() => target.dispose())
+    await openFigBytes(target, await serializeDocument(editor))
+    return getAltText(target.graph.getChildren(instance.id)[0]!)
+  }
+  expect(await saved()).toEqual({ text: '', decorative: false })
+  editor.undoAction()
+  expect(await saved()).toEqual({ text: 'Old picture', decorative: false })
 })
 
 test('bad bytes, a decode error or a stale target store nothing and keep Redo', async () => {
@@ -431,6 +706,25 @@ test('what is added or redone while a text is typed is no part of it, and Undo t
   editor.redoAction()
   editor.commitTextEdit()
   expect([inside(), steps()]).toEqual([['Open'], ['Add text']])
+})
+
+test('discarding empty Easy text keeps a picture description as a single undo step', () => {
+  const { editor, graph, design, steps } = typist()
+  const picture = graph.createNode('RECTANGLE', design.id, { fills: [photo] })
+  startText(editor)
+  const empty = editor.state.editingTextId!
+  setAltText(editor, picture.id, { text: 'A' }, 'description')
+  setAltText(editor, picture.id, { text: 'A duck' }, 'description')
+  expect(editor.state.editingTextId).toBe(empty)
+  editor.commitTextEdit()
+  expect(graph.getNode(empty)).toBeUndefined()
+  expect(getAltText(picture).text).toBe('A duck')
+  expect(steps()).toEqual(['Update alt text'])
+  editor.undoAction()
+  expect(getAltText(picture).text).toBe('')
+  editor.redoAction()
+  expect(getAltText(picture).text).toBe('A duck')
+  expect(graph.getNode(empty)).toBeUndefined()
 })
 
 test('a font, size and colour chosen before the first letter are those of the words then typed', async () => {
