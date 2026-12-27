@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
-import { savedAnnouncement } from '../download/hand-over.ts'
+import { savedFileAnnouncement } from '../download/hand-over.ts'
 import { OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { isSaveShortcut } from '../editor/focus.ts'
 import { here } from '../place.ts'
@@ -50,7 +50,7 @@ function saveNow() {
 
 async function saveAsFile(id?: number) {
   if (await (id === undefined ? props.storage.saveAsFile() : props.storage.retryExport(id))) {
-    emit('announce', savedAnnouncement(typeof window !== 'undefined' && Boolean(window.showSaveFilePicker)))
+    emit('announce', savedFileAnnouncement())
   }
 }
 

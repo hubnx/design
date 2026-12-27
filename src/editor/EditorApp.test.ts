@@ -21,6 +21,18 @@ type HistoryListener = () => void
 // The engine checks for a browser once, when its modules load.
 vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
 
+const phoneState = vi.hoisted(() => ({
+  phone: null as 'ios' | 'android' | null,
+  save: vi.fn<(file: File) => Promise<boolean>>(),
+  share: vi.fn<(what: { files?: File[] }) => Promise<boolean>>(),
+}))
+
+vi.mock('@hubnx/phone', () => ({
+  get phone() { return phoneState.phone },
+  save: (file: File) => phoneState.save(file),
+  share: (what: { files?: File[] }) => phoneState.share(what),
+}))
+
 const state = vi.hoisted(() => ({
   listeners: new Map<string, Set<HistoryListener>>(),
   canUndo: false,
@@ -139,6 +151,9 @@ function mount(search: string) {
 
 function resetFixture() {
   vi.clearAllMocks()
+  phoneState.phone = null
+  phoneState.save.mockReset()
+  phoneState.share.mockReset()
   state.listeners.clear()
   state.canUndo = false
   state.canRedo = false
@@ -2003,4 +2018,68 @@ test('phone-back closes an open panel on a phone layout, leaves open dialogs to 
   expect(leaveEvent.defaultPrevented).toBe(false)
   await vi.waitFor(() => expect(serializeDocument).toHaveBeenCalledOnce(), { timeout: 10_000 })
   await vi.waitFor(() => expect(url).toMatch(/\?doc=/), { timeout: 10_000 })
+})
+
+test('Android Download and ClearingNotice Save as file show a visible “Saved to Downloads.” confirmation and announce it', async () => {
+  resetFixture()
+  phoneState.phone = 'android'
+  phoneState.save.mockResolvedValue(true)
+  const { idb } = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', idb)
+  const storageData = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storageData.get(key) ?? null,
+    setItem: (key: string, value: string) => { storageData.set(key, value) },
+  })
+  vi.stubGlobal('navigator', { storage: { persist: vi.fn(async () => false) } })
+  const body = {}
+  const doc = Object.assign(new EventTarget(), { body, activeElement: body as unknown })
+  vi.stubGlobal('document', doc)
+  const design = engine.createDesignEditor()
+  vi.mocked(createDesignEditor).mockReturnValueOnce(design)
+  vi.mocked(useEditor).mockReturnValue(design.editor)
+  vi.mocked(exportDesign).mockResolvedValue({ data: new Uint8Array([1]), mimeType: 'image/png', extension: 'png', warnings: [] })
+  const { app, ready, root, error } = mount('')
+  onTestFinished(() => {
+    app.unmount()
+    design.editor.dispose()
+    vi.mocked(useEditor).mockReset()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  ready()
+  await nextTick()
+
+  const visibleSaved = () => findAll(root, node =>
+    node.tag === 'div' && typeof node.class === 'string' && node.class.split(' ').includes('shell-saved') && textContent(node).includes('Saved to Downloads.'))
+  const downloadButton = findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!
+  downloadButton.focus = vi.fn()
+
+  // 1. Download -> Save on Android shows visible confirmation beside the live region.
+  click(downloadButton)
+  await nextTick()
+  await (findAll(root, node => node.tag === 'form')[0]!.onSubmit as (event: Partial<Event>) => Promise<void>)({ preventDefault() {} })
+  await vi.waitFor(() => expect(error()).toContain('Saved to Downloads.'), { timeout: 10_000 })
+  expect(visibleSaved()).toHaveLength(1)
+
+  // Dismissing from keyboard removes the visible confirmation and restores focus to Download.
+  const dismiss = findAll(visibleSaved()[0]!, node => node.tag === 'button' && textContent(node) === 'Dismiss')[0]!
+  doc.activeElement = dismiss
+  click(dismiss)
+  await nextTick()
+  expect(visibleSaved()).toHaveLength(0)
+  expect(downloadButton.focus).toHaveBeenCalledOnce()
+
+  // 2. Trigger ClearingNotice (persistent = false), then press its Save as file button.
+  design.editor.state.sceneVersion++
+  await nextTick()
+  window.dispatchEvent(new Event('pagehide'))
+  await vi.waitFor(() => expect(findAll(root, node => node.class === 'shell-notice' && node.role === 'status')).toHaveLength(1), { timeout: 10_000 })
+
+  const clearingStrip = findAll(root, node => node.class === 'shell-notice' && node.role === 'status')[0]!
+  const clearingSave = findAll(clearingStrip, node => node.tag === 'button' && textContent(node) === 'Save as file')[0]!
+  await (clearingSave.onClick as () => Promise<void>)()
+  await vi.waitFor(() => expect(error()).toContain('Saved to Downloads.'), { timeout: 10_000 })
+  expect(findAll(root, node => node.class === 'shell-notice' && node.role === 'status')).toHaveLength(0)
+  expect(visibleSaved()).toHaveLength(1)
 })

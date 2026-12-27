@@ -8,6 +8,7 @@ import type { UiSizeChoice } from '../styles/appearance.ts'
 import { thisPlace } from '../place.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
+import { ANDROID_SAVED_NOTICE } from '../download/hand-over.ts'
 import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
@@ -91,10 +92,23 @@ const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
 // existing live region sees a new child even when its text hasn't changed.
 function liveMessage(message: string) { return { message, key: Symbol() } }
 const announcement = ref(liveMessage(''))
-function announce(message: string) { announcement.value = liveMessage(message) }
+const savedNotice = ref('')
+const dismissSavedButton = useTemplateRef<HTMLButtonElement>('dismissSavedButton')
+function announce(message: string) {
+  announcement.value = liveMessage(message)
+  // Android shows no confirmation of its own when saving to Downloads, so show it visibly too.
+  if (message === ANDROID_SAVED_NOTICE) savedNotice.value = message
+}
+function dismissSavedNotice() {
+  const active = globalThis.document?.activeElement
+  const returning = Boolean(active && active === dismissSavedButton.value)
+  savedNotice.value = ''
+  if (returning) nextTick(() => downloadButton.value?.focus())
+}
 
 function openDownload() {
   announce('')
+  savedNotice.value = ''
   downloadOpen.value = editable.value
 }
 
@@ -200,7 +214,7 @@ const stops = [
   guardEdits(editor, storage.commitHiddenDrafts),
   editor.onEditorEvent('history:changed', onHistoryEvent),
   editor.onEditorEvent('edit:discarded', syncHistory),
-  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; onHistoryEvent() }),
+  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; savedNotice.value = ''; onHistoryEvent() }),
 ]
 onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
 
@@ -389,7 +403,12 @@ async function openTemplate(id: string) {
       :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight" :spacing="spacing"
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
-  <ClearingNotice :storage="storage" />
+  <ClearingNotice :storage="storage" @announce="announce" />
+  <div v-if="savedNotice" class="shell-notice shell-saved">
+    <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+    <span class="shell-notice-text">{{ savedNotice }}</span>
+    <button ref="dismissSavedButton" type="button" class="button-quiet" @click="dismissSavedNotice">Dismiss</button>
+  </div>
   <div class="visually-hidden" :aria-live="downloadOpen ? undefined : 'polite'">
     <span :key="announcement.key">{{ announcement.message }}</span>
     <span :key="historyError?.key">{{ historyError?.message }}</span>

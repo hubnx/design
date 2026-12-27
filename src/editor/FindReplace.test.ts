@@ -399,3 +399,25 @@ test('Replace stays on the focused layer when Replace all adds earlier matches',
   expect(one.text).toBe('catcat')
   expect(two.text).toBe('dogcat')
 })
+
+test('closing Find externally via dialog close resets open so pressing Find again calls show()', async () => {
+  const { dialog, click, input, editor } = mount()
+  await click('Find and replace')
+  expect(dialog.show).toHaveBeenCalledTimes(1)
+  await input(0, 'cat')
+
+  // Simulate Android Back calling dialog.close(), which sets open = false and fires close.
+  dialog.open = false
+  ;(dialog.onClose as (() => void) | undefined)?.()
+  await nextTick()
+
+  // While closed, scene changes should not keep running search.
+  engine.findTextMatches.mockClear()
+  editor.state.sceneVersion++
+  await nextTick()
+  expect(engine.findTextMatches).not.toHaveBeenCalled()
+
+  // Pressing Find again must call dialog.show() again.
+  await click('Find and replace')
+  expect(dialog.show).toHaveBeenCalledTimes(2)
+})

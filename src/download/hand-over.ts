@@ -1,10 +1,16 @@
 import { phone, save, share } from '@hubnx/phone'
 import { notifyDownloaded, triggerBrowserDownload } from './download.ts'
 
+export const ANDROID_SAVED_NOTICE = 'Saved to Downloads.'
+
 export function savedAnnouncement(picked = false): string {
-  if (phone === 'android') return 'Saved to Downloads.'
+  if (phone === 'android') return ANDROID_SAVED_NOTICE
   if (phone === 'ios') return 'Saved.'
   return picked ? 'File saved.' : 'Download started.'
+}
+
+export function savedFileAnnouncement(): string {
+  return savedAnnouncement(typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function')
 }
 
 export async function handOver(data: Uint8Array | string, mimeType: string, fileName: string): Promise<string | null> {
@@ -12,8 +18,8 @@ export async function handOver(data: Uint8Array | string, mimeType: string, file
     triggerBrowserDownload(data, mimeType, fileName)
     return savedAnnouncement()
   }
-  const file = new File([data as BlobPart], fileName, { type: mimeType })
   try {
+    const file = new File([data as BlobPart], fileName, { type: mimeType })
     if (!(await save(file))) return null
   } catch (error) {
     console.error('design.download.failed', error)
@@ -24,8 +30,8 @@ export async function handOver(data: Uint8Array | string, mimeType: string, file
 }
 
 export async function shareFile(data: Uint8Array | string, mimeType: string, fileName: string): Promise<boolean> {
-  const file = new File([data as BlobPart], fileName, { type: mimeType })
   try {
+    const file = new File([data as BlobPart], fileName, { type: mimeType })
     if (!(await share({ files: [file] }))) return false
   } catch (error) {
     console.error('design.share.failed', error)

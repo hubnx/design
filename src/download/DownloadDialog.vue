@@ -35,6 +35,7 @@ const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(edi
 const platform = phone
 const primaryLabel = platform === 'android' ? 'Save' : platform === 'ios' ? 'Save or share' : 'Download'
 const task = ref<'copy' | 'download' | 'share' | null>(null)
+const handingOver = ref(false)
 const lastAction = ref<'copy' | 'download' | 'share'>('download')
 const disabled = computed(() => !!task.value || !!unfinished)
 const error = ref(unfinished)
@@ -75,6 +76,7 @@ function clearResult() {
 }
 
 function dismiss() {
+  if (handingOver.value) return
   dialog.value?.close()
   task.value = null
 }
@@ -103,6 +105,7 @@ async function run(action: 'download' | 'share' | 'copy') {
     }
     const result = await exportDesign(editor, options)
     if (!dialog.value?.open || editor.graph !== graph) return
+    if (platform) handingOver.value = true
     const announced = action === 'share'
       ? (await shareFile(result.data, result.mimeType, fileName) ? '' : null)
       : await handOver(result.data, result.mimeType, fileName)
@@ -115,6 +118,7 @@ async function run(action: 'download' | 'share' | 'copy') {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     task.value = null
+    handingOver.value = false
     if (action === 'copy' && dialog.value?.open) {
       await nextTick()
       if (dialog.value?.open && document.activeElement === cancel.value) copyButton.value?.focus()
@@ -128,7 +132,7 @@ async function run(action: 'download' | 'share' | 'copy') {
     @cancel.prevent="dismiss" @close="$emit('close', dialog!.returnValue)">
     <div class="heading">
       <h2 id="download-title">Download</h2>
-      <button ref="cancel" type="button" @click="dismiss">{{ task === 'download' || task === 'share' ? 'Cancel' : 'Close' }}</button>
+      <button ref="cancel" type="button" :disabled="handingOver" @click="dismiss">{{ task === 'download' || task === 'share' ? 'Cancel' : 'Close' }}</button>
     </div>
     <form @submit.prevent="run('download')" @input="clearResult">
       <fieldset :disabled="disabled">

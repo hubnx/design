@@ -7,11 +7,12 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import * as engine from '../engine/index.ts'
 import { createAutosaveController } from '../storage/autosave.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
+import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import DownloadDialog from './DownloadDialog.vue'
 import * as download from './download.ts'
-import { handOver } from './hand-over.ts'
+import { handOver, shareFile } from './hand-over.ts'
 
 const phoneState = vi.hoisted(() => ({
   phone: null as 'ios' | 'android' | null,
@@ -298,8 +299,25 @@ test.each([
     createText(text) { const node = new Control(); node.text = text; return node },
     createComment: () => new Control(),
     setText(node, text) { node.text = text },
-    insert(child, parent) { parent.children.push(child); child.parent = parent },
-    remove() {}, parentNode: () => null, nextSibling: () => null,
+    insert(child, parent, anchor) {
+      const existing = parent.children.indexOf(child)
+      if (existing >= 0) parent.children.splice(existing, 1)
+      const at = anchor ? parent.children.indexOf(anchor) : -1
+      if (at >= 0) parent.children.splice(at, 0, child)
+      else parent.children.push(child)
+      child.parent = parent
+    },
+    remove(child) {
+      const parent = child.parent as Control | undefined
+      if (!parent) return
+      parent.children.splice(parent.children.indexOf(child), 1)
+      child.parent = undefined
+    },
+    parentNode: node => (node?.parent as Control | null) ?? null,
+    nextSibling(node) {
+      const parent = node?.parent as Control | undefined
+      return parent ? parent.children[parent.children.indexOf(node) + 1] ?? null : null
+    },
   })
   const app = renderer.createApp(FileControls, { storage: controller, canvasReady: true, onAnnounce: announce })
   app.mount(new Control())
@@ -327,4 +345,182 @@ test.each([
   const savedFile = phoneState.save.mock.calls[1]![0]!
   expect(savedFile.name).toBe('Poster.fig')
   expect(savedFile.type).toBe('application/octet-stream')
+})
+
+test.each(['ios', 'android'] as const)('an edit followed by Save as file on %s still flushes on visibilitychange while the native save sheet is open', async platform => {
+  phoneState.phone = platform
+  const sheetOpened = Promise.withResolvers<void>()
+  const sheet = Promise.withResolvers<boolean>()
+  phoneState.save.mockImplementationOnce(() => {
+    sheetOpened.resolve()
+    return sheet.promise
+  })
+
+  const docListeners = new Map<string, Set<EventListener>>()
+  const doc = {
+    visibilityState: 'visible',
+    addEventListener(type: string, fn: EventListener) { (docListeners.get(type) ?? docListeners.set(type, new Set()).get(type)!).add(fn) },
+    removeEventListener(type: string, fn: EventListener) { docListeners.get(type)?.delete(fn) },
+    hide() {
+      doc.visibilityState = 'hidden'
+      for (const fn of docListeners.get('visibilitychange') ?? []) fn(new Event('visibilitychange'))
+    },
+  }
+  vi.stubGlobal('document', doc)
+  vi.stubGlobal('window', {
+    location: { pathname: '/editor/', search: '' },
+    history: { replaceState: vi.fn() },
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })
+
+  const { editor } = engine.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const controller = createAutosaveController(editor, { store, initialTitle: 'Poster', createId: () => 'doc-sheet' })
+  onTestFinished(() => controller.dispose())
+  controller.markReady({ title: 'Poster' })
+
+  // Make an edit, then immediately tap Save as file before debounce expires.
+  editor.graph.createNode('TEXT', editor.state.currentPageId, { text: 'Keep during sheet' })
+  editor.state.sceneVersion++
+  expect(controller.state.status).toBe('unsaved')
+
+  const saving = controller.saveAsFile()
+  await sheetOpened.promise
+
+  // While the native save sheet is open, the phone hides the app.
+  doc.hide()
+  await vi.waitFor(async () => expect((await store.load('doc-sheet'))?.meta.revision).toBe(1), { timeout: 10_000 })
+  expect(controller.state.status).toBe('saved')
+
+  // Verify the saved bytes contain the edit made before Save as file.
+  const reopened = engine.createDesignEditor().editor
+  onTestFinished(() => reopened.dispose())
+  await engine.openFigBytes(reopened, (await store.load('doc-sheet'))!.bytes)
+  expect([...reopened.graph.nodes.values()].some(node => node.text === 'Keep during sheet')).toBe(true)
+
+  sheet.resolve(true)
+  expect(await saving).toBe(true)
+  expect(controller.state.filesSaved).toBe(1)
+})
+
+test('DownloadDialog disables Cancel and blocks Escape once native handover starts, then re-enables on error', async () => {
+  phoneState.phone = 'android'
+  setupDialogFixture()
+  const exported = Promise.withResolvers<Awaited<ReturnType<typeof engine.exportDesign>>>()
+  vi.mocked(engine.exportDesign).mockReturnValueOnce(exported.promise)
+  const saveOpened = Promise.withResolvers<void>()
+  const nativeSave = Promise.withResolvers<boolean>()
+  phoneState.save.mockImplementationOnce(() => {
+    saveOpened.resolve()
+    return nativeSave.promise
+  })
+
+  const { dialog, controls, closed, submit } = mountDialog()
+  const cancelButton = controls.find(c => c.tag === 'button' && (textOf(c) === 'Close' || textOf(c) === 'Cancel'))!
+  const running = submit()
+  await nextTick()
+
+  // While exportDesign is still running, Cancel remains enabled.
+  expect(cancelButton.disabled).toBeFalsy()
+
+  // Once exportDesign finishes and native handover begins, Cancel is disabled and Escape cannot close the dialog.
+  exported.resolve({ data: new Uint8Array([1, 2]), mimeType: 'image/png', extension: 'png', warnings: [] })
+  await saveOpened.promise
+  await nextTick()
+  expect(cancelButton.disabled).toBe(true)
+  ;(dialog.onCancel as (event: Event) => void)(new Event('cancel', { cancelable: true }))
+  expect(dialog.open).toBe(true)
+  expect(closed).not.toHaveBeenCalled()
+
+  // If the native save fails, the error shows and Close is enabled again.
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  nativeSave.reject(new Error('storage error'))
+  await running
+  await nextTick()
+  expect(dialog.open).toBe(true)
+  expect(cancelButton.disabled).toBeFalsy()
+  expect(log).toHaveBeenCalledWith('design.download.failed', expect.any(Error))
+})
+
+test('handOver and shareFile wrap File constructor failures in plain save/share errors', async () => {
+  phoneState.phone = 'android'
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('File', function BrokenFile() { throw new Error('raw file boom') })
+
+  await expect(handOver(new Uint8Array([1]), 'image/png', 'Card.png')).rejects.toThrow('Couldn’t save the file. Try again.')
+  expect(log).toHaveBeenCalledWith('design.download.failed', expect.any(Error))
+
+  await expect(shareFile(new Uint8Array([1]), 'image/png', 'Card.png')).rejects.toThrow('Couldn’t share the file. Try again.')
+  expect(log).toHaveBeenCalledWith('design.share.failed', expect.any(Error))
+})
+
+test('ClearingNotice announces “Saved to Downloads.” on Android after a successful save and stays silent on cancel', async () => {
+  phoneState.phone = 'android'
+  const storageData = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storageData.get(key) ?? null,
+    setItem: (key: string, value: string) => { storageData.set(key, value) },
+  })
+  vi.stubGlobal('window', {
+    location: { pathname: '/editor/', search: '' },
+    history: { replaceState: vi.fn() },
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })
+  const { editor } = engine.createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const controller = createAutosaveController(editor, { store, initialTitle: 'Poster' })
+  onTestFinished(() => controller.dispose())
+  controller.markReady({ title: 'Poster' })
+  controller.state.persistent = false
+
+  const announce = vi.fn()
+  const controls: Control[] = []
+  const renderer = createRenderer<Control, Control>({
+    createElement(tag) { const el = new Control(); el.tag = tag; controls.push(el); return el },
+    patchProp(el, key, _, val) { el[key] = val },
+    setElementText(el, text) { el.text = text },
+    createText(text) { const node = new Control(); node.text = text; return node },
+    createComment: () => new Control(),
+    setText(node, text) { node.text = text },
+    insert(child, parent, anchor) {
+      const existing = parent.children.indexOf(child)
+      if (existing >= 0) parent.children.splice(existing, 1)
+      const at = anchor ? parent.children.indexOf(anchor) : -1
+      if (at >= 0) parent.children.splice(at, 0, child)
+      else parent.children.push(child)
+      child.parent = parent
+    },
+    remove(child) {
+      const parent = child.parent as Control | undefined
+      if (!parent) return
+      parent.children.splice(parent.children.indexOf(child), 1)
+      child.parent = undefined
+    },
+    parentNode: node => (node?.parent as Control | null) ?? null,
+    nextSibling(node) {
+      const parent = node?.parent as Control | undefined
+      return parent ? parent.children[parent.children.indexOf(node) + 1] ?? null : null
+    },
+  })
+  const app = renderer.createApp(ClearingNotice, { storage: controller, onAnnounce: announce })
+  app.mount(new Control())
+  try {
+    const saveButton = controls.find(el => el.tag === 'button' && textOf(el) === 'Save as file')!
+
+    phoneState.save.mockResolvedValueOnce(false)
+    await (saveButton.onClick as () => Promise<void>)()
+    expect(announce).not.toHaveBeenCalled()
+
+    phoneState.save.mockResolvedValueOnce(true)
+    await (saveButton.onClick as () => Promise<void>)()
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Saved to Downloads.')
+  } finally {
+    app.unmount()
+  }
 })

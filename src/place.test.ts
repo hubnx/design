@@ -4,6 +4,7 @@ import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test, vi } from 'vitest'
+import { babelParse, parse } from 'vue/compiler-sfc'
 
 const PLACE_WORD = /\b(browser|safari|tab)\b/i
 
@@ -28,41 +29,114 @@ const ALLOWED: Readonly<Record<string, readonly RegExp[]>> = {
   ],
 }
 
-const SCRIPT_TOKENS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g
+const VISIBLE_ATTRS = new Set(['title', 'aria-label', 'aria-description', 'placeholder', 'alt'])
 
-function scriptSentences(code: string): string[] {
+function recordIfPlace(found: string[], raw: string) {
+  const text = raw.replace(/\s+/g, ' ').trim()
+  if (text.includes(' ') && PLACE_WORD.test(text)) found.push(text)
+}
+
+function scriptSentences(code: string, expression = false): string[] {
   const found: string[] = []
-  for (const [token] of code.matchAll(SCRIPT_TOKENS)) {
-    if (token.startsWith('//') || token.startsWith('/*')) continue
-    const text = token.slice(1, -1).replace(/\s+/g, ' ').trim()
-    if (text.includes(' ') && PLACE_WORD.test(text)) found.push(text)
+  const parseOptions = { sourceType: 'module' as const, plugins: ['typescript' as const] }
+  let ast: unknown
+  try { ast = babelParse(expression ? `(${code})` : code, parseOptions) }
+  catch { ast = babelParse(code, parseOptions) }
+  function visit(node: unknown) {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const item of node) visit(item); return }
+    const item = node as Record<string, unknown>
+    if (item.type === 'StringLiteral' && typeof item.value === 'string') {
+      recordIfPlace(found, item.value)
+      return
+    }
+    if (item.type === 'TemplateLiteral' && Array.isArray(item.quasis) && Array.isArray(item.expressions)) {
+      const staticText = (item.quasis as { value: { cooked?: string | null; raw: string } }[])
+        .map(quasi => quasi.value.cooked ?? quasi.value.raw).join(' ')
+      recordIfPlace(found, staticText)
+      for (const expr of item.expressions) visit(expr)
+      return
+    }
+    for (const [key, value] of Object.entries(item)) {
+      if (key === 'loc' || key === 'start' || key === 'end' || key === 'tokens' || key === 'comments' || key === 'extra') continue
+      visit(value)
+    }
   }
+  visit(ast)
   return found
 }
 
-function templateSentences(template: string): string[] {
-  const clean = template.replace(/<!--[\s\S]*?-->/g, '')
-  const found: string[] = []
-  for (const [, raw] of clean.matchAll(/>([^<]+)</g)) {
-    const text = raw!.replace(/\{\{[\s\S]*?\}\}/g, '').replace(/\s+/g, ' ').trim()
-    if (text.includes(' ') && PLACE_WORD.test(text)) found.push(text)
+type TemplateNode = {
+  type: number
+  name?: string
+  content?: string | TemplateNode
+  value?: { content: string }
+  exp?: { type: number; content: string }
+  props?: TemplateNode[]
+  children?: (TemplateNode | string)[]
+}
+
+function walkTemplate(node: TemplateNode, found: string[]) {
+  if (node.props) {
+    for (const prop of node.props) {
+      if (prop.type === 6 && prop.name && VISIBLE_ATTRS.has(prop.name) && prop.value) {
+        recordIfPlace(found, prop.value.content)
+      } else if (prop.type === 7 && prop.name !== 'for' && prop.name !== 'slot' && prop.exp?.content) {
+        found.push(...scriptSentences(prop.exp.content, true))
+      }
+    }
   }
-  return found
+  if (!node.children) return
+  let textRun = ''
+  const flushRun = () => {
+    if (textRun) recordIfPlace(found, textRun)
+    textRun = ''
+  }
+  for (const child of node.children) {
+    if (typeof child === 'string') {
+      textRun += child
+    } else if (child.type === 2 && typeof child.content === 'string') {
+      textRun += child.content
+    } else if (child.type === 5 && typeof child.content === 'object' && typeof child.content?.content === 'string') {
+      textRun += ' '
+      found.push(...scriptSentences(child.content.content, true))
+    } else {
+      flushRun()
+      walkTemplate(child, found)
+    }
+  }
+  flushRun()
 }
 
 function visiblePlaceSentences(file: string, source: string): string[] {
   if (!file.endsWith('.vue')) return scriptSentences(source)
-  const scripts = [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(([, body]) => body!)
-  const templates = [...source.matchAll(/<template\b[^>]*>([\s\S]*?)<\/template>/g)].map(([, body]) => body!)
-  return [
-    ...scripts.flatMap(scriptSentences),
-    ...templates.flatMap(templateSentences),
-  ]
+  const { descriptor } = parse(source, { filename: file })
+  const found: string[] = []
+  if (descriptor.script?.content) found.push(...scriptSentences(descriptor.script.content))
+  if (descriptor.scriptSetup?.content) found.push(...scriptSentences(descriptor.scriptSetup.content))
+  if (descriptor.template?.ast) walkTemplate(descriptor.template.ast as unknown as TemplateNode, found)
+  return found
 }
 
 afterEach(() => {
   vi.resetModules()
   vi.doUnmock('@hubnx/phone')
+})
+
+test('the wording check catches browser words after nested </template> tags and inside Vue interpolations', () => {
+  const sample = `<template>
+  <div>
+    <template v-if="ok"><span>Clean</span></template>
+    <p>Saved in this browser.</p>
+    <span>{{ status === 'saved' ? \`Saved in this browser\` : 'Saving…' }}</span>
+    <button title="Open in another tab" :aria-label="'Keep in Safari'">Go</button>
+  </div>
+</template>`
+  const found = visiblePlaceSentences('src/Sample.vue', sample)
+  expect(found).toContain('Saved in this browser.')
+  expect(found).toContain('Saved in this browser')
+  expect(found).toContain('Open in another tab')
+  expect(found).toContain('Keep in Safari')
 })
 
 test('no visible sentence outside src/place.ts names the browser, Safari or a tab without being listed', () => {

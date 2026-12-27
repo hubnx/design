@@ -159,7 +159,7 @@ function replace(action: 'Replace' | 'Replace all') {
 }
 
 function show() {
-  if (!open.value) {
+  if (!open.value || dialog.value!.open === false) {
     open.value = true
     dialog.value!.show()
   }
@@ -172,6 +172,13 @@ function close() {
   status.value = ''
   dialog.value!.close()
   opener.value!.focus()
+}
+
+function onClose() {
+  if (dialog.value?.open || !open.value) return
+  open.value = false
+  status.value = ''
+  opener.value?.focus()
 }
 
 function keydown(event: KeyboardEvent) {
@@ -203,7 +210,7 @@ onUnmounted(() => {
       aria-haspopup="dialog" aria-keyshortcuts="Control+F Meta+F" @click="show">
       <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
     </button>
-    <dialog ref="dialog" role="dialog" aria-labelledby="find-title" @keydown="documentShortcuts">
+    <dialog ref="dialog" role="dialog" aria-labelledby="find-title" @close="onClose" @keydown="documentShortcuts">
       <div class="panel-header">
         <h2 id="find-title">Find and replace</h2>
         <button class="icon-button" aria-label="Close" title="Close (Esc)" @click="close">

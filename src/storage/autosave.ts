@@ -413,28 +413,29 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         return exportFailed(item, 'design.save_as.picker_failed', error, `Couldn’t open the save dialog for “${name}”. Try again.`)
       }
     }
-    return enqueue(async () => {
-      try {
+    try {
+      const snapshot = await enqueue(async () => {
         if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
         const bytes = disposed ? null : await serializeDocument(item, true)
-        if (!bytes || disposed) return false
-        const fonts = figFontNotice(item.graph)
-        if (handle) {
-          const writable = await handle.createWritable()
-          try { await writable.write(bytes); await writable.close() }
-          catch (error) { await writable.abort?.().catch(() => {}); throw error }
-        } else if (await handOver(bytes, 'application/octet-stream', suggestedName) === null) {
-          return false
-        }
-        forgetExports(({ graph }, id) => graph === item.graph && id <= known)
-        state.filesSaved++
-        if (!disposed && item.graph === editor.graph) notices.fonts = fonts
-        return true
-      } catch (error) {
-        return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
+        return bytes && !disposed ? { bytes, fonts: figFontNotice(item.graph) } : null
+      })
+      if (!snapshot || disposed) return false
+      if (handle) {
+        const writable = await handle.createWritable()
+        try { await writable.write(snapshot.bytes); await writable.close() }
+        catch (error) { await writable.abort?.().catch(() => {}); throw error }
+      } else if (await handOver(snapshot.bytes, 'application/octet-stream', suggestedName) === null) {
+        return false
       }
-    })
+      forgetExports(({ graph }, id) => graph === item.graph && id <= known)
+      state.filesSaved++
+      if (!disposed && item.graph === editor.graph) notices.fonts = snapshot.fonts
+      return true
+    } catch (error) {
+      if (disposed) return false
+      return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
+    }
   }
 
   function setTitle(next: string) {
