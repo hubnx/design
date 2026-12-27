@@ -66,7 +66,7 @@ function fire(type: string, detail: object = {}) {
 }
 const holding = (...held: File[]) => ({ types: [held.length ? 'Files' : 'text/plain'], files: held, dropEffect: 'none' })
 /** The files waiting for an editor. */
-const waiting = () => new Promise<{ key: string; file: File }[]>(resolve => {
+const waiting = () => new Promise<{ key: string; name: string }[]>(resolve => {
   const opening = stub.idb.open('hubnx-design-pending', 1)
   opening.onupgradeneeded = () => { opening.result.createObjectStore('files', { keyPath: 'key' }) }
   opening.onsuccess = () => {
@@ -74,7 +74,7 @@ const waiting = () => new Promise<{ key: string; file: File }[]>(resolve => {
     all.onsuccess = () => resolve(all.result)
   }
 })
-const stored = async () => (await waiting()).map(({ file }) => file.name)
+const stored = async () => (await waiting()).map(({ name }) => name)
 const comeBack = () => fire('pageshow', { persisted: true })
 const leaves = (times = 1) => vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(times), { timeout: 10_000 })
 
@@ -97,7 +97,7 @@ test('invalid dimensions block submission and report both errors until corrected
   expect(html).toContain('action="/editor/" method="get"')
   expect(html.match(/<input type="number" name="[wh]" required min="1" step="1"/g)).toHaveLength(2)
   const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }))
-  for (const invalid of [NaN, 0, -1, 2.5, Number.MAX_SAFE_INTEGER + 1]) {
+  for (const invalid of [NaN, 0, -1, 2.5, Infinity]) {
     width.valueAsNumber = invalid
     expect(submit()).toBe(false)
     expect(width.ariaInvalid).toBe('true')
@@ -114,6 +114,46 @@ test('invalid dimensions block submission and report both errors until corrected
   height.valueAsNumber = 720
   expect(submit()).toBe(true)
   expect(errors['height-error'].innerHTML).toBe('')
+})
+
+test('a page with more pixels than a download can hold is refused until either side is smaller', () => {
+  const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }))
+  width.valueAsNumber = 8193
+  height.valueAsNumber = 8192
+  expect(submit()).toBe(false)
+  expect([errors['width-error'].innerHTML, height.ariaInvalid]).toEqual(['', 'true'])
+  expect(errors['height-error'].innerHTML).toContain('too large to download')
+  expect(errors['height-error'].innerHTML).toContain('8192 × 8192 px')
+  width.valueAsNumber = 8192
+  width.dispatchEvent(new Event('input'))
+  expect(errors['height-error'].innerHTML).toBe('')
+  expect(submit()).toBe(true)
+  // One long side is fine while the page as a whole is.
+  width.valueAsNumber = 16_384
+  height.valueAsNumber = 4096
+  expect(submit()).toBe(true)
+})
+
+test('a file that can’t be read, or never arrives, says so, stores nothing and leaves Open ready', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const broken = Object.assign(new File(['1'], 'Moved.fig'), { arrayBuffer: () => Promise.reject(new Error('NotReadableError')) })
+  pick(broken)
+  await vi.waitFor(() => expect(errors['open-error'].innerHTML).toContain('Couldn’t read that file'), { timeout: 10_000 })
+  expect(status.textContent).toBe('')
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  pick(Object.assign(new File(['1'], 'Cloud.fig'), { arrayBuffer: () => new Promise<ArrayBuffer>(() => {}) }))
+  expect(errors['open-error'].innerHTML).toBe('')
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(status.textContent).toBe('Opening…')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(errors['open-error'].innerHTML).toContain('Couldn’t read that file')
+  vi.useRealTimers()
+  expect(await stored()).toEqual([])
+  expect(assign).not.toHaveBeenCalled()
+
+  pick(new File(['1'], 'Here.fig'))
+  await leaves()
 })
 
 test.each([

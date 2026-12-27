@@ -3,8 +3,9 @@ import { createEditor } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { IORegistry } from '@open-pencil/core/io'
 import { exportFigFile, isFigPagePending, parseFigFile } from '@open-pencil/core/io/formats/fig'
-import { createCanvasKitRasterCodec, headlessRenderer, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
+import { createCanvasKitRasterCodec, headlessRenderer, MAX_RASTER_PIXELS, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { SceneGraph } from '@open-pencil/scene-graph'
+import { MAX_PAGE_PIXELS } from '../size.ts'
 import { openFigBytes } from './document-io.ts'
 import { downloadDimensions, exportDesign } from './export.ts'
 import { readArchiveEntry } from './prune-images.ts'
@@ -290,6 +291,7 @@ test('empty pages and oversized raster exports log and explain how to recover', 
   await expect(exportDesign(editor, options)).rejects.toThrow(/nothing to download/i)
   editor.graph.createNode('FRAME', editor.state.currentPageId, { width: 5000, height: 5000, fills: [ink] })
   await expect(exportDesign(editor, { ...options, scale: 2 })).rejects.toThrow(/8192 × 8192/)
+  expect(MAX_PAGE_PIXELS).toBe(MAX_RASTER_PIXELS) // the largest page the start page takes
   expect(log.mock.calls.map(([event]) => event)).toEqual(['design.export.failed', 'design.export.failed'])
 })
 
