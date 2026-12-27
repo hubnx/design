@@ -18,6 +18,7 @@ export type DownloadFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'fig'
 export interface DesignExportOptions {
   format: DownloadFormat
   scope: 'page' | 'selection' | 'document'
+  selectionStillValid?: () => boolean
   scale?: number
   quality?: number
   maxBytes?: number
@@ -216,12 +217,14 @@ async function replaceReusedThumbnail(
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality, maxBytes } = options
   // A path or words in progress show on the canvas, so a file without them isn't the design.
-  try { keepOpenPath(editor); keepOpenText(editor) } catch (error) {
-    console.error('design.export.path_failed', format, error)
+  try { keepOpenPath(editor); keepOpenText(editor) } catch {
+    console.error('design.export.path_failed', format)
     throw new Error('The path or text in progress couldn’t be finished, so nothing was downloaded. Try again.')
   }
   try {
     if (format !== 'fig') await waitForFonts(editor)
+    // Copy must never take the page fallback if the selection changed while fonts loaded.
+    if (options.selectionStillValid?.() === false) throw new Error('Selection changed')
     const request = exportRequest(editor, options)
     const shapes = format === 'svg' && request.target.scope === 'selection' ? await drawAlikeEverywhere(request.graph, request.target.nodeIds) : null
     if (format === 'pdf') await sizePDFsForPaper()
@@ -304,7 +307,7 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
       : `Quality lowered from ${chosen}% to ${bestQuality}% to fit under ${size(maxBytes)}.`)
     return result
   } catch (error) {
-    console.error('design.export.failed', format, error)
+    console.error('design.export.failed', format)
     if (error instanceof MissingPicture) throw error
     if (error instanceof RangeError && isRaster(format)) {
       const side = Math.sqrt(MAX_RASTER_PIXELS)
