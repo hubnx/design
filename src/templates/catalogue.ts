@@ -11,9 +11,11 @@ export { thumbnailUrl } from './paths.ts'
 const trees = import.meta.glob<TemplateTree>('/templates/**/*.jsx', { query: '?tree', import: 'default' })
 const pictures: Record<string, Record<string, string>> = slots
 const catalogue = Object.entries(trees).flatMap(([path, loadTree]) => {
-  const place = templatePath(path.slice('/templates/'.length))
+  // A file the build left out may stand in a folder that is no job's.
   const meta = metadata[path]
-  return meta ? [{ ...place, ...meta, pictures: pictures[place.id], loadTree }] : []
+  if (!meta) return []
+  const place = templatePath(path.slice('/templates/'.length))
+  return [{ ...place, ...meta, pictures: pictures[place.id], loadTree }]
 })
 
 export const getTemplate = (id: string) => catalogue.find((template) => template.id === id)

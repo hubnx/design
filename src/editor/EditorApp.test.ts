@@ -5,7 +5,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
-import { type Editor, createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
+import { type Editor, createDesignEditor, downloadDimensions, exportDesign, hasOpenPath, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
 import * as easy from '../engine/easy.ts'
 import { computerFontFamilies, userFontFamilies } from '../engine/user-fonts.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
@@ -96,7 +96,7 @@ vi.mock('../engine/index.ts', async () => ({
   exportDesign: vi.fn(),
   waitForFonts: vi.fn(async () => {}),
   isRaster: () => false,
-  hasOpenPath: () => false,
+  hasOpenPath: vi.fn(() => false),
   keepOpenPath: vi.fn(),
   keepOpenText: vi.fn(),
   endEdits: vi.fn(),
@@ -259,16 +259,44 @@ test('the logo saves an edit before it leaves, stays when that fails, and is onl
 
   rename('Fair')
   expect(press({ metaKey: true })).toBe(false) // another tab: this one stays open
+  const stays = () => textContent(root).includes('Press the logo again to leave without it.')
   stub.failNextWrite = new Error('Full')
   expect(press()).toBe(true)
-  await vi.waitFor(() => expect(error()).toContain('Changes haven’t been saved'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(stays()).toBe(true), { timeout: 10_000 })
+  expect(error()).toContain('Changes haven’t been saved')
   expect(assign).not.toHaveBeenCalled()
   expect(press()).toBe(false) // told once: now a computer's browser asks, and an iPhone leaves
 
+  // Saved after all, that word is gone, and the logo saves again. An edit made during its save goes along.
+  const saved = async () => (await createBrowserStore(stub.idb).list()).map(({ name }) => name)
   rename('Fair 2')
+  window.dispatchEvent(new Event('pagehide'))
+  await vi.waitFor(() => expect(stays()).toBe(false), { timeout: 10_000 })
+  rename('Fair 3')
   expect(press()).toBe(true)
-  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'), { timeout: 10_000 })
-  expect((await createBrowserStore(stub.idb).list()).map(({ name }) => name)).toEqual(['Fair 2'])
+  rename('Fair 4')
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 10_000 })
+  expect(await saved()).toEqual(['Fair 4'])
+
+  // Autosave failed before the logo was ever pressed: the press tries once more.
+  assign.mockClear()
+  rename('Fair 5')
+  stub.failNextWrite = new Error('Full')
+  window.dispatchEvent(new Event('pagehide'))
+  await vi.waitFor(() => expect(stub.failNextWrite).toBeFalsy(), { timeout: 10_000 })
+  await vi.waitFor(() => expect(error()).toContain('Changes haven’t been saved'), { timeout: 10_000 })
+  expect(press()).toBe(true)
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 10_000 })
+  expect(await saved()).toEqual(['Fair 5'])
+
+  // A path that can't be finished is in no save.
+  assign.mockClear()
+  vi.mocked(hasOpenPath).mockReturnValue(true)
+  onTestFinished(() => { vi.mocked(hasOpenPath).mockReset() })
+  rename('Fair 6')
+  expect(press()).toBe(true)
+  await vi.waitFor(() => expect(stays()).toBe(true), { timeout: 10_000 })
+  expect(assign).not.toHaveBeenCalled()
 })
 
 test.each([
