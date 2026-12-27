@@ -92,6 +92,7 @@ vi.mock('../engine/index.ts', async () => ({
   useEditor: vi.fn(() => editor),
   listLayers: (editor: Editor) => engine.listLayers(editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
+  pageColour: () => null,
   downloadDimensions: vi.fn(() => ({ width: 1080, height: 1080 })),
   exportDesign: vi.fn(),
   waitForFonts: vi.fn(async () => {}),
