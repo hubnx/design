@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { openFeedback } from '@hubnx/web-parts/feedback-dialog'
+import { Feedback } from '../pages/feedback.ts'
+import '../pages/feedback.css'
 import { endEdits, guardEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { openPage, showHistoryPages } from '../engine/pages.ts'
@@ -246,6 +249,7 @@ async function openTemplate(id: string) {
       <div class="toolbar-group toolbar-actions">
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
+        <button type="button" class="button-quiet" aria-haspopup="dialog" @click="openFeedback(Feedback)">Feedback</button>
       </div>
     </div>
   </header>

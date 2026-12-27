@@ -8,6 +8,7 @@ import { VIEW_STORAGE_KEY } from './view.ts'
 import { LayerThumbnails } from '../engine/designer.ts'
 
 const harness = vi.hoisted(() => ({
+  renderNow: vi.fn(),
   mounts: 0,
   unmounts: 0,
   editor: null as Editor | null,
@@ -27,7 +28,7 @@ vi.mock('../engine/index.ts', async (importOriginal) => {
     setup(_, { emit, slots }) {
       onMounted(() => { harness.mounts++; harness.triggerReady = () => emit('ready') })
       onUnmounted(() => { harness.unmounts++ })
-      return () => h('canvas-root', slots.default?.())
+      return () => h('canvas-root', slots.default?.({ renderNow: harness.renderNow }))
     },
   })
   const CanvasSurface = defineComponent({ setup: () => () => h('canvas-surface') })
@@ -164,6 +165,14 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   }
   return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click }
 }
+
+test('feedback can redraw the design just before reading its WebGL canvas', () => {
+  const { root } = mountEditor()
+  const surface = findAll(root, node => node.tag === 'canvas-surface')[0]!
+  const capture = surface.onBeforecapture as () => void
+  capture()
+  expect(harness.renderNow).toHaveBeenCalledOnce()
+})
 
 test('a panel that takes some of the canvas leaves a design shown whole, and a view the person chose where it was', async () => {
   const { root, editor, graph, page, win, button, click } = mountEditor(390, 844)

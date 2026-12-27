@@ -89,6 +89,12 @@ const appearanceUrl = '/' + appearanceFile
 
 export default defineConfig({
   appType: 'mpa',
+  resolve: { alias: {
+    // The pinned package exports feedback-link, but only imports its sibling dialog internally.
+    '@hubnx/web-parts/feedback-dialog': page('./node_modules/@hubnx/web-parts/feedback-dialog.ts'),
+    // Supply the one operation the shared dialog loads from its optional peer.
+    'modern-screenshot': page('./src/pages/feedback-picture.ts'),
+  } },
   // The engine's background workers are bundles of their own, under the same policy.
   worker: { plugins: () => [textToCodePlugin()] },
   plugins: [
@@ -169,6 +175,7 @@ export default defineConfig({
         start: page('./index.html'),
         editor: page('./editor/index.html'),
         about: page('./about/index.html'),
+        feedback: page('./feedback/index.html'),
         privacy: page('./privacy/index.html'),
         terms: page('./terms/index.html'),
         licenses: page('./licenses/index.html'),

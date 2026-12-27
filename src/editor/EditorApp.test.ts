@@ -3,6 +3,7 @@ import '../engine/test-assets.ts'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createPendingFileStore } from '../pending-file.ts'
+import { Feedback } from '../pages/feedback.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { type Editor, createDesignEditor, downloadDimensions, exportDesign, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
@@ -14,6 +15,9 @@ import EditorApp from './EditorApp.vue'
 import { PANEL_STORAGE_KEY } from './view.ts'
 
 type HistoryListener = () => void
+
+const openFeedback = vi.hoisted(() => vi.fn())
+vi.mock('@hubnx/web-parts/feedback-dialog', () => ({ openFeedback }))
 
 // The engine checks for a browser once, when its modules load.
 vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
@@ -521,6 +525,32 @@ async function mountWithText(search = '', design = engine.createDesignEditor()) 
   const key = (id: string) => shortcuts!.find(shortcut => shortcut.id === id)!.run({} as KeyboardEvent)
   return { editor, page, root, button, ignore: ignore!, key, error }
 }
+
+test('Feedback opens on the selected design and keeps the canvas from taking dialog keys and cuts', async () => {
+  const { editor, page, button } = await mountWithText()
+  const shape = editor.graph.createNode('RECTANGLE', page.id)
+  editor.select([shape.id])
+  await nextTick()
+  const version = editor.state.sceneVersion
+  const selection = new Set(editor.state.selectedIds)
+  const active = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.active as () => boolean
+  const canCut = () => !window.dispatchEvent(new Event('beforecut', { cancelable: true }))
+  let popup: object | null = null
+  vi.stubGlobal('document', { querySelector: (selector: string) => selector === '.feedback-popup[open]' ? popup : null })
+  openFeedback.mockImplementationOnce(() => { popup = {} })
+  expect(active()).toBe(true)
+  expect(canCut()).toBe(true)
+  expect(button('Feedback')).toBeDefined()
+  await click(button('Feedback'))
+  expect(openFeedback).toHaveBeenCalledExactlyOnceWith(Feedback)
+  expect(editor.state.sceneVersion).toBe(version)
+  expect(editor.state.selectedIds).toEqual(selection)
+  expect(active()).toBe(false)
+  expect(canCut()).toBe(false)
+  popup = null
+  expect(active()).toBe(true)
+  expect(canCut()).toBe(true)
+})
 
 async function openWithMissingFont() {
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)

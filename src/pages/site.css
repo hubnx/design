@@ -1,5 +1,5 @@
 @import '../styles/tokens.css';
-@import '@hubnx/web-parts/more-from-hub-nexus.css';
+@import './feedback.css';
 
 body {
   --page-gutter: var(--space-8);
