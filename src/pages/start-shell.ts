@@ -112,6 +112,7 @@ async function openInEditor(file: File | undefined) {
     setComing('')
     setAlert(openError, error instanceof FileNotRead
       ? 'Couldn’t read that file. If it’s kept online, download it to this device first, then try again.'
+      : import.meta.env.PHONE ? 'Couldn’t open that file. Check the space on this device and try again.'
       : 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
   }
 }

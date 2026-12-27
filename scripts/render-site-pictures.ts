@@ -2,6 +2,8 @@
 // Run by hand after the icon, or the first templates of a gallery, change:
 //   pnpm thumbnails && node scripts/render-site-pictures.ts
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { PNG } from 'pngjs'
+import app from '../phone.config.ts'
 import { renderIcon, renderSharePicture } from '../src/engine/node-pictures.ts'
 import { JOBS, makerName } from '../src/jobs.ts'
 import { OPENS_WITH } from '../src/templates/gallery.ts'
@@ -12,6 +14,9 @@ export const ICONS = { 'apple-touch-icon.png': 180, 'icon-512.png': 512 }
 
 if (import.meta.main) {
   for (const [file, size] of Object.entries(ICONS)) writeFileSync(`public/${file}`, await renderIcon(icon, size))
+  // The renderer fills the corners. The store also requires the alpha channel itself to be absent.
+  const square = PNG.sync.read(Buffer.from(await renderIcon(icon, 1024)))
+  writeFileSync(app.icon, PNG.sync.write(square, { colorType: 2 }))
 
   mkdirSync('public/share', { recursive: true })
   const thumbnail = (id: string) => readFileSync('public' + thumbnailUrl(id))

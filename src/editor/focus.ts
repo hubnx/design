@@ -2,7 +2,7 @@
 import type { Editor } from '../engine/index.ts'
 
 /** Fields keep their own keys and clipboard, including the hidden field the canvas is typed through. */
-export const inField = ({ target }: Event) => Boolean((target as Element | null)?.closest?.('input, textarea, select, [contenteditable]'))
+export const inField = ({ target }: Pick<Event, 'target'>) => Boolean((target as Element | null)?.closest?.('input, textarea, select, [contenteditable]'))
 
 export function focusCanvas(editor: Editor) {
   // While text is typed on the canvas, the engine reads the keys through a field of its own.

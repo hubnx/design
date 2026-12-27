@@ -109,6 +109,18 @@ onMounted(() => {
   if (!stage.value) return
   const enabled = () => props.editable && !props.dialogOpen
   canvasView = createCanvasView(editor, room())
+  if (import.meta.env.PHONE) {
+    // The shell can supply the edges after mount, without resizing the window.
+    const resized = new ResizeObserver(() => {
+      const root = document.documentElement
+      keyboardOpen = root.hasAttribute('data-keyboard-took') || root.hasAttribute('data-keyboard')
+      fitRoom()
+      const field = root.querySelector('.panel-body :focus')
+      if (keyboardOpen) field?.scrollIntoView({ block: 'nearest' })
+    })
+    resized.observe(stage.value)
+    stops.push(() => resized.disconnect())
+  }
   stops.push(
     followKeyboard(stage.value, open => { keyboardOpen = open; fitRoom() }),
     installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),

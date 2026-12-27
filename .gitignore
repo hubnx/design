@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-phone/
 local/
 .DS_Store
 public/thumbnails/

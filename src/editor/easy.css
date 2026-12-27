@@ -1,3 +1,4 @@
+@import '../styles/phone.css';
 /* Easy view and shared editor shell styles, built from src/styles/tokens.css (§2–§6). */
 body { margin: var(--space-0); color: var(--ink); background: var(--page); font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui); }
 /* A phone's keyboard lies over the page, so the editor takes the part still in sight (keyboard.ts). */
@@ -133,24 +134,26 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 
 /* Sideways phone (height <500 and landscape): rail and settings sit left of the canvas (§6). */
 @media (max-height: 499px) and (orientation: landscape) {
-  /* One line, in the wide order: the height is what is short. */
-  .topbar::after { content: none; }
-  .topbar :is(.toolbar-history, .save-status, .toolbar-actions, .title-field, .file-controls > button) { order: 0; }
-  .save-status { flex: 0 1 auto; }
-  .editor-main { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "left canvas" "left bar"; }
-  #right-panel { display: none; }
-  #left-panel { flex-direction: row; }
-  .easy-rail { order: 1; flex-direction: column; width: var(--width-rail); border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; overflow-x: hidden; }
-  .easy-panel { order: 2; width: min(var(--width-dock), 33vw); max-height: none; border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); }
-  .rail-tool { flex: none; width: var(--width-rail); min-height: var(--touch-min); }
-  .rail-tool.active { box-shadow: inset calc(-1 * var(--focus-ring-width)) var(--space-0) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
-  .easy-selection-bar { padding-block: var(--space-1); min-height: var(--touch-min); border-bottom: var(--space-0); border-top: var(--stroke-width) solid var(--line); }
+  :where(:root:not([data-keyboard-took])) {
+    /* One line, in the wide order: the height is what is short. */
+    .topbar::after { content: none; }
+    .topbar :is(.toolbar-history, .save-status, .toolbar-actions, .title-field, .file-controls > button) { order: 0; }
+    .save-status { flex: 0 1 auto; }
+    .editor-main { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "left canvas" "left bar"; }
+    #right-panel { display: none; }
+    #left-panel { flex-direction: row; }
+    .easy-rail { order: 1; flex-direction: column; width: var(--width-rail); border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; overflow-x: hidden; }
+    .easy-panel { order: 2; width: min(var(--width-dock), 33vw); max-height: none; border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); }
+    .rail-tool { flex: none; width: var(--width-rail); min-height: var(--touch-min); }
+    .rail-tool.active { box-shadow: inset calc(-1 * var(--focus-ring-width)) var(--space-0) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
+    .easy-selection-bar { padding-block: var(--space-1); min-height: var(--touch-min); border-bottom: var(--space-0); border-top: var(--stroke-width) solid var(--line); }
+  }
 }
 
 /* While a phone's keyboard is open the canvas takes the room of whatever isn't typed in. All of it is back when the keyboard goes. */
 @media (max-width: 899px), (max-height: 499px) and (orientation: landscape) {
-  [data-keyboard] :is(.easy-rail, .easy-panel:not(:focus-within), .shell-notice),
-  [data-keyboard] .file-controls:not(:focus-within) > :is(.title-field, button),
+  :is([data-keyboard], [data-keyboard-took]) :is(.easy-rail, .easy-panel:not(:focus-within), .shell-notice),
+  :is([data-keyboard], [data-keyboard-took]) .file-controls:not(:focus-within) > :is(.title-field, button),
   [data-keyboard="tight"] .topbar:not(:focus-within) { display: none; }
 }
 
