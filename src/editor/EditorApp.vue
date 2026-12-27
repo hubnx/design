@@ -12,6 +12,7 @@ import DownloadDialog from '../download/DownloadDialog.vue'
 import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
+import AccessibilityCheck from './AccessibilityCheck.vue'
 import DesignerControls from './DesignerControls.vue'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
@@ -46,6 +47,7 @@ const layout = computed(() => [view.width, view.height, view.panel, view.isFolde
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
+const auditOpen = ref(false)
 const downloadOpen = ref(false)
 const fontsOpen = ref(false)
 const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
@@ -70,9 +72,18 @@ async function closeDownload(result: string) {
 
 // The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
 watch(editable, ready => { if (!ready) downloadOpen.value = fontsOpen.value = false })
-const failure = ref<{ message: string; retry?: () => void } | null>(null)
+const failure = ref<{ message: string; retry?: () => void; choose?: boolean } | null>(null)
+/** The logo right after an edit saves first: an iPhone never asks before it leaves. A save that fails stays, and says so;
+ * pressed again, the link is only a link. */
+async function goToStart(event: MouseEvent) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || ['idle', 'saved', 'error'].includes(storage.state.status)) return
+  event.preventDefault()
+  await storage.saveNow()
+  // Vue's own type still holds what the status was before the save.
+  if ((storage.state.status as string) !== 'error') window.location.assign('/')
+}
 // A file opened after a failed start leaves that failure behind.
-const activeFailure = computed(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
+const activeFailure = computed<typeof failure.value>(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
   ? { message: storage.state.loadError, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
   : null))
 const undoButton = useTemplateRef<HTMLButtonElement>('undoButton')
@@ -198,15 +209,15 @@ async function openTemplate(id: string) {
   failure.value = null
   storage.markLoading()
   const template = getTemplate(id)
-  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link, choose another template or open a file.' }; return }
+  if (!template) { storage.markFailed(); failure.value = { message: 'Template not found. Check the link, choose another template or open a file.', choose: true }; return }
   try {
-    await loadTemplateIntoGraph(graph, page.id, await template.loadTree())
+    await loadTemplateIntoGraph(graph, page.id, await template.loadTree(), { pictures: template.pictures })
     editor.zoomToFit()
     storage.markReady({ title: template.title, job: template.job })
   } catch (error) {
     storage.markFailed()
     console.error('design.template.load_failed', template.id, error)
-    failure.value = { message: `Couldn’t open “${template.title}”. Try again, choose another template or open a file.`, retry: () => openTemplate(id) }
+    failure.value = { message: `Couldn’t open “${template.title}”. Try again, choose another template or open a file.`, retry: () => openTemplate(id), choose: true }
   }
 }
 </script>
@@ -214,7 +225,7 @@ async function openTemplate(id: string) {
 <template>
   <header class="topbar">
     <div class="topbar-start">
-      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"><span>hubnx Design</span></a>
+      <a class="brand" href="/" @click="goToStart"><img src="/favicon.svg" alt="" width="28" height="28"><span>hubnx Design</span></a>
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
@@ -247,6 +258,7 @@ async function openTemplate(id: string) {
       </div>
       <FindReplace v-if="editable" />
       <div class="toolbar-group toolbar-actions">
+        <AccessibilityCheck v-model:visible="auditOpen" :disabled="!editable" />
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
         <button type="button" class="button-quiet" aria-haspopup="dialog" @click="openFeedback(Feedback)">Feedback</button>
@@ -257,6 +269,7 @@ async function openTemplate(id: string) {
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
     <span>{{ activeFailure.message }}</span>
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
+    <a v-if="activeFailure.choose" class="button-secondary" href="/">Choose a template</a>
   </div>
   <div v-if="missedPage" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
@@ -275,7 +288,7 @@ async function openTemplate(id: string) {
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen || fontsOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>

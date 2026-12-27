@@ -61,7 +61,7 @@ test.each(JOBS)('$slug shows only relevant current sizes, in platform order, aft
   expect(section).not.toMatch(/<a\b|tabindex|aria-/)
   expect(section).toMatch(/<table>\s*<caption>.+<\/caption>\s*<thead>/)
   expect([...section.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(match => match[1]))
-    .toEqual(['Where', 'Size', 'Keep clear', 'Largest file', 'Source'])
+    .toEqual(['Where', 'Size', 'Keep words inside', 'Largest file', 'Source'])
 
   const body = section.match(/<tbody>(.*?)<\/tbody>/s)![1]!
   const rows = body.match(/<tr>.*?<\/tr>/gs)!
@@ -78,13 +78,23 @@ test.each(JOBS)('$slug shows only relevant current sizes, in platform order, aft
     expect(row).toContain(`${size.width} × ${size.height} px`)
     expect(row.includes('shown as a circle')).toBe(size.shape === 'circle')
     expect(row).toContain(size.covered.length
-      ? `Safe area ${size.safe.width} × ${size.safe.height} px` : 'Whole picture shown')
+      ? `<span>${size.safe.width} × ${size.safe.height} px</span> ` : 'All of it shows')
     expect(row).toContain(size.maxBytes ? `${size.maxBytes / 1024 ** 2} MB` : '–')
     expect(row).toContain(new URL(size.source.url).hostname)
     expect(row).toContain(`read ${size.source.checked}`)
     expect(row.includes("not the platform's own page")).toBe(!size.source.official)
   }
-  if (job.slug === 'youtube-thumbnail') expect(body).toContain('read 2026-11-29')
+  const row = (name: string) => rows.find(each => each.includes(name))
+  // Where the part lies: its size alone would have a story's words in its middle, and a thumbnail's at its foot.
+  if (job.slug === 'instagram-post') {
+    expect(row('Instagram Story or reel')).toContain('<span>1268 × 1306 px</span> from 358 px down')
+    expect(row('Instagram Post, square')).toContain('<span>810 × 1080 px</span> in the middle')
+  }
+  if (job.slug === 'banner') expect(row('Facebook Page cover')).toContain('<span>756 × 315 px</span> in the middle')
+  if (job.slug === 'youtube-thumbnail') {
+    expect(body).toContain('<span>3840 × 1860 px</span> at the top')
+    expect(body).toContain('read 2026-11-29')
+  }
   if (job.slug === 'logo') {
     expect(rows.find(row => row.includes('Instagram Profile picture'))).toContain("not the platform's own page")
   }

@@ -3,6 +3,7 @@
 import { reactive } from 'vue'
 import { createDefaultEditorState, createEditor, type Editor } from '@open-pencil/core'
 import { SceneGraph } from '@open-pencil/scene-graph'
+import { restoreInstanceAltText } from './alt-text.ts'
 import { restoreUserFonts } from './user-fonts.ts'
 import { bundledIcons } from './icons.ts'
 import { renderJSX } from './templates.ts'
@@ -13,6 +14,7 @@ export { useDocumentShortcuts, useEditorKeyboard } from '@open-pencil/vue/editor
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { downloadDimensions, exportDesign, isRaster, waitForFonts, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export { pictureLuminancePercentiles } from './luminance.ts'
+export { ALT_TEXT_MAX_LENGTH, getAltText, setAltText, auditDesign } from './accessibility-audit.ts'
 export { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'
 export { listLayers, type LayerRow } from './layers.ts'
 export { FigTooLargeError, MAX_IMPORT_BYTES } from '../open-formats.ts'
@@ -32,6 +34,7 @@ export function createDesignEditor() {
   const page = graph.getPages()[0]
   if (!page) throw new Error('Expected an initial page')
   const editor = createEditor({ graph, state: reactive(createDefaultEditorState(page.id)), icons: bundledIcons })
+  editor.onEditorEvent('page:shown', () => restoreInstanceAltText(editor.graph))
   const render = (source: string, options: { x?: number; y?: number } = {}) => renderJSX(graph, source, { parentId: page.id, ...options })
   return { editor, graph, page, render }
 }

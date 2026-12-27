@@ -8,7 +8,7 @@ const slides = [
   ['timeline', false, []],
   ['team', true, ['Maya Lin-Patel', 'David Osei', 'Clara Novak']],
   ['comparison', false, []],
-  ['picture-and-caption', true, ['Aoi Takahashi']],
+  ['picture-and-caption', true, ['Michael D Beckwith']],
   ['thank-you', true, []],
 ] as const
 

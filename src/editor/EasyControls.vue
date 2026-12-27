@@ -125,7 +125,11 @@ function runBarAction(request: BarAction) {
         if (editor.state.editingTextId !== node.id) {
           if (!node.textPathData) throw new Error('The text did not open')
           barError.value = { request, message: 'Text on a path needs its original font to be edited.' }
+          return
         }
+        // A template's words are there to be replaced, so typing does that; a click among them places the cursor instead.
+        editor.textEditor?.selectAll()
+        editor.requestRender()
       } else {
         // Only the canvas editor checks for the outlines it needs to redraw a path.
         if (node.textPathData || hidden(node.id)) return

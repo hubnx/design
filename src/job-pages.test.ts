@@ -1,8 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { escapeHtml } from '@hubnx/web-parts/html'
 import { createServer } from 'vite'
-import { beforeAll, expect, test } from 'vitest'
-import config from '../vite.config.ts'
+import { beforeAll, expect, test, vi } from 'vitest'
+import { renderThumbnails } from '../scripts/render-template-thumbnails.ts'
+import config, { createTemplateMetadataPlugin } from '../vite.config.ts'
 import { parseEditorLaunch } from './editor/route.ts'
 import { JOBS, makerName, type Job } from './jobs.ts'
 import { jobContent } from './pages/job-content.ts'
@@ -103,4 +106,81 @@ test('only styles load at runtime and a non-job path leaves even matching placeh
   expect(pages.about).toContain('<!--job-head-->')
   expect(pages.about).toContain('<!--job-content-->')
   expect(pages.about).not.toContain('/src/pages/job.css')
+})
+
+test('dev server regenerates template previews when a template is edited or added', async ({ onTestFinished }) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'design-dev-thumbs-')))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const flyerDir = join(root, 'templates/flyer')
+  mkdirSync(flyerDir, { recursive: true })
+  const existing = join(flyerDir, 'one.jsx')
+  const added = join(flyerDir, 'two.jsx')
+  const previewOne = join(root, 'public/thumbnails/flyer/one.webp')
+  const previewTwo = join(root, 'public/thumbnails/flyer/two.webp')
+  const draw = async (source: string) => Buffer.from(source)
+  writeFileSync(existing, '<Frame name="One" w={100} h={100} />')
+  await renderThumbnails(root, draw)
+  expect(readFileSync(previewOne, 'utf8')).toContain('One')
+
+  const server = await createServer({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    server: { port: 0, hmr: false },
+    optimizeDeps: { noDiscovery: true },
+    plugins: [createTemplateMetadataPlugin({ root, refreshThumbnails: (dir) => renderThumbnails(dir, draw) })],
+  })
+  onTestFinished(() => server.close())
+  await server.listen()
+  await vi.waitFor(() => expect(server.watcher.getWatched()[flyerDir]).toContain('one.jsx'), { timeout: 10_000 })
+
+  writeFileSync(existing, '<Frame name="One edited" w={100} h={100} />')
+  await vi.waitFor(() => expect(readFileSync(previewOne, 'utf8')).toContain('One edited'), { timeout: 10_000 })
+
+  writeFileSync(added, '<Frame name="Two" w={100} h={100} />')
+  await vi.waitFor(() => expect(readFileSync(previewTwo, 'utf8')).toContain('Two'), { timeout: 10_000 })
+})
+
+test('dev server default thumbnail refresh works through Vite’s config runner without injecting a renderer', async ({ onTestFinished }) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'design-dev-default-thumbs-')))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const flyerDir = join(root, 'templates/flyer')
+  mkdirSync(flyerDir, { recursive: true })
+  const existing = join(flyerDir, 'one.jsx')
+  const added = join(flyerDir, 'two.jsx')
+  const previewOne = join(root, 'public/thumbnails/flyer/one.webp')
+  const previewTwo = join(root, 'public/thumbnails/flyer/two.webp')
+  writeFileSync(existing, '<Frame name="One" w={80} h={80} bg="#ff0000" />')
+  await renderThumbnails(root)
+  const before = readFileSync(previewOne)
+  expect(before.length).toBeGreaterThan(100)
+
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => error.mockRestore())
+
+  const server = await createServer({
+    root,
+    configFile: resolve('vite.config.ts'),
+    configLoader: 'runner',
+    logLevel: 'silent',
+    server: { port: 0, hmr: false },
+    optimizeDeps: { noDiscovery: true },
+  })
+  onTestFinished(() => server.close())
+  await server.listen()
+  await vi.waitFor(() => expect(server.watcher.getWatched()[flyerDir]).toContain('one.jsx'), { timeout: 10_000 })
+
+  const manifest = join(root, 'node_modules/.cache/design-thumbnails/manifest.json')
+  writeFileSync(existing, '<Frame name="One edited" w={80} h={80} bg="#0000ff" />')
+  await vi.waitFor(() => {
+    expect(readFileSync(previewOne).equals(before)).toBe(false)
+  }, { timeout: 10_000 })
+
+  writeFileSync(added, '<Frame name="Two" w={80} h={80} bg="#00ff00" />')
+  await vi.waitFor(() => {
+    expect(existsSync(previewTwo)).toBe(true)
+    expect(readFileSync(previewTwo).length).toBeGreaterThan(100)
+    expect(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8'))['flyer/two']).toBeTruthy()
+  }, { timeout: 10_000 })
+  expect(error).not.toHaveBeenCalled()
 })

@@ -113,6 +113,7 @@ vi.mock('../engine/index.ts', async () => ({
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
   useDocumentShortcuts: vi.fn(),
+  auditDesign: (...args: Parameters<typeof engine.auditDesign>) => engine.auditDesign(...args),
   CanvasRoot: 'canvas-root',
   CanvasSurface: 'canvas-surface',
 }))
@@ -149,7 +150,7 @@ test.each([
   { id: 'flyer/bake-sale', renders: 1, error: 'Couldn’t open' },
 ])('opening $id waits for the canvas and fits only a successful render', async ({ id, renders, error }) => {
   resetFixture()
-  const { app, ready, error: message } = mount('?template=' + id)
+  const { app, ready, root, error: message } = mount('?template=' + id)
   onTestFinished(() => {
     app.unmount()
     vi.restoreAllMocks()
@@ -169,6 +170,7 @@ test.each([
   if (error) {
     expect(editor.zoomToFit).not.toHaveBeenCalled()
     expect(message()).toContain('open a file')
+    expect(findAll(root, node => node.tag === 'a' && textContent(node) === 'Choose a template')[0]).toMatchObject({ href: '/' })
   }
 })
 
@@ -194,16 +196,19 @@ test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait
   click(findAll(root, node => node.tag === 'button' && node.title === 'Text')[0]!)
   await nextTick()
   const addText = findAll(root, node => node.tag === 'button' && textContent(node).trim() === 'Add text')[0]!
+  const check = findAll(root, node => node['aria-label'] === 'Accessibility check')[0]!
   const initial = disabled()
   ready()
   await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 10_000 })
   expect(disabled()).toEqual([true, true, true, true])
   expect(initial).toEqual([true, true, true, true])
   expect(addText.disabled).toBe(true)
+  expect(check.disabled).toBe(true)
   expect(editor.setReadOnly.mock.lastCall).toEqual([true])
   pending.resolve(true)
   await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
   expect(addText.disabled).toBe(false)
+  expect(check.disabled).toBe(false)
   expect(editor.setReadOnly.mock.lastCall).toEqual([false])
 })
 
@@ -235,6 +240,39 @@ test('opening a file after a template failed puts its alert away', async () => {
   await vi.waitFor(() => expect(title).toMatchObject({ value: 'Mine', disabled: false }), { timeout: 10_000 })
   expect(findAll(root, node => node.class === 'shell-alert')).toHaveLength(0)
   expect(error()).toBe('Saved')
+})
+
+test('the logo saves an edit before it leaves, stays when that fails, and is only a link otherwise', async () => {
+  resetFixture()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
+  const { app, ready, root, error } = mount('')
+  const assign = vi.fn()
+  Object.assign(window.location, { assign })
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  await nextTick()
+  const press = (keys: object = {}) => {
+    const event = Object.assign(new Event('click', { cancelable: true }), { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...keys })
+    ;(findAll(root, node => node.class === 'brand')[0]!.onClick as (event: Event) => void)(event)
+    return event.defaultPrevented
+  }
+  const rename = (value: string) => (findAll(root, node => node['aria-label'] === 'Design title')[0]!.onInput as (event: object) => void)({ target: { value } })
+  expect(press()).toBe(false) // nothing to save
+
+  rename('Fair')
+  expect(press({ metaKey: true })).toBe(false) // another tab: this one stays open
+  stub.failNextWrite = new Error('Full')
+  expect(press()).toBe(true)
+  await vi.waitFor(() => expect(error()).toContain('Changes haven’t been saved'), { timeout: 10_000 })
+  expect(assign).not.toHaveBeenCalled()
+  expect(press()).toBe(false) // told once: now a computer's browser asks, and an iPhone leaves
+
+  rename('Fair 2')
+  expect(press()).toBe(true)
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'), { timeout: 10_000 })
+  expect((await createBrowserStore(stub.idb).list()).map(({ name }) => name)).toEqual(['Fair 2'])
 })
 
 test.each([
@@ -1542,4 +1580,16 @@ test.each([
   expect(reopened.graph.getNode(layer.id)).toMatchObject(formatting(after))
   editor.undoAction()
   expect(layer).toMatchObject(formatting(before))
+})
+
+test('canvas shortcuts stay off throughout the accessibility dialog', async () => {
+  const { button, root } = await mountWithText()
+  const active = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.active as () => boolean
+  expect(active()).toBe(true)
+  await click(button('Accessibility check'))
+  expect(active()).toBe(false)
+  const dialog = findAll(root, node => node['aria-labelledby'] === 'audit-title')[0]!
+  ;(dialog.onClose as () => void)()
+  await nextTick()
+  expect(active()).toBe(true)
 })

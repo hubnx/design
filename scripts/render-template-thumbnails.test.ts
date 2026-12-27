@@ -4,18 +4,24 @@ import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { renderThumbnails } from './render-template-thumbnails.ts'
 
-test('skip requires matching content and output, removed sources lose their previews', async ({ onTestFinished }) => {
+test('skip requires matching content, photos and output, removed sources lose their previews', async ({ onTestFinished }) => {
   const root = mkdtempSync(join(tmpdir(), 'design-thumbnails-'))
   onTestFinished(() => rmSync(root, { recursive: true }))
   mkdirSync(join(root, 'templates/flyer'), { recursive: true })
+  mkdirSync(join(root, 'public/pictures'), { recursive: true })
   const input = join(root, 'templates/flyer/test.jsx')
   const output = join(root, 'public/thumbnails/flyer/test.webp')
   const draw = vi.fn(async (source: string) => Buffer.from(source))
   const run = () => renderThumbnails(root, draw)
+  const photo = join(root, 'public/pictures/cat.jpg')
+  writeFileSync(photo, 'one cat')
+  writeFileSync(join(root, 'templates/pictures.json'), JSON.stringify({ 'flyer/test': { Photo: 'cat' } }))
   writeFileSync(input, 'first')
   expect(await run()).toEqual({ rendered: 1, skipped: 0 })
   expect(await run()).toEqual({ rendered: 0, skipped: 1 })
-  expect(draw).toHaveBeenCalledTimes(1)
+  expect(draw.mock.calls).toEqual([['first', { Photo: 'cat' }]])
+  writeFileSync(photo, 'another cat')
+  expect(await run()).toEqual({ rendered: 1, skipped: 0 })
   writeFileSync(input, 'next')
   await run()
   expect(readFileSync(output, 'utf8')).toBe('next')
@@ -25,6 +31,27 @@ test('skip requires matching content and output, removed sources lose their prev
   rmSync(input)
   await run()
   expect(existsSync(output)).toBe(false)
+})
+
+test('font and renderer changes invalidate cached thumbnails', async ({ onTestFinished }) => {
+  const root = mkdtempSync(join(tmpdir(), 'design-thumbnails-env-'))
+  onTestFinished(() => rmSync(root, { recursive: true }))
+  mkdirSync(join(root, 'templates/flyer'), { recursive: true })
+  mkdirSync(join(root, 'public/fonts/demo'), { recursive: true })
+  mkdirSync(join(root, 'src/engine'), { recursive: true })
+  const font = join(root, 'public/fonts/demo/Demo.ttf')
+  const renderer = join(root, 'src/engine/node-thumbnails.ts')
+  writeFileSync(join(root, 'templates/flyer/test.jsx'), 'same')
+  writeFileSync(font, 'font-v1')
+  writeFileSync(renderer, 'renderer-v1')
+  const draw = vi.fn(async (source: string) => Buffer.from(source))
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 1, skipped: 0 })
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 0, skipped: 1 })
+  writeFileSync(font, 'font-v2')
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 1, skipped: 0 })
+  writeFileSync(renderer, 'renderer-v2')
+  expect(await renderThumbnails(root, draw)).toEqual({ rendered: 1, skipped: 0 })
+  expect(draw).toHaveBeenCalledTimes(3)
 })
 
 test('CanvasKit renders a template with local fonts and icons without fetching', async ({ onTestFinished }) => {
@@ -39,3 +66,30 @@ test('CanvasKit renders a template with local fonts and icons without fetching',
   await renderTemplateThumbnail('<Frame name="Icon" w={80} h={80}><Icon name="lucide:star" size={48} /></Frame>')
   expect(fetch).not.toHaveBeenCalled()
 }, 90_000) // CanvasKit loads and renders twice: 9 s alone, past 20 s beside the whole suite at background priority (12-20)
+
+test('malformed template JSX is skipped with a warning while valid templates still render', async ({ onTestFinished }) => {
+  const root = mkdtempSync(join(tmpdir(), 'design-thumbnails-broken-'))
+  onTestFinished(() => rmSync(root, { recursive: true }))
+  mkdirSync(join(root, 'templates/flyer'), { recursive: true })
+  mkdirSync(join(root, 'templates/unknown'), { recursive: true })
+  const good = join(root, 'templates/flyer/good.jsx')
+  const broken = join(root, 'templates/flyer/broken.jsx')
+  writeFileSync(good, '<Frame name="Good" w={100} h={100} bg="#ff0000" />')
+  writeFileSync(broken, '<Frame name="Broken" w={100} h={100} bg="#00ff00" />')
+  const stale = join(root, 'public/thumbnails/flyer/broken.webp')
+  const goodOut = join(root, 'public/thumbnails/flyer/good.webp')
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  onTestFinished(() => warn.mockRestore())
+
+  expect(await renderThumbnails(root)).toEqual({ rendered: 2, skipped: 0 })
+  expect(existsSync(stale)).toBe(true)
+
+  writeFileSync(broken, '<Frame name="Broken" w={100} h={100}><Text>unclosed')
+  writeFileSync(join(root, 'templates/unknown/bad.jsx'), '<Frame name="Bad" w={100} h={100} />')
+
+  expect(await renderThumbnails(root)).toEqual({ rendered: 0, skipped: 1 })
+  expect(existsSync(goodOut)).toBe(true)
+  expect(existsSync(stale)).toBe(false)
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('design.thumbnail.skipped'), expect.stringContaining('flyer/broken.jsx'), expect.anything())
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('design.thumbnail.skipped'), expect.stringContaining('unknown/bad.jsx'), expect.anything())
+}, 60_000)

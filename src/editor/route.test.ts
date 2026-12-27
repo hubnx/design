@@ -24,15 +24,15 @@ test('document, template, import and job take precedence over blank dimensions, 
   expect(parseEditorLaunch(job)).toEqual({ kind: 'job', job: getJob('poster') })
 })
 
-test('both safe integer limits are valid pixel sizes', () => {
-  const width = Number.MAX_SAFE_INTEGER
+test('a page as large as a download can hold opens, however narrow', () => {
+  const width = 8192 * 8192
   expect(parseEditorLaunch(`?w=${width}&h=1`)).toEqual({ kind: 'blank', size: { width, height: 1 } })
 })
 
 test.each([
   '', '?job=unknown', '?doc=', '?template=', '?import=', '?import=%20%20',
   '?w=1200', '?w=0&h=1', '?w=2&h=-1', '?w=1.5&h=2', '?w=1&h=10px', '?w=Infinity&h=2',
-  '?h=1', '?w=1&h=0.5', '?w=9007199254740992&h=1', '?w=1&h=9007199254740992',
+  '?h=1', '?w=1&h=0.5', '?w=9007199254740992&h=1', '?w=1&h=9007199254740992', '?w=200000&h=200000', '?w=8193&h=8192',
 ])('invalid or missing launch parameters fall back to blank (%s)', (search) => {
   expect(parseEditorLaunch(search)).toEqual({ kind: 'blank' })
 })
