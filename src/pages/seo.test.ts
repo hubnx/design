@@ -78,7 +78,7 @@ test.each(JOBS)('$slug shows only relevant current sizes, in platform order, aft
     expect(row).toContain(`${size.width} × ${size.height} px`)
     expect(row.includes('shown as a circle')).toBe(size.shape === 'circle')
     expect(row).toContain(size.covered.length
-      ? `<span>${size.safe.width} × ${size.safe.height} px</span> ` : 'All of it shows')
+      ? `<span>${size.safe.width} × ${size.safe.height} px</span> ` : size.shape === 'circle' ? 'The circle' : 'All of it shows')
     expect(row).toContain(size.maxBytes ? `${size.maxBytes / 1024 ** 2} MB` : '–')
     expect(row).toContain(new URL(size.source.url).hostname)
     expect(row).toContain(`read ${size.source.checked}`)

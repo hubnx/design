@@ -55,7 +55,7 @@ function sizeRow(size: PlatformSize) {
   // Each app covers other parts: a story's lower half, a video thumbnail's foot. A pixel's difference is a rounded edge.
   const centred = Math.abs(2 * safe.x + safe.width - width) < 2 && Math.abs(2 * safe.y + safe.height - height) < 2
   const place = centred ? 'in the middle' : safe.y ? `from ${safe.y} px down` : 'at the top'
-  const inside = covered.length ? `<span>${safe.width} × ${safe.height} px</span> ${place}` : 'All of it shows'
+  const inside = covered.length ? `<span>${safe.width} × ${safe.height} px</span> ${place}` : shape === 'circle' ? 'The circle' : 'All of it shows'
   const host = new URL(source.url).hostname
   return `<tr>
     <td>${platformNames[platform]} ${escapeHtml(name)}</td>
