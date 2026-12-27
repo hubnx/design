@@ -59,7 +59,7 @@ function sizeRow(size: PlatformSize) {
   const host = new URL(source.url).hostname
   return `<tr>
     <td>${platformNames[platform]} ${escapeHtml(name)}</td>
-    <td>${width} × ${height} px${shape === 'circle' ? ', shown as a circle' : ''}</td>
+    <td><span>${width} × ${height} px</span>${shape === 'circle' ? ', shown as a circle' : ''}</td>
     <td>${inside}</td>
     <td>${maxBytes ? `${maxBytes / (1024 * 1024)} MB` : '–'}</td>
     <td>${escapeHtml(host)}, read ${escapeHtml(source.checked)}${source.official ? '' : ", not the platform's own page"}</td>

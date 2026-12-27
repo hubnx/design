@@ -45,6 +45,7 @@
 /* On a phone the three columns people come for fit, with no size broken over lines and nothing to scroll sideways. */
 @media (max-width: 600px) {
   .job .sizes :is(th, td):nth-child(n + 4) { display: none; }
-  .job .sizes :is(td:nth-child(2), td span) { white-space: nowrap; }
-  .job .sizes :is(th, td) { padding-inline: 0 var(--space-3); }
+  .job .sizes td span { white-space: nowrap; }
+  .job .sizes :is(th, td) { padding-inline: 0 var(--space-2); }
+  .job .sizes :is(th, td):nth-child(3) { padding-inline-end: 0; }
 }
