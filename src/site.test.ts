@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { LicensesPlaceholder, renderLicenses, shippedPackages } from '@hubnx/web-parts/licenses'
-import { otherApps, type AppSlug } from '@hubnx/web-parts/more-from-hub-nexus'
+import { otherApps } from '@hubnx/web-parts/more-from-hub-nexus'
 import { compileTemplate } from 'vue/compiler-sfc'
 import { beforeAll, expect, test } from 'vitest'
 import { transformedPages } from '../tests/helpers/site-pages.ts'
@@ -72,7 +72,7 @@ test('start Tab order runs from home through the jobs and blank size to the foot
     }] },
   })
   expect(order).toEqual(['/', 'Design jobs', ...JOBS.map(job => job.path), 'w', 'h', 'Create design', 'Open',
-    ...otherApps('design' as AppSlug).map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
+    ...otherApps('design').map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
   expect(pages.start.match(/aria-live="polite"/g)).toHaveLength(1)
   expect(pages.start!.split('</form>')[0]).not.toContain('role="alert"')
 })
@@ -106,7 +106,7 @@ test('About asks what is missing and shows the complete shared list once, exclud
   expect(html).toMatch(/Canva.*Figma/)
   expect(html).toContain('<h2>More from Hub Nexus</h2>')
   expect(html).toContain('the next-generation productivity suite, free, with AI built in. Design is next.')
-  const siblings = otherApps('design' as AppSlug)
+  const siblings = otherApps('design')
   for (const page of [html, pages.start!.slice(pages.start!.indexOf('<main'))]) {
     const links = [...page.matchAll(/href="(https:[^"]+)" target="_blank" rel="noopener">/g)].map(match => match[1])
     expect(links).toEqual(siblings.map(app => app.address))
