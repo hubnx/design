@@ -89,11 +89,13 @@ export function installEasyInput(
     return false
   }
 
+  // Capture runs before overlay buttons. Cancelling touchstart here would suppress their click.
+  const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button')
   const onMouseDown = (event: Event) => {
     const e = event as MouseEvent
     if (pending?.kind === 'mouse') pending = null
     // The middle button pans. Every other button can start a transform.
-    if (e.button === 1 || guardSelection(e) || pending) return
+    if (onButton(e) || e.button === 1 || guardSelection(e) || pending) return
     const adds = picksPlace()
     if (adds) take(e)
     if (e.button !== 0 || !adds && (!canInspect() || modified(e))) return
@@ -114,7 +116,7 @@ export function installEasyInput(
   const onTouchStart = (event: Event) => {
     const e = event as TouchEvent
     pending = null
-    if (e.touches.length !== 1 || guardSelection(e)) return
+    if (onButton(e) || e.touches.length !== 1 || guardSelection(e)) return
     const t = e.touches[0]!
     const adds = picksPlace()
     if (adds) take(e)

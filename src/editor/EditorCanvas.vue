@@ -8,6 +8,7 @@ import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../en
 import { pageBeside } from '../engine/pages.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
+import ZoomControl from './ZoomControl.vue'
 import { focusSettings, leaveField, switchFocus } from './focus.ts'
 import { followKeyboard } from './keyboard.ts'
 import type { EditorView } from './view.ts'
@@ -135,6 +136,7 @@ onUnmounted(() => { for (const stop of stops) stop() })
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
       <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
+    <ZoomControl />
     <p id="canvas-keys" class="canvas-keys">Enter opens or edits a layer. Tab goes to the next. F6 goes to its settings. Esc lets go.</p>
   </div>
 </template>
