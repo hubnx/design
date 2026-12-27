@@ -22,6 +22,7 @@ vi.mock('../../src/engine/index.ts', async () => {
     pageColour: () => null,
     downloadDimensions: () => ({ width: 1, height: 1 }),
     waitForFonts: vi.fn(), isRaster: () => true, exportDesign: vi.fn(), keepOpenPath: vi.fn(), openFigBytes: vi.fn(), serializeDocument: vi.fn(), hasOpenPath: () => false, keepOpenText: vi.fn(),
+    shortcutGroups: () => [],
     useEditorKeyboard: vi.fn(), useDocumentShortcuts: vi.fn(), CanvasRoot, CanvasSurface: 'canvas-surface' }
 })
 

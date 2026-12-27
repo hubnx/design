@@ -113,6 +113,7 @@ vi.mock('../engine/index.ts', async () => ({
   serializeDocument,
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
+  shortcutGroups: () => [],
   useDocumentShortcuts: vi.fn(),
   auditDesign: (...args: Parameters<typeof engine.auditDesign>) => engine.auditDesign(...args),
   CanvasRoot: 'canvas-root',

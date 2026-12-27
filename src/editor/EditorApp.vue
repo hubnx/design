@@ -18,6 +18,7 @@ import MemoryMeter from './MemoryMeter.vue'
 import MissingFonts from './MissingFonts.vue'
 import { parseEditorLaunch } from './route.ts'
 import { createViewController } from './view.ts'
+import KeyboardShortcuts from './KeyboardShortcuts.vue'
 import './easy.css'
 
 const launch = parseEditorLaunch()
@@ -229,6 +230,7 @@ async function openTemplate(id: string) {
   <header class="topbar">
     <div class="topbar-start">
       <a class="brand" href="/" @click="goToStart"><img src="/favicon.svg" alt="" width="28" height="28"><span>hubnx Design</span></a>
+      <KeyboardShortcuts />
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
