@@ -2,7 +2,7 @@
 import { createRenderer, defineComponent, h, nextTick, onMounted, onUnmounted } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import type { Editor, SceneGraph, SceneNode } from '../engine/index.ts'
-import { readFileSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
 import { LayerThumbnails } from '../engine/designer.ts'
@@ -1392,4 +1392,29 @@ test('two variant properties changed one right after the other are both taken, h
   await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3), { timeout: 10_000 })
   both!.resolve(true)
   await vi.waitFor(() => expect(graph.getNode(id)!.componentId).toBe(last), { timeout: 10_000 })
+})
+
+// What is marked, a report's picture leaves out: web-parts tests that in a browser. Here: the design shows nowhere else.
+test('a report’s picture leaves out the title, the words and the names of a design, in both views', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, { [VIEW_STORAGE_KEY]: 'easy' })
+  graph.updateNode(page.id, { name: 'Own page' })
+  const text = graph.createNode('TEXT', page.id, { name: 'Own layer', text: 'Own words', width: 200, height: 40 })
+  editor.select([text.id])
+  const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
+  ;(title.onInput as (event: object) => void)({ target: { value: 'Own title' } })
+  const isLeftOut = (node?: Node): boolean => !!node && ('data-private' in node || isLeftOut(node.parent))
+  const own = () => findAll(root, node => /^Own /.test(String(node.value ?? node.text ?? '').trim()))
+  for (const [open, shows] of [['Text', 'Own words'], ['Layers', 'Own layer'], ['Designer', 'Own page']]) {
+    click(button(open!))
+    await nextTick()
+    await nextTick()
+    expect(own().map(node => String(node.value ?? node.text).trim()), open).toEqual(expect.arrayContaining(['Own title', shows]))
+    expect(own().filter(node => !isLeftOut(node)), open).toEqual([])
+  }
+})
+
+test('a report’s picture leaves out every window over the design', () => {
+  const windows = globSync('src/editor/*.vue').flatMap(file => readFileSync(file, 'utf8').match(/<dialog[^>]*>/g) ?? [])
+  expect(windows.length).toBeGreaterThan(3)
+  expect(windows.filter(each => !each.includes(' data-private '))).toEqual([])
 })

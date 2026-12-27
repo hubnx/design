@@ -7,11 +7,11 @@ import { createBrowserStore } from './storage/browser-store.ts'
 import { createStubIndexedDB } from './storage/stub-idb.ts'
 
 const html = readFileSync('index.html', 'utf8')
-type FakeElement = { tag: string; className: string; href: string; innerHTML: string; textContent: string; children: FakeElement[] }
+type FakeElement = { tag: string; dataset: DOMStringMap; className: string; href: string; innerHTML: string; textContent: string; children: FakeElement[] }
 function createElement(tag: string) {
   const children: FakeElement[] = []
   return {
-    tag, className: '', href: '', innerHTML: '', textContent: '', children, remove() {},
+    tag, dataset: {} as DOMStringMap, className: '', href: '', innerHTML: '', textContent: '', children, remove() {},
     append(...items: ReturnType<typeof createElement>[]) {
       children.push(...items)
       for (const item of items) item.remove = () => { children.splice(children.indexOf(item), 1) }
@@ -365,6 +365,8 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   comeBack()
   await vi.waitFor(() => expect(lists()[0]?.children[1]?.children).toHaveLength(2), { timeout: 10_000 })
   expect(lists()).toHaveLength(1)
+  // A report's picture leaves the designs' names out.
+  expect(lists()[0]!.dataset).toHaveProperty('private')
   const [heading, list] = lists()[0]!.children
   expect(heading!.textContent).toBe('Recent')
   expect(list!.children.map(card => [card.href, ...card.children.map(line => line.textContent)])).toEqual([
