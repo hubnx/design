@@ -55,6 +55,13 @@ const photoNotice = () => {
     ].join('\n\n'),
   }
 }
+// The app stores' terms don't go with the GPL, so the copies there take elkjs under its other license, which asks us to say
+// where its source code is. One sentence that is right in both places.
+const elkNotice = {
+  name: 'elkjs: which license, and its source code',
+  license: 'EPL-2.0 OR GPL-3.0-or-later',
+  text: 'hubnx Design uses elkjs under GPL-3.0-or-later on its website, and under EPL-2.0 in its app for phones and tablets.\nIts source code is available under both licenses at https://github.com/kieler/elkjs',
+}
 export const noticesAtSource = () => {
   const folder = page('./licenses/at-source/')
   const files = readdirSync(folder).filter((name) => name.endsWith('.txt'))
@@ -229,14 +236,14 @@ export default defineConfig({
       siteUrl: 'https://design.hubnx.com',
       // Notices for shipped packages that carry none: licenses/at-source/README.md says where each came from.
       atSource: noticesAtSource(),
-      extras: [...fontNotices(), photoNotice()],
+      extras: [...fontNotices(), photoNotice(), elkNotice],
       decisions: {
         // Offered as EPL-2.0 OR GPL-3.0-or-later. hubnx Design is AGPL-3.0, and takes elkjs under
         // GPL-3.0-or-later, which GPL-3.0 section 13 lets combine with AGPL-3.0 code.
         // Its package.json writes the licence as "MIT License" rather than the SPDX id; the LICENSE file it ships is MIT.
         '@figma/plugin-typings': 'MIT: its package.json spells it "MIT License"; the LICENSE file it ships is the MIT text.',
         argparse: 'PSF-2.0 permits redistribution. We ship the JavaScript port unchanged and retain the PSF copyright and license on this page.',
-        elkjs: 'Taken under GPL-3.0-or-later, which combines with hubnx Design’s AGPL-3.0 (GPL-3.0 §13).',
+        elkjs: 'On the site under GPL-3.0-or-later, which combines with hubnx Design’s AGPL-3.0 (GPL-3.0 §13); in the stores under EPL-2.0 (elkNotice).',
       },
     }),
   ],
