@@ -43,7 +43,7 @@ export async function withoutUnusedPictures<T extends { data: unknown }>(graph: 
       // Marked where they stand and before anything is cut, so a file given back whole says it too.
       for (const { picture, at } of archive.entries) if (picture && !theirs.has(picture)) view(zip).setUint32(at + 38, OURS, true)
       const shown = seen ? inFile(seen.pictures()) : await picturesShownIn(zip)
-      return { ...file, data: onlyWith(zip, archive, picture => theirs.has(picture) || shown.has(picture)) }
+      return { ...file, data: rewriteArchive(zip, archive, { keep: ({ picture }) => !picture || theirs.has(picture) || shown.has(picture) }) }
     } catch (error) {
       if (toShare) throw error
       console.error('design.pictures.drop_failed', error)
@@ -104,7 +104,8 @@ function readArchive(zip: Uint8Array) {
     const [name, extra, comment] = [28, 30, 32].map(field => view(zip).getUint16(at + field, true)) as [number, number, number]
     const path = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + name))
     entries.push({
-      at, length: 46 + name + extra + comment, start: view(zip).getUint32(at + 42, true),
+      path, at, length: 46 + name + extra + comment, start: view(zip).getUint32(at + 42, true),
+      method: view(zip).getUint16(at + 10, true), compressedSize: view(zip).getUint32(at + 20, true),
       picture: path.startsWith('images/') ? path.slice(7) : '', ours: view(zip).getUint32(at + 38, true) === OURS,
     })
     at += 46 + name + extra + comment
@@ -114,21 +115,84 @@ function readArchive(zip: Uint8Array) {
   return { end, directory, entries: entries.sort((a, b) => a.start - b.start) }
 }
 
-/** The archive without the pictures that aren't wanted. */
-function onlyWith(zip: Uint8Array, { end, directory, entries }: ReturnType<typeof readArchive>, wanted: (picture: string) => boolean) {
+function crc32(bytes: Uint8Array) {
+  let crc = 0xffffffff
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function storedEntry(path: string, data: Uint8Array, offset: number) {
+  const name = new TextEncoder().encode(path)
+  const checksum = crc32(data)
+  const file = new Uint8Array(30 + name.length + data.length)
+  const record = new Uint8Array(46 + name.length)
+  for (const [buf, sig, base] of [[file, 0x04034b50, 4], [record, 0x02014b50, 6]] as const) {
+    const out = view(buf)
+    out.setUint32(0, sig, true)
+    out.setUint16(4, 20, true)
+    out.setUint16(base, 20, true)
+    out.setUint16(base + 8, 0x0021, true)
+    out.setUint32(base + 10, checksum, true)
+    out.setUint32(base + 14, data.length, true)
+    out.setUint32(base + 18, data.length, true)
+    out.setUint16(base + 22, name.length, true)
+  }
+  file.set(name, 30)
+  file.set(data, 30 + name.length)
+  view(record).setUint32(42, offset, true)
+  record.set(name, 46)
+  return { file, record }
+}
+
+export async function readArchiveEntry(zip: Uint8Array, path: string): Promise<Uint8Array | null> {
+  const entry = readArchive(zip).entries.find(item => item.path === path)
+  if (!entry) return null
+  const local = view(zip)
+  if (local.getUint32(entry.start, true) !== 0x04034b50) throw new Error('Unexpected .fig archive')
+  const start = entry.start + 30 + local.getUint16(entry.start + 26, true) + local.getUint16(entry.start + 28, true)
+  const raw = zip.subarray(start, start + entry.compressedSize)
+  if (entry.method === 0) return raw
+  if (entry.method === 8) {
+    const stream = new Blob([raw.slice()]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    return new Uint8Array(await new Response(stream).arrayBuffer())
+  }
+  throw new Error(`Unsupported .fig archive compression method ${entry.method}`)
+}
+
+function rewriteArchive(
+  zip: Uint8Array,
+  { end, directory, entries }: ReturnType<typeof readArchive>,
+  { keep, replace }: { keep?: (entry: ReturnType<typeof readArchive>['entries'][number]) => boolean; replace?: Record<string, Uint8Array> },
+) {
+  const pending = new Map(Object.entries(replace ?? {}))
   const files: Uint8Array[] = []
   const records: Uint8Array[] = []
   let [offset, size] = [0, 0]
-  entries.forEach(({ picture, start, at, length }, index) => {
-    if (picture && !wanted(picture)) return
-    const file = zip.subarray(start, entries[index + 1]?.start ?? directory)
-    const record = zip.slice(at, at + length)
-    view(record).setUint32(42, offset, true)
+  const append = (file: Uint8Array, record: Uint8Array) => {
     files.push(file)
     records.push(record)
     offset += file.length
-    size += length
+    size += record.length
+  }
+  entries.forEach((entry, index) => {
+    const replacement = pending.get(entry.path)
+    if (replacement) {
+      pending.delete(entry.path)
+      const { file, record } = storedEntry(entry.path, replacement, offset)
+      return append(file, record)
+    }
+    if (keep && !keep(entry)) return
+    const record = zip.slice(entry.at, entry.at + entry.length)
+    view(record).setUint32(42, offset, true)
+    append(zip.subarray(entry.start, entries[index + 1]?.start ?? directory), record)
   })
+  for (const [path, data] of pending) {
+    const { file, record } = storedEntry(path, data, offset)
+    append(file, record)
+  }
   const tail = view(end)
   tail.setUint16(8, files.length, true)
   tail.setUint16(10, files.length, true)
@@ -141,4 +205,8 @@ function onlyWith(zip: Uint8Array, { end, directory, entries }: ReturnType<typeo
     at += part.length
   }
   return result
+}
+
+export function replaceArchiveEntries(zip: Uint8Array, replacements: Record<string, Uint8Array>): Uint8Array {
+  return rewriteArchive(zip, readArchive(zip), { replace: replacements })
 }
