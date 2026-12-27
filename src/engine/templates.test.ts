@@ -39,6 +39,27 @@ test('a second placement leaves existing names alone and starts its own optional
   expect(existing.name).toBe('Keep?')
 })
 
+test('a photo lies over its layer\'s gradient, and one that can\'t be had leaves the gradient alone', async ({ onTestFinished }) => {
+  const photo = readFileSync('public/pictures/fluffy-cat.jpg')
+  vi.stubGlobal('fetch', async (path: string) => path === '/pictures/fluffy-cat.jpg' ? new Response(photo) : new Response('', { status: 404 }))
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => { vi.unstubAllGlobals(); report.mockRestore() })
+  const tree = templateTree(`<Frame name="Pets" w={300} h={200}>
+    <Rectangle name="Cat photo ?" w={90} h={90} bg="#ffcc00" />
+    <Rectangle name="Dog photo" w={90} h={90} bg="#00ccff" />
+  </Frame>`)
+  const graph = new SceneGraph()
+  const [root] = await loadTemplateIntoGraph(graph, graph.getPages()[0]!.id, tree, {
+    pictures: { 'Cat photo': 'fluffy-cat', 'Dog photo': 'gone' },
+  })
+  const [cat, dog] = graph.getChildren(root!.id)
+  expect(cat).toMatchObject({ name: 'Cat photo', fills: [{ type: 'SOLID' }, { type: 'IMAGE', imageScaleMode: 'FILL' }] })
+  expect(Buffer.from(graph.images.get(cat!.fills[1]!.imageHash!)!)).toEqual(photo)
+  expect(dog!.fills).toMatchObject([{ type: 'SOLID' }])
+  expect(graph.images.size).toBe(1)
+  expect(report).toHaveBeenCalledWith('design.template.picture_failed', 'gone', 404)
+})
+
 test('a template places without turning text into code, as the site\'s content policy requires', async () => {
   // script-src 'self' 'wasm-unsafe-eval' (infra/site.yaml) makes `new Function` and `eval` throw in the browser.
   const source = readFileSync('templates/bake-sale-flyer.jsx', 'utf8')

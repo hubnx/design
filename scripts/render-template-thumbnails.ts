@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { existsSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { templatePath, thumbnailUrl } from '../src/templates/paths.ts'
+import { pictureUrl, templatePath, thumbnailUrl } from '../src/templates/paths.ts'
 
-async function render(source: string) {
+async function render(source: string, pictures?: Record<string, string>) {
   // A cache hit shouldn't even start CanvasKit.
   const { renderTemplateThumbnail } = await import('../src/engine/node-thumbnails.ts')
-  return renderTemplateThumbnail(source)
+  return renderTemplateThumbnail(source, pictures)
 }
 
 function writeFileAtomically(target: string, data: Uint8Array | string) {
@@ -21,18 +21,22 @@ export async function renderThumbnails(root = process.cwd(), draw = render) {
   const hashes: Record<string, string> = {}
   const inputs = join(root, 'templates')
   const outputs = join(root, 'public/thumbnails')
+  const slots: Record<string, Record<string, string>> = JSON.parse(readFileSync(join(inputs, 'pictures.json'), 'utf8'))
   const keep = new Set<string>()
   let rendered = 0
   for (const file of globSync('**/*.jsx', { cwd: inputs })) {
     const { id } = templatePath(file)
     if (hashes[id]) throw new Error(`Duplicate template id: ${id}`)
     const source = readFileSync(join(inputs, file), 'utf8')
-    hashes[id] = createHash('sha256').update(source).digest('hex')
+    const pictures = slots[id] ?? {}
+    const hash = createHash('sha256').update(source).update(JSON.stringify(pictures))
+    for (const name of Object.values(pictures)) hash.update(readFileSync(join(root, 'public', pictureUrl(name))))
+    hashes[id] = hash.digest('hex')
     const target = join(root, 'public', thumbnailUrl(id))
     keep.add(target)
     if (cached[id] === hashes[id] && existsSync(target)) continue
     try {
-      const bytes = await draw(source)
+      const bytes = await draw(source, pictures)
       // An interrupted run must never leave old hashes pointing at new images.
       if (rendered === 0) rmSync(manifest, { force: true })
       writeFileAtomically(target, bytes)
