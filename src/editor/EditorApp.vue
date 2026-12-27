@@ -267,7 +267,7 @@ async function openTemplate(id: string) {
         <AccessibilityCheck v-model:visible="auditOpen" :disabled="!editable" />
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
-        <button type="button" class="button-quiet" aria-haspopup="dialog" @click="openFeedback(Feedback)">Feedback</button>
+        <button type="button" class="button-quiet on-site" aria-haspopup="dialog" @click="openFeedback(Feedback)">Feedback</button>
       </div>
     </div>
   </header>

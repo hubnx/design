@@ -44,6 +44,8 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .button-secondary { min-height: var(--height-control); padding: var(--space-0) var(--space-4); background: var(--surface-2); }
 .button-quiet { min-height: var(--height-compact); padding: var(--space-0) var(--space-2); }
 .toolbar-actions .button-quiet { min-height: var(--touch-min); padding-inline: var(--space-4); }
+/* The phone app asks no server for anything, so it has no report form. */
+[data-phone] .on-site { display: none; }
 .icon-button { width: var(--height-control); height: var(--height-control); padding: var(--space-0); }
 .icon-button.compact { width: var(--height-compact); height: var(--height-compact); }
 .button-secondary:enabled:hover, .button-quiet:enabled:hover, .icon-button:enabled:hover, .rail-tool:enabled:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
