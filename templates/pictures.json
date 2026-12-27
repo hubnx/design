@@ -1,0 +1,247 @@
+{
+  "banner/email-header": {
+    "Bookshop photo": "bookshop-shelves"
+  },
+  "banner/etsy-shop-banner": {
+    "Mug photo": "grey-mug",
+    "Vase photo": "peonies-in-vase"
+  },
+  "banner/event-banner": {
+    "Stage photo": "saxophone-in-hand"
+  },
+  "banner/facebook-cover": {
+    "Market photo": "tomatoes-and-onions"
+  },
+  "banner/linkedin-cover": {
+    "Studio backdrop": "notebook-desk"
+  },
+  "banner/sale-banner": {
+    "Product photo": "winter-hat-and-scarf"
+  },
+  "banner/twitch-banner": {
+    "Channel art photo": "city-lights-bokeh"
+  },
+  "banner/website-hero": {
+    "Bike photo": "bicycle-lamp"
+  },
+  "banner/youtube-channel-art": {
+    "Left workshop photo": "sanding-a-board",
+    "Right workshop photo": "measuring-timber"
+  },
+  "flyer/babysitting": {
+    "Sitter photo": "teddy-bear-in-field"
+  },
+  "flyer/bake-sale": {
+    "Picture": "chocolate-cookies"
+  },
+  "flyer/church-event": {
+    "Sanctuary photo": "lawn-chairs"
+  },
+  "flyer/class-or-workshop": {
+    "Studio photo": "hands-cutting-a-sheet"
+  },
+  "flyer/cleaning-service": {
+    "Kitchen photo": "sunlit-curtains"
+  },
+  "flyer/dog-walking-service": {
+    "Dog photo": "dog-on-a-walk"
+  },
+  "flyer/lawn-care": {
+    "Lawn photo": "mown-lawn-by-fence"
+  },
+  "flyer/lost-pet": {
+    "Pet photo": "dog-in-grass"
+  },
+  "flyer/open-house": {
+    "House photo": "cottage-door"
+  },
+  "flyer/pet-adoption-day": {
+    "Cat photo": "fluffy-cat",
+    "Dog photo": "puppy-looking-up"
+  },
+  "flyer/volunteers-wanted": {
+    "Creek photo": "creek-in-forest"
+  },
+  "flyer/yard-sale": {
+    "Picture": "folding-chairs"
+  },
+  "instagram-post/before-and-after": {
+    "After photo": "oak-chair",
+    "Before photo": "peeling-painted-door"
+  },
+  "instagram-post/giveaway": {
+    "Prize photo": "stoneware-setting"
+  },
+  "instagram-post/menu-special": {
+    "Dish photo": "pasta-bowl"
+  },
+  "instagram-post/new-product": {
+    "Coffee bag photo": "coffee-in-hands"
+  },
+  "instagram-post/opening-hours": {
+    "Shop photo": "bread-racks"
+  },
+  "instagram-post/were-hiring": {
+    "Team photo": "typewriter-desk"
+  },
+  "invitation/art-opening": {
+    "Artwork photo": "calm-blue-sea"
+  },
+  "invitation/baby-shower": {
+    "Baby photo": "ranunculus-on-barrel"
+  },
+  "invitation/baptism": {
+    "Baby photo": "white-blossom"
+  },
+  "invitation/birthday": {
+    "Party photo": "wood-fired-oven"
+  },
+  "invitation/book-launch": {
+    "Coast photo": "sea-cliffs-evening"
+  },
+  "invitation/bridal-shower": {
+    "Bride photo": "bridal-bouquet"
+  },
+  "invitation/class-reunion": {
+    "Class photo": "campus-path",
+    "Prom photo": "school-lockers",
+    "Team photo": "basketball-hoop"
+  },
+  "invitation/dinner-party": {
+    "Table photo": "supper-table"
+  },
+  "invitation/graduation": {
+    "Graduate portrait": "graduation-caps"
+  },
+  "invitation/holiday-party": {
+    "Holiday photo": "tea-lights"
+  },
+  "invitation/housewarming": {
+    "New home photo": "plant-corner"
+  },
+  "invitation/kids-party": {
+    "Birthday photo": "coloured-lights"
+  },
+  "invitation/pool-party": {
+    "Pool photo": "pool-diving-board"
+  },
+  "invitation/potluck": {
+    "Dish photo": "heirloom-tomatoes"
+  },
+  "invitation/quinceanera": {
+    "Sofía’s photo": "pink-roses"
+  },
+  "invitation/retirement": {
+    "Staff photo": "harbour-at-sunset"
+  },
+  "invitation/tea-party": {
+    "Garden photo": "teacup-and-rose"
+  },
+  "invitation/wedding": {
+    "Couple photo": "wedding-aisle-flowers"
+  },
+  "poster/art-show": {
+    "Artwork photo": "still-grey-sea"
+  },
+  "poster/charity-run": {
+    "Runner photo": "beach-runner"
+  },
+  "poster/concert": {
+    "Stage photo": "crowd-and-stage-lights"
+  },
+  "poster/conference": {
+    "Keynote photo": "white-structure"
+  },
+  "poster/farmers-market": {
+    "Produce photo": "market-vegetables"
+  },
+  "poster/job-fair": {
+    "Employer photo": "hands-on-pottery-wheel"
+  },
+  "poster/movie-night": {
+    "Screen photo": "crescent-moon-sea"
+  },
+  "poster/museum-exhibit": {
+    "Reflection photo": "red-lights-on-water",
+    "Sign photo": "neon-frames",
+    "Tube detail photo": "neon-tubes"
+  },
+  "poster/safety-notice": {
+    "Diagram": "woodshop-bench"
+  },
+  "poster/school-event": {
+    "Campus photo": "pumpkins"
+  },
+  "poster/science-fair": {
+    "Exhibition photo": "plants-in-flasks"
+  },
+  "poster/sports-tryouts": {
+    "Action photo": "floodlit-pitch"
+  },
+  "poster/theatre-play": {
+    "Cast photo": "dim-hallway"
+  },
+  "slide/case-study": {
+    "Bread counter photo": "bread-and-butter"
+  },
+  "slide/picture-and-caption": {
+    "Feature photo": "timber-gallery"
+  },
+  "slide/picture-grid": {
+    "Collection photo": "potter-at-wheel",
+    "Glaze photo": "pottery-on-shelves",
+    "Rim photo": "evening-waves"
+  },
+  "slide/title": {
+    "Garden photo": "garden-path-at-dusk"
+  },
+  "youtube-thumbnail/car-review": {
+    "Road test photo": "coast-highway"
+  },
+  "youtube-thumbnail/cooking-recipe": {
+    "Gnocchi photo": "tomato-gnocchi"
+  },
+  "youtube-thumbnail/diy-project": {
+    "Shoe rack photo": "plane-and-shavings"
+  },
+  "youtube-thumbnail/fitness-transformation": {
+    "Main photo": "grey-dumbbells",
+    "Second photo": "coloured-dumbbells"
+  },
+  "youtube-thumbnail/how-to": {
+    "Crispy dumplings photo": "fried-dumplings",
+    "Pan photo": "dumplings-griddle",
+    "Steam photo": "dumplings-steamer"
+  },
+  "youtube-thumbnail/podcast-episode": {
+    "Guest portrait": "retro-microphone"
+  },
+  "youtube-thumbnail/reaction": {
+    "Fan photo": "wide-eyed-cat"
+  },
+  "youtube-thumbnail/review": {
+    "Tracker photo": "made-bed-by-window"
+  },
+  "youtube-thumbnail/storytime": {
+    "Wedding photo": "ring-in-hands"
+  },
+  "youtube-thumbnail/top-10": {
+    "Café photo": "lisbon-tram-evening"
+  },
+  "youtube-thumbnail/travel-guide": {
+    "Riverside photo": "porto-river-sunset",
+    "Rooftops photo": "porto-houses"
+  },
+  "youtube-thumbnail/unboxing": {
+    "Camera photo": "packing-a-parcel"
+  },
+  "youtube-thumbnail/versus": {
+    "Digital shot": "lens-and-lake",
+    "Film shot": "film-negatives"
+  },
+  "youtube-thumbnail/vlog-day": {
+    "Evening walk": "kyoto-street-at-night",
+    "Morning market": "pickled-vegetables",
+    "Temple garden": "bamboo-grove"
+  }
+}

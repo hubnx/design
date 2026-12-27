@@ -16,9 +16,15 @@ follows. A template is a JSX text file in `templates/`, built on auto layout so 
   then second pictures, then the main picture (reviews of parts 9–13, 2026-12-20: 15 templates dropped a fact first).
 - **Fonts: OFL only, served from design.hubnx.com.** The set is below. No font from an outside server at run time.
 - **Templates and slide themes are ours, under CC0-1.0**: anyone may use, change and sell what they make from them, with no credit asked, as the terms page says (decided by design 12-21; a standard published text, not a custom one). Fonts stay OFL-1.1 and the code AGPL-3.0.
-- **Pictures: our own, or CC0, each credited on `/licenses/`.** Picture slots ship as a shape with a soft gradient,
-  which says "put your photo here" without a stock photo. Not Pexels or Unsplash: their licences forbid redistribution
-  as part of another service (plan › Not doing).
+- **Pictures: our own, or CC0, each credited on `/licenses/`.** A picture slot is a shape with a soft gradient, and
+  `templates/pictures.json` names the photo that goes over it when the template opens: the file is in `public/pictures/`
+  (a JPEG under 200 KB), its source and licence in `licenses/pictures.json`. The 93 photos come from Wikimedia Commons,
+  where every one was marked CC0 on 2026-12-22. Its "(Unsplash)" photos are from before 5 June 2017, when Unsplash gave
+  them under CC0. Newer ones, and Pexels, may not be redistributed as part of another service (plan › Not doing).
+  - The gradient alone must look finished: it stays when a photo doesn't load.
+  - No recognisable face, no brand, no readable sign.
+  - **The words say what the photo shows** (the dish, the place, the dog), and an invented person is never named as its
+    photographer.
 - **Words a real person would write**, in plain English, with a real-looking date, place and price, never lorem ipsum.
 - **Checked at every size before it ships**: one render per platform size from hubnx Photo's `platform-sizes.ts`
   in `hubnx/web-parts`, and no text may spill out of its frame (Gate 0's spill check).

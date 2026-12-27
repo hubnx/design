@@ -21,5 +21,8 @@ export function templatePath(file: string) {
 
 export const thumbnailUrl = (id: string) => `/thumbnails/${id}.webp`
 
+/** A photo that templates/pictures.json puts in a template; licenses/pictures.json credits it. */
+export const pictureUrl = (name: string) => `/pictures/${name}.jpg`
+
 /** What a link to a page shows when it is shared, drawn by scripts/render-site-pictures.ts. */
 export const sharePictureUrl = (path: string) => `/share/${path.slice(1, -1) || 'start'}.jpg`
