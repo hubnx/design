@@ -83,6 +83,21 @@ test.each([['saved as a file', (editor: Editor) => serializeDocument(editor, tru
   expect(await picturesIn(await write(editor))).toEqual([next])
 })
 
+test('Save as file refuses a second change while rewriting a shared design', async () => {
+  const { editor, graph, page } = createDesignEditor()
+  onTestFinished(() => editor.dispose())
+  const layer = graph.createNode('RECTANGLE', page.id, { fills: [stillFramePaint(editor.storeImage(picture(1)))] })
+  let writes = 0
+  const writing = withoutUnusedPictures(graph, async () => {
+    const file = exportFigFile(graph)
+    const hash = editor.storeImage(picture(++writes + 1))
+    editor.updateNodeWithUndo(layer.id, { fills: [stillFramePaint(hash)] }, 'Replace picture')
+    return { data: await file }
+  }, true)
+  await expect(writing).rejects.toThrow('design changed')
+  expect(writes).toBe(2)
+})
+
 // A picture no layer shows stands for one that only a record the engine can't read uses.
 test('every picture a file arrived with stays in it, and one added and removed since goes', async () => {
   const source = createDesignEditor()

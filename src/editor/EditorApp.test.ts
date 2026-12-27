@@ -109,6 +109,7 @@ vi.mock('../engine/index.ts', async () => ({
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
   useDocumentShortcuts: vi.fn(),
+  auditDesign: (...args: Parameters<typeof engine.auditDesign>) => engine.auditDesign(...args),
   CanvasRoot: 'canvas-root',
   CanvasSurface: 'canvas-surface',
 }))
@@ -190,16 +191,19 @@ test.each(['?template=flyer/bake-sale-flyer', '?doc=draft'])('file controls wait
   click(findAll(root, node => node.tag === 'button' && node.title === 'Text')[0]!)
   await nextTick()
   const addText = findAll(root, node => node.tag === 'button' && textContent(node).trim() === 'Add text')[0]!
+  const check = findAll(root, node => node['aria-label'] === 'Accessibility check')[0]!
   const initial = disabled()
   ready()
   await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 10_000 })
   expect(disabled()).toEqual([true, true, true, true])
   expect(initial).toEqual([true, true, true, true])
   expect(addText.disabled).toBe(true)
+  expect(check.disabled).toBe(true)
   expect(editor.setReadOnly.mock.lastCall).toEqual([true])
   pending.resolve(true)
   await vi.waitFor(() => expect(disabled()).toEqual([false, false, false, false]), { timeout: 10_000 })
   expect(addText.disabled).toBe(false)
+  expect(check.disabled).toBe(false)
   expect(editor.setReadOnly.mock.lastCall).toEqual([false])
 })
 
@@ -1512,4 +1516,16 @@ test.each([
   expect(reopened.graph.getNode(layer.id)).toMatchObject(formatting(after))
   editor.undoAction()
   expect(layer).toMatchObject(formatting(before))
+})
+
+test('canvas shortcuts stay off throughout the accessibility dialog', async () => {
+  const { button, root } = await mountWithText()
+  const active = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.active as () => boolean
+  expect(active()).toBe(true)
+  await click(button('Accessibility check'))
+  expect(active()).toBe(false)
+  const dialog = findAll(root, node => node.tag === 'dialog')[0]!
+  ;(dialog.onClose as () => void)()
+  await nextTick()
+  expect(active()).toBe(true)
 })

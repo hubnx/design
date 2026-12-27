@@ -1,5 +1,6 @@
 import { BOARD_TOOL_SHORTCUTS, sampleScenePixels, scenePixelColor, TOOL_SHORTCUTS, type Editor } from '@open-pencil/core'
 import { DEFAULT_FONT_FAMILY, HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import { populateAllFigPages } from '@open-pencil/core/io/formats/fig'
 import { createSceneGeometry, pressesTinyLayer, rotationHandleLayout, selectionBounds, selectionHandleRect, transformZoneAt } from '@open-pencil/core/geometry'
 import { collectNodeFontFaces, fontManager, nearestFamilyFace, runsAfterTyping, shownTextStyle, type FamilyFace } from '@open-pencil/core/text'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
@@ -18,6 +19,7 @@ import Matrix from '@open-pencil/scene-graph/matrix'
 import { paintShows, stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { EDITOR_COMMAND_METADATA, editorCommandShortcuts, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { watch } from 'vue'
+import { altTextData, restoreInstanceAltText, updateFollowingDescriptions } from './alt-text.ts'
 import { pictureCovers } from './picture-cover.ts'
 
 export { localFonts } from './user-fonts.ts'
@@ -235,7 +237,7 @@ const paintedApart = ({ text, styleRuns }: SceneNode) =>
 
 // Fills paint first to last: only those from the topmost covering one up can be seen, and none of the layer's where the
 // parts of a drawing, or all the characters of a text, carry their own.
-function seenFills(graph: SceneGraph, node: SceneNode, fills = node.fills) {
+export function seenFills(graph: SceneGraph, node: SceneNode, fills = node.fills) {
   if (node.vectorNetwork?.regions.some(region => region.fills || region.fillStyleId)) return []
   if (fills === node.fills && paintedApart(node)) return []
   const shown = fills.filter(paintShows)
@@ -479,7 +481,15 @@ export function easySelection(editor: Editor, id: string) {
     if (!node || !current()) return
     endTyping()
     const changes = manualChanges(node, change(node), followed)
-    editor.runTextEditStep(() => editor.updateNodeWithUndo(id, changes, label))
+    const component = changes.pluginData && graph.closest(node.id, layer => layer.type === 'COMPONENT')
+    if (component) {
+      populateAllFigPages(graph)
+      restoreInstanceAltText(graph)
+    }
+    editor.runTextEditStep(() => editor.recordEdit({ label, selection: 'keep' }, () => {
+      if (component && changes.fills) updateFollowingDescriptions(graph, node, component, { replacement: changes.fills })
+      editor.updateNodeWithUndo(id, changes, label)
+    }))
   }
 
   // Each stretch of characters keeps its weight and slant, as near as the new family has them.
@@ -539,7 +549,9 @@ export function easySelection(editor: Editor, id: string) {
         ...stillFramePaint(imageHash), opacity: picture.opacity, blendMode: picture.blendMode,
       }
       const index = fills.indexOf(picture)
-      commit(`Replace picture ${file.name}`, () => ({ fills: fills.with(index, paint) }), field => field.startsWith(`fills/${index}/`))
+      commit(`Replace picture ${file.name}`, node => ({
+        fills: fills.with(index, paint), pluginData: altTextData(graph, node, {}),
+      }), field => field.startsWith(`fills/${index}/`))
     },
   }
 }

@@ -3,6 +3,7 @@ import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { importSizeError } from '../open-formats.ts'
+import { restoreInstanceAltText } from './alt-text.ts'
 import { keepArrivedPictures, withoutUnusedPictures } from './prune-images.ts'
 
 type DocumentSource = { graph: Editor['graph']; state: Pick<Editor['state'], 'documentName'> }
@@ -158,6 +159,7 @@ export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuff
   }
   try {
     if (!graph.getPages().length) throw new UnreadableFileError('This file has no pages.')
+    restoreInstanceAltText(graph)
     keepArrivedPictures(graph, view)
     if (options.wanted?.() === false) return false
     endEdits(editor)
