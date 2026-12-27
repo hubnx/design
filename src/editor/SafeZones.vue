@@ -28,6 +28,16 @@ function toggle() {
   button.value?.focus()
 }
 
+function keepPanelFocus() {
+  // The stage blurs the radio on pointer down. A click on plain text leaves Escape with the canvas.
+  if (document.activeElement === document.body) button.value?.focus()
+}
+
+function leaveControls(event: FocusEvent) {
+  // On a short canvas the panel can reach all the way up to the keyboard hint.
+  if ((event.relatedTarget as Element | null)?.tagName === 'CANVAS') open.value = false
+}
+
 const shape = computed(() => {
   void editor.state.sceneVersion
   return selected.value ? safeZoneShape(editor, selected.value) : null
@@ -57,7 +67,7 @@ const overlay = computed(() => {
   <template v-if="choices.length">
     <!-- The engine checks for an overlay in capture, before Escape reaches the panel. -->
     <div ref="controls" class="safe-zones" :data-island-overlay="open ? '' : undefined"
-      @mouseup.stop @touchend.stop @keydown.esc.stop="open && toggle()">
+      @mouseup.stop @touchend.stop @focusout="leaveControls" @keydown.esc.stop="open && toggle()">
       <button ref="button" type="button" class="button-secondary" :class="{ selected: current }" aria-label="Safe zones"
         :aria-expanded="open" aria-controls="safe-zones-panel" @click="toggle">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
@@ -65,7 +75,7 @@ const overlay = computed(() => {
         </svg>
         <span>Safe zones</span>
       </button>
-      <div v-if="open" id="safe-zones-panel" role="group" aria-labelledby="safe-zones-heading">
+      <div v-if="open" id="safe-zones-panel" role="group" aria-labelledby="safe-zones-heading" @click="keepPanelFocus">
         <h2 id="safe-zones-heading">Show what each app covers</h2>
         <label><input type="radio" name="safe-zone" :checked="!selected" @change="selected = null"> Off</label>
         <template v-for="choice in choices" :key="choice.id">
@@ -97,8 +107,6 @@ const overlay = computed(() => {
 </template>
 
 <style>
-/* The overlay and button are positioned inside the canvas stage. */
-.canvas-stage { position: relative; }
 .safe-zone-overlay {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
 }

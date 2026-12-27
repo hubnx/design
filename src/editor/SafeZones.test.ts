@@ -2,6 +2,7 @@
 import { nextTick, reactive } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
+import { leaveField } from './focus.ts'
 import SafeZones from './SafeZones.vue'
 
 const engine = vi.hoisted(() => ({ useEditor: vi.fn(), safeZoneChoices: vi.fn(), safeZoneShape: vi.fn() }))
@@ -42,7 +43,12 @@ function mount(choices = [post, profile]) {
     click(button())
     await nextTick()
   }
-  return { root, state, button, panel, overlay, radios, controls, status, choose, open }
+  async function focusOut(relatedTarget: { tagName: string } | null) {
+    const leave = controls().onFocusout
+    if (typeof leave === 'function') leave({ relatedTarget })
+    await nextTick()
+  }
+  return { root, state, button, panel, overlay, radios, controls, status, choose, open, focusOut }
 }
 
 test('no matching sizes render nothing, even after a resize back from a matching design', async () => {
@@ -164,6 +170,48 @@ test('mouse and touch releases stop at the controls before the stage can act on 
     if (!event.cancelBubble) parent(event)
   }
   expect(parent).not.toHaveBeenCalled()
+})
+
+test('tabbing to the canvas clears the panel from the keyboard hint and keeps the shading', async () => {
+  const { open, choose, focusOut, panel, overlay, button } = mount()
+  await open()
+  await choose(1)
+  expect(panel()).toBeDefined()
+  button().focus = vi.fn()
+  await focusOut({ tagName: 'CANVAS' })
+  expect(button()['aria-expanded']).toBe(false)
+  expect(panel()).toBeUndefined()
+  expect(overlay()).toBeDefined()
+  expect(button().focus).not.toHaveBeenCalled()
+})
+
+test.each(['source', 'hint'])('Escape after clicking the %s stays in Safe zones and closes the panel', async part => {
+  const { open, choose, button, controls, panel, radios, overlay, focusOut } = mount()
+  await open()
+  await choose(1)
+  const group = panel()!
+  const text = findAll(group, node => part === 'source' ? node.id === 'safe-zone-source' : node.class === 'safe-zone-hint')[0]
+  expect(text).toBeDefined()
+
+  const radio = radios()[1]!
+  const page = { activeElement: radio, body: { children: [] } }
+  vi.stubGlobal('document', page)
+  radio.matches = () => true
+  radio.blur = () => { page.activeElement = page.body }
+  button().focus = () => { page.activeElement = button() }
+  // The stage leaves the radio in pointerdown capture, before the click bubbles up from the paragraph.
+  leaveField()
+  expect(page.activeElement).toBe(page.body)
+  await focusOut(null)
+  expect(panel()).toBe(group)
+  if (typeof group.onClick === 'function') group.onClick({ target: text })
+  expect(page.activeElement).toBe(button())
+  expect(controls()['data-island-overlay']).toBe('')
+  const keydown = controls().onKeydown as (event: object) => void
+  keydown({ key: 'Escape', stopPropagation: vi.fn() })
+  await nextTick()
+  expect(panel()).toBeUndefined()
+  expect(overlay()).toBeDefined()
 })
 
 test('Escape closes the panel, restores focus and leaves the overlay on', async () => {

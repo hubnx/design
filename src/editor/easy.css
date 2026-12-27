@@ -62,10 +62,12 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 #left-panel { grid-area: left; display: flex; min-height: var(--space-0); background: var(--surface); }
 #right-panel { grid-area: right; }
 #canvas { grid-area: canvas; min-width: var(--space-0); min-height: var(--space-0); overflow: hidden; }
-.canvas-stage { position: relative; width: 100%; height: 100%; }
+/* Keep controls above the artwork but below the toolbar's Find and replace dialog. */
+.canvas-stage { position: relative; isolation: isolate; width: 100%; height: 100%; }
 /* What the keys do on the canvas: read aloud with it, and shown while the keyboard is there. */
 .canvas-keys { display: none; position: absolute; inset: auto var(--space-0) var(--space-3); width: fit-content; max-width: calc(100% - 2 * var(--space-4)); box-sizing: border-box; margin: var(--space-0) auto; padding: var(--space-1) var(--space-3); border: var(--stroke-width) solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: var(--text-caption); pointer-events: none; }
 .canvas-stage:has(canvas:focus-visible) .canvas-keys { display: block; }
+.safe-zones ~ .canvas-keys { top: var(--space-3); bottom: auto; }
 .canvas-stage canvas:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 
 /* Easy rail, left dock and selection bar (§4–§6) */
