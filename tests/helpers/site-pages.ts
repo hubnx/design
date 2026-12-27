@@ -5,9 +5,10 @@ import { createServer } from 'vite'
 import config from '../../vite.config.ts'
 
 // Use the DOM parser already shipped with the engine in Node.
+const engine = createRequire(createRequire(import.meta.url).resolve('@open-pencil/core'))
+export const { DOMParser, XMLSerializer, Node } = engine('@xmldom/xmldom')
+
 export function parsePage(html: string): Document {
-  const engine = createRequire(createRequire(import.meta.url).resolve('@open-pencil/core'))
-  const { DOMParser } = engine('@xmldom/xmldom')
   return new DOMParser().parseFromString(html, 'text/html')
 }
 

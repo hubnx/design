@@ -32,6 +32,33 @@ test('every footer loads the popup handler once and About also invites a reply i
   expect(register).toHaveBeenCalledExactlyOnceWith(Feedback)
 })
 
+// The Node DOM parses the markup but lacks innerHTML, selectors and events.
+// Give the nodes the shared form actually renders those browser operations.
+function enableForm(holder: HTMLElement) {
+  Object.defineProperty(holder, 'innerHTML', { set(html: string) {
+    const form = parsePage(html).documentElement
+    holder.appendChild(holder.ownerDocument.importNode(form, true))
+    for (const element of [holder, ...holder.getElementsByTagName('*')]) {
+      const events = new EventTarget()
+      Object.assign(element, {
+        addEventListener: events.addEventListener.bind(events),
+        dispatchEvent: events.dispatchEvent.bind(events),
+        querySelector(selector: string) {
+          return Array.from(element.getElementsByTagName('*')).find(node =>
+            selector === node.localName ||
+            selector === `${node.localName}[type="${node.getAttribute('type')}"]` ||
+            selector === `[data-part="${node.getAttribute('data-part')}"]`) ?? null
+        },
+        querySelectorAll(selector: string) {
+          expect(selector).toBe('textarea, input, .segmented')
+          return Array.from(element.getElementsByTagName('*')).filter(node =>
+            ['textarea', 'input'].includes(node.localName) || node.getAttribute('class') === 'segmented')
+        },
+      })
+    }
+  } })
+}
+
 test('the page sends one text-only report to Hub Nexus and thanks the sender on success', async () => {
   const page = parsePage(pages.feedback)
   const holder = page.getElementById('feedback')!
@@ -39,18 +66,7 @@ test('the page sends one text-only report to Hub Nexus and thanks the sender on 
   thanks.hidden = thanks.hasAttribute('hidden')
   thanks.focus = vi.fn()
   expect(thanks.hidden).toBe(true)
-  // The Node DOM has no interactive fields. Send a submit event through the real form listener.
-  const form = new EventTarget()
-  const message = Object.assign(new EventTarget(), { value: 'Please add more poster sizes.' })
-  Object.assign(holder, {
-    querySelector: (selector: string) => selector === 'form' ? form : null,
-    querySelectorAll: () => [message],
-  })
-  const fields = new Map<string, object>([
-    ['textarea', message], ['input[type="email"]', Object.assign(new EventTarget(), { value: '' })],
-    ['button[type="submit"]', {}], ['[data-part="status"]', {}],
-  ])
-  Object.assign(form, { querySelector: (selector: string) => fields.get(selector) })
+  enableForm(holder)
   const post = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }))
   onTestFinished(() => { vi.unstubAllGlobals() })
   vi.stubGlobal('document', page)
@@ -61,13 +77,30 @@ test('the page sends one text-only report to Hub Nexus and thanks the sender on 
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('fetch', post)
   await import('./feedback-page.ts')
-  expect(holder.innerHTML).toContain('id="feedback-message"')
+  expect(holder.getElementsByTagName('form')).toHaveLength(1)
+  const form = holder.getElementsByTagName('form')[0]!
+  const message = form.getElementsByTagName('textarea')[0]!
+  const email = form.getElementsByTagName('input')[0]!
+  const send = Array.from(form.getElementsByTagName('button')).find(button => button.textContent === 'Send')!
+  expect(message.getAttribute('id')).toBe('feedback-message')
+  expect(email.getAttribute('type')).toBe('email')
+  expect(send.getAttribute('type')).toBe('submit')
+  for (const control of [message, email, send]) {
+    expect(control.hasAttribute('disabled')).toBe(false)
+    expect(control.hasAttribute('hidden')).toBe(false)
+  }
+  message.value = 'Please add more poster sizes.'
+  email.value = 'reply@example.org'
   expect(form.dispatchEvent(new Event('submit', { cancelable: true }))).toBe(false)
+  expect(send.disabled).toBe(true)
+  expect(message.inert && email.inert).toBe(true)
   await vi.waitFor(() => expect(thanks.hidden).toBe(false), { timeout: 10_000 })
+  expect(send.disabled).toBe(false)
+  expect(holder.hidden).toBe(true)
   expect(thanks.textContent).toBe('Thanks. We read every message.')
   expect(thanks.focus).toHaveBeenCalledOnce()
   expect(post).toHaveBeenCalledExactlyOnceWith('https://www.hubnx.com/api/feedback', expect.objectContaining({ method: 'POST' }))
   const report = JSON.parse(post.mock.calls[0]![1]!.body as string)
-  expect(report).toMatchObject({ app: { name: 'design' }, subject: 'Problem: hubnx Design', message: message.value })
+  expect(report).toMatchObject({ app: { name: 'design' }, subject: 'Problem: hubnx Design', message: message.value, email: email.value })
   expect(report).not.toHaveProperty('screenshot')
 })

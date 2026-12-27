@@ -6,6 +6,7 @@ import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engi
 import { combineAsVariants } from '../engine/designer.ts'
 import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
+import { feedbackOpen } from '../pages/feedback.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import { focusSettings, leaveField, switchFocus } from './focus.ts'
@@ -30,8 +31,7 @@ const recordNudge = (event: Event) => { if (!/^(Arrow|Shift)/.test((event as Key
 for (const press of presses) window.addEventListener(press, recordNudge, true)
 onUnmounted(() => { for (const press of presses) window.removeEventListener(press, recordNudge, true) })
 
-// The shared feedback dialog lives outside Vue, but the editor listens on window.
-const dialogOpen = () => props.dialogOpen || globalThis.document?.querySelector?.('.feedback-popup[open]')
+const dialogOpen = () => props.dialogOpen || feedbackOpen()
 
 useEditorKeyboard({
   active: () => !dialogOpen() && !!editor.textEditor,
@@ -123,8 +123,9 @@ onUnmounted(() => { for (const stop of stops) stop() })
 
 <template>
   <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField">
-    <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
-      <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
+    <CanvasRoot v-slot="surface" @ready.once="emit('ready')" @failed="emit('failed', $event)">
+      <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys"
+        style="width: 100%; height: 100%; display: block" @beforecapture="surface.renderNow()" />
     </CanvasRoot>
     <p id="canvas-keys" class="canvas-keys">Enter opens or edits a layer. Tab goes to the next. F6 goes to its settings. Esc lets go.</p>
   </div>

@@ -89,8 +89,12 @@ const appearanceUrl = '/' + appearanceFile
 
 export default defineConfig({
   appType: 'mpa',
-  // The pinned package exports feedback-link, but only imports its sibling dialog internally.
-  resolve: { alias: { '@hubnx/web-parts/feedback-dialog': page('./node_modules/@hubnx/web-parts/feedback-dialog.ts') } },
+  resolve: { alias: {
+    // The pinned package exports feedback-link, but only imports its sibling dialog internally.
+    '@hubnx/web-parts/feedback-dialog': page('./node_modules/@hubnx/web-parts/feedback-dialog.ts'),
+    // Supply the one operation the shared dialog loads from its optional peer.
+    'modern-screenshot': page('./src/pages/feedback-picture.ts'),
+  } },
   // The engine's background workers are bundles of their own, under the same policy.
   worker: { plugins: () => [textToCodePlugin()] },
   plugins: [

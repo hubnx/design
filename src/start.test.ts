@@ -38,11 +38,13 @@ const assign = vi.fn<(url: string) => void>()
 const stop = vi.fn()
 const stub = createStubIndexedDB()
 const files = createPendingFileStore(stub.idb)
+let feedbackOpen = false
 vi.stubGlobal('indexedDB', stub.idb)
 vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign }, stop }))
 
 vi.stubGlobal('document', {
   querySelector(selector: string) {
+    if (selector === '.feedback-popup[open]') return feedbackOpen ? {} : null
     if (selector === 'main.start form') return form
     if (selector === 'main.start .drop-zone') return dropZone
     if (selector === 'main.start .open-section') return { after: main.append }
@@ -79,6 +81,8 @@ const comeBack = () => fire('pageshow', { persisted: true })
 const leaves = (times = 1) => vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(times), { timeout: 10_000 })
 
 afterEach(async () => {
+  feedbackOpen = false
+  delete dropZone.dataset.dragOver
   comeBack()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -130,6 +134,41 @@ test.each([
   expect(file?.name).toBe('Mark.SVG')
   expect(await file?.text()).toBe('<svg/>')
   expect(await files.take(key)).toBeNull()
+})
+
+test.each(['drop', 'paste'])('an image %s cannot take a feedback draft to the editor', async way => {
+  const image = holding(new File(['1'], 'image.png', { type: 'image/png' }))
+  const bring = () => fire(way, way === 'drop' ? { dataTransfer: image } : { clipboardData: image })
+  feedbackOpen = true
+  const event = bring()
+  expect(status.textContent).toBe('')
+  expect(await stored()).toEqual([])
+  expect(assign).not.toHaveBeenCalled()
+  // Prevent the browser opening a dropped file, but leave pasted text to the message field.
+  expect(event.defaultPrevented).toBe(way === 'drop')
+  feedbackOpen = false
+  bring()
+  expect(status.textContent).toBe('Opening…')
+  await leaves()
+})
+
+test('dragging a file over feedback offers no drop behind the dialog', () => {
+  const dataTransfer = holding(new File(['1'], 'image.png'))
+  fire('dragover', { dataTransfer })
+  expect(dropZone.dataset.dragOver).toBe('true')
+  feedbackOpen = true
+  expect(fire('dragover', { dataTransfer }).defaultPrevented).toBe(true)
+  expect(dataTransfer.dropEffect).toBe('none')
+  expect(dropZone.dataset.dragOver).toBeUndefined()
+})
+
+test('a file still being stored when feedback opens cannot navigate away with the draft', async () => {
+  fire('drop', { dataTransfer: holding(new File(['1'], 'image.png')) })
+  expect(status.textContent).toBe('Opening…')
+  feedbackOpen = true
+  await vi.waitFor(() => expect(!status.textContent || assign.mock.calls.length > 0).toBe(true), { timeout: 10_000 })
+  expect(assign).not.toHaveBeenCalled()
+  await vi.waitFor(async () => expect(await stored()).toEqual([]), { timeout: 10_000 })
 })
 
 test('Open lists what the editor can open, and the zone lights up only under a file', () => {

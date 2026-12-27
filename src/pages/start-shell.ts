@@ -3,6 +3,7 @@ import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT }
 import { createPendingFileStore } from '../pending-file.ts'
 import { isPixelSize } from '../size.ts'
 import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
+import { feedbackOpen } from './feedback.ts'
 import './shell.css'
 
 function createCard(href: string, title: string, detail: string) {
@@ -89,6 +90,8 @@ async function openInEditor(file: File | undefined) {
   setComing(key)
   try {
     await pendingFiles.put(key, file)
+    // Feedback may have opened while the file was being stored.
+    if (coming === key && feedbackOpen()) setComing('')
     if (coming === key) {
       window.location.assign(`/editor/?import=${key}`)
       // Still here by then: the person stopped it, or it takes long enough that the browser says so itself.
@@ -117,6 +120,11 @@ const holdsFiles = ({ dataTransfer }: DragEvent) => dataTransfer?.types.includes
 window.addEventListener('dragover', event => {
   if (!holdsFiles(event)) return
   event.preventDefault()
+  if (feedbackOpen()) {
+    delete dropZone.dataset.dragOver
+    event.dataTransfer!.dropEffect = 'none'
+    return
+  }
   event.dataTransfer!.dropEffect = 'copy'
   dropZone.dataset.dragOver = 'true'
 })
@@ -125,12 +133,13 @@ window.addEventListener('drop', event => {
   delete dropZone.dataset.dragOver
   if (!holdsFiles(event)) return
   event.preventDefault()
+  if (feedbackOpen()) return
   void openInEditor(event.dataTransfer!.files[0])
 })
 window.addEventListener('paste', event => {
   const file = event.clipboardData?.files[0]
   // Spreadsheet cells carry a picture of themselves too. In a size field, their text is what's wanted.
-  if (!file || (event.target as Partial<Element>).tagName === 'INPUT') return
+  if (!file || feedbackOpen() || (event.target as Partial<Element>).tagName === 'INPUT') return
   event.preventDefault()
   void openInEditor(file)
 })
