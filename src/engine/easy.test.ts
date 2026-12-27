@@ -495,6 +495,19 @@ test('Uploads adds a picture whole in the middle of the view, as one step', asyn
   expect(graph.getNode(added.id)).toBeUndefined()
 })
 
+test('Uploads accepts an iPhone photo turned to JPEG (.heic) and a camera photo (image.jpg)', async () => {
+  const jpeg = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xdb, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 1, 0x2c, 1, 0x90, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 0xff, 0xd9,
+  ])
+  for (const [name, expected] of [['IMG_1234.HEIC', 'IMG_1234'], ['image.jpg', 'image']] as const) {
+    const { editor } = fixture()
+    editor.setViewportSize(800, 600)
+    pictureSized(400, 300)
+    await addPicture(editor, new File([jpeg], name, { type: 'image/jpeg' }))
+    expect(editor.getSelectedNode()).toMatchObject({ type: 'RECTANGLE', name: expected })
+  }
+})
+
 test('a picture added over a design goes on top of it, outside its layout', async () => {
   const { editor, graph, page } = createDesignEditor()
   onTestFinished(() => editor.dispose())

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { savedAnnouncement } from '../download/hand-over.ts'
 import { OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { isSaveShortcut } from '../editor/focus.ts'
+import { here } from '../place.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
@@ -48,7 +50,7 @@ function saveNow() {
 
 async function saveAsFile(id?: number) {
   if (await (id === undefined ? props.storage.saveAsFile() : props.storage.retryExport(id))) {
-    emit('announce', window.showSaveFilePicker ? 'File saved.' : 'Download started.')
+    emit('announce', savedAnnouncement(typeof window !== 'undefined' && Boolean(window.showSaveFilePicker)))
   }
 }
 
@@ -80,7 +82,7 @@ onUnmounted(() => {
     <span v-if="storage.state.phase === 'loading'" class="save-status" role="status">Opening…</span>
     <span v-else-if="saveLabels[storage.state.status]" class="save-status" :class="{ saved: storage.state.status === 'saved' }">
       <svg v-if="storage.state.status === 'saved'" class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
-      <span>{{ storage.state.status === 'saved' ? 'Saved in this browser' : saveLabels[storage.state.status] }}</span>
+      <span>{{ storage.state.status === 'saved' ? `Saved ${here}` : saveLabels[storage.state.status] }}</span>
     </span>
     <span v-for="alert in alerts" :key="alert.key" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>

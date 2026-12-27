@@ -1947,3 +1947,60 @@ test('canvas shortcuts stay off throughout the accessibility dialog', async () =
   await nextTick()
   expect(active()).toBe(true)
 })
+
+test('phone-back closes an open panel on a phone layout, leaves open dialogs to the shell, and saves before going back', async () => {
+  resetFixture()
+  const { idb } = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', idb)
+  const doc = Object.assign(new EventTarget(), { querySelectorAll: () => [] })
+  vi.stubGlobal('document', doc)
+  let url = '/editor/?job=flyer'
+  const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+    innerWidth: 390, innerHeight: 844,
+    location: { search: '?job=flyer', pathname: '/editor/' }, history,
+  }))
+  const { app, ready, root } = mountComponent(EditorApp)
+  onTestFinished(() => {
+    app.unmount()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  ready()
+  await nextTick()
+
+  // Open the Text panel on phone layout.
+  const textButton = findAll(root, node => node.tag === 'button' && node.title === 'Text')[0]!
+  click(textButton)
+  await nextTick()
+  expect(findAll(root, node => node.id === 'easy-text-panel')).toHaveLength(1)
+
+  // With the Download dialog open over the panel, phone-back lets the shell close the dialog first.
+  const downloadButton = findAll(root, node => node.tag === 'button' && textContent(node) === 'Download')[0]!
+  click(downloadButton)
+  await nextTick()
+  expect(findAll(root, isDownloadDialog)).toHaveLength(1)
+  const overDialog = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(overDialog)
+  expect(overDialog.defaultPrevented).toBe(false)
+  expect(findAll(root, node => node.id === 'easy-text-panel')).toHaveLength(1)
+
+  // Close the dialog, then phone-back closes the open phone panel and prevents going back.
+  ;(findAll(root, isDownloadDialog)[0]!.onClose as () => void)()
+  await nextTick()
+  const closePanelEvent = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(closePanelEvent)
+  await nextTick()
+  expect(closePanelEvent.defaultPrevented).toBe(true)
+  expect(findAll(root, node => node.id === 'easy-text-panel')).toHaveLength(0)
+
+  // With no panel open, phone-back starts storage.saveNow() and lets the shell go back.
+  editor.state.sceneVersion++
+  await nextTick()
+  serializeDocument.mockClear()
+  const leaveEvent = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(leaveEvent)
+  expect(leaveEvent.defaultPrevented).toBe(false)
+  await vi.waitFor(() => expect(serializeDocument).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  await vi.waitFor(() => expect(url).toMatch(/\?doc=/), { timeout: 10_000 })
+})

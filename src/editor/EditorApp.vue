@@ -5,6 +5,7 @@ import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../eng
 import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import type { UiSizeChoice } from '../styles/appearance.ts'
+import { thisPlace } from '../place.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
 import ClearingNotice from '../storage/ClearingNotice.vue'
@@ -167,8 +168,30 @@ async function showPage(id: string) {
 
 const cannotAdd = ref('')
 
+function hasOpenOverlay() {
+  if (downloadOpen.value || fontsOpen.value || auditOpen.value) return true
+  const doc = globalThis.document
+  if (!doc || typeof doc.querySelectorAll !== 'function') return false
+  return [...doc.querySelectorAll('dialog, [popover]')].some(el =>
+    (el as HTMLDialogElement).open || (typeof (el as HTMLElement).hidePopover === 'function' && el.matches?.(':popover-open')))
+}
+
+function onPhoneBack(event: Event) {
+  if (hasOpenOverlay()) return
+  if (view.band === 'phone' && easyControls.value?.closeOpenPanel()) {
+    event.preventDefault()
+    return
+  }
+  void storage.saveNow()
+}
+
+const phoneBackDoc = globalThis.document
+const listenPhoneBack = typeof phoneBackDoc?.addEventListener === 'function'
+if (listenPhoneBack) phoneBackDoc.addEventListener('phone-back', onPhoneBack)
+
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
+  () => { if (listenPhoneBack) phoneBackDoc.removeEventListener('phone-back', onPhoneBack) },
   showHistoryPages(editor, action => {
     const error = spacing.commitAll('hidden')
     if (error) historyError.value = { action, ...liveMessage(error) }
@@ -235,7 +258,7 @@ async function openImported(key: string) {
     console.error('design.import.read_failed', error)
     // The file may still be there, so its address stays too.
     failure.value = {
-      message: 'This browser’s storage couldn’t be read, so the file didn’t open. Try again, or choose it with Open.',
+      message: `${thisPlace}’s storage couldn’t be read, so the file didn’t open. Try again, or choose it with Open.`,
       retry: () => openImported(key),
     }
     return

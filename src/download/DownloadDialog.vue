@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { phone } from '@hubnx/phone'
 import { computed, nextTick, onMounted, reactive, ref, toRefs, useTemplateRef, watch } from 'vue'
 import { supportsTransparentBackground } from '../engine/export.ts'
 import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor, waitForFonts } from '../engine/index.ts'
 import { copyExport } from './copy-export.ts'
 import {
-  buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, sizeLimits, triggerBrowserDownload,
+  buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, sizeLimits,
 } from './download.ts'
+import { handOver, shareFile } from './hand-over.ts'
 
 const props = defineProps<{ commitDrafts?: () => string | undefined }>()
 defineEmits<{ close: [result: string] }>()
@@ -30,14 +32,17 @@ function finishPath() {
 }
 const unfinished = props.commitDrafts?.() ?? finishPath()
 const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(editor.state.selectedIds.size)))
-const task = ref<'copy' | 'download' | null>(null)
+const platform = phone
+const primaryLabel = platform === 'android' ? 'Save' : platform === 'ios' ? 'Save or share' : 'Download'
+const task = ref<'copy' | 'download' | 'share' | null>(null)
+const lastAction = ref<'copy' | 'download' | 'share'>('download')
 const disabled = computed(() => !!task.value || !!unfinished)
 const error = ref(unfinished)
 const warnings = ref<string[]>([])
 const copied = ref(false)
 const working = ref(false)
 const slow = ref(false)
-const downloadProgress = computed(() => working.value && task.value === 'download' ? 'Downloading… 0 of 1' : '')
+const downloadProgress = computed(() => working.value && task.value === 'download' ? (platform ? 'Saving… 0 of 1' : 'Downloading… 0 of 1') : '')
 const copyLabel = computed(() => {
   if (scope.value !== 'selection' || !editor.state.selectedIds.size) return
   if (prefs.value.format === 'png') return 'Copy as PNG'
@@ -74,7 +79,7 @@ function dismiss() {
   task.value = null
 }
 
-async function run(action: 'download' | 'copy') {
+async function run(action: 'download' | 'share' | 'copy') {
   if (disabled.value || !dialog.value?.open) return
   const graph = editor.graph
   const { format, quality, limit } = prefs.value
@@ -84,6 +89,7 @@ async function run(action: 'download' | 'copy') {
     maxBytes: hasQuality.value && limit ? limit : undefined,
   }
   task.value = action
+  lastAction.value = action
   clearResult()
   cancel.value?.focus()
   try {
@@ -97,10 +103,13 @@ async function run(action: 'download' | 'copy') {
     }
     const result = await exportDesign(editor, options)
     if (!dialog.value?.open || editor.graph !== graph) return
-    triggerBrowserDownload(result.data, result.mimeType, fileName)
+    const announced = action === 'share'
+      ? (await shareFile(result.data, result.mimeType, fileName) ? '' : null)
+      : await handOver(result.data, result.mimeType, fileName)
+    if (!dialog.value?.open || editor.graph !== graph || announced === null) return
     saveDownloadPrefs({ format, quality, limit })
     warnings.value = result.warnings
-    if (!warnings.value.length) dialog.value.close('Download started.')
+    if (!warnings.value.length) dialog.value.close(announced)
   } catch (cause) {
     if (!dialog.value?.open || editor.graph !== graph) return
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -119,7 +128,7 @@ async function run(action: 'download' | 'copy') {
     @cancel.prevent="dismiss" @close="$emit('close', dialog!.returnValue)">
     <div class="heading">
       <h2 id="download-title">Download</h2>
-      <button ref="cancel" type="button" @click="dismiss">{{ task === 'download' ? 'Cancel' : 'Close' }}</button>
+      <button ref="cancel" type="button" @click="dismiss">{{ task === 'download' || task === 'share' ? 'Cancel' : 'Close' }}</button>
     </div>
     <form @submit.prevent="run('download')" @input="clearResult">
       <fieldset :disabled="disabled">
@@ -177,16 +186,20 @@ async function run(action: 'download' | 'copy') {
             </svg>
             {{ error }}
           </div>
-          <template v-if="warnings.length">{{ copied || error ? 'Export warnings' : 'Downloaded with changes' }}
+          <template v-if="warnings.length">{{ copied || error ? 'Export warnings' : lastAction === 'share' ? 'Shared with changes' : platform ? 'Saved with changes' : 'Downloaded with changes' }}
             <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
           </template>
         </div>
         <progress v-if="slow" :aria-label="task === 'copy' ? 'Copying selection' : 'Preparing the file'" />
         <button v-if="copyLabel" ref="copyButton" class="button-secondary" type="button" :disabled="disabled"
           aria-live="polite" @click="run('copy')">{{ working && task === 'copy' ? 'Copying…' : copyLabel }}</button>
-        <button class="download" :disabled="disabled" :aria-description="unfinished">
-          {{ downloadProgress || 'Download' }}
-        </button>
+        <div class="actions">
+          <button class="download" :disabled="disabled" :aria-description="unfinished">
+            {{ downloadProgress || primaryLabel }}
+          </button>
+          <button v-if="platform === 'android'" type="button" class="button-secondary" :disabled="disabled"
+            @click="run('share')">{{ working && task === 'share' ? 'Sharing…' : 'Share' }}</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -209,6 +222,8 @@ select, .heading button, .choices { color: inherit; font: inherit; border: 0; ba
 select, button { padding: 0 var(--space-4); }
 .results { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
 .results button { width: 100%; min-height: var(--height-footer); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.actions button { flex: 1; min-height: var(--height-footer); }
 progress { width: 100%; height: var(--space-1); }
 .copied { color: var(--ok); }
 input { margin: 0; }

@@ -1,6 +1,7 @@
 import { getJob } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { createPendingFileStore, FileNotRead } from '../pending-file.ts'
+import { startStageError } from '../place.ts'
 import { isPixelSize, MAX_PAGE_PIXELS } from '../size.ts'
 import { createBrowserStore, RECENT_PAGE_SIZE, UpgradeBlocked, type DesignMeta, type RecentKey } from '../storage/browser-store.ts'
 import './shell.css'
@@ -112,8 +113,7 @@ async function openInEditor(file: File | undefined) {
     setComing('')
     setAlert(openError, error instanceof FileNotRead
       ? 'Couldn’t read that file. If it’s kept online, download it to this device first, then try again.'
-      : import.meta.env.PHONE ? 'Couldn’t open that file. Check the space on this device and try again.'
-      : 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
+      : import.meta.env.PHONE ? 'Couldn’t open that file. Check the space on this device and try again.' : startStageError)
   }
 }
 
