@@ -100,13 +100,13 @@ test.each(JOBS)('$slug shows only relevant current sizes, in platform order, aft
   }
 })
 
-test('only the seventh and eighth of eight template images load lazily', () => {
+test('only the last four of eight template images load lazily', () => {
   const job = JOBS[0]
   const html = render(job, listTemplates(job.slug).slice(0, 8))
   const images = html.match(/<img\b[^>]*>/g)!
   expect(images).toHaveLength(8)
-  for (const image of images.slice(0, 6)) expect(image).not.toContain('loading=')
-  for (const image of images.slice(6)) expect(image).toContain('loading="lazy"')
+  for (const image of images.slice(0, 4)) expect(image).not.toContain('loading=')
+  for (const image of images.slice(4)) expect(image).toContain('loading="lazy"')
 })
 
 test('robots allows the site, excludes the editor and points to the sitemap', () => {
