@@ -34,6 +34,7 @@ const editor = vi.hoisted(() => ({
     editingTextId: string | null
     selectedIds: Set<string>
     sceneVersion: number
+    zoom: number
     documentName: string
     nodeEditState: null
     penState: null
@@ -58,6 +59,8 @@ const editor = vi.hoisted(() => ({
   }),
   createShape: vi.fn(),
   zoomToFit: vi.fn(),
+  zoomToLevel: vi.fn(),
+  zoomTo100: vi.fn(),
   setReadOnly: vi.fn(),
   setViewportChrome: vi.fn(),
   dispose: vi.fn(),
@@ -78,6 +81,7 @@ editor.state = reactive({
   editingTextId: null as string | null,
   selectedIds: new Set<string>(),
   sceneVersion: 0,
+  zoom: 1,
   documentName: 'Untitled',
   nodeEditState: null,
   penState: null,

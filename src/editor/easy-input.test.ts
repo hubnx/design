@@ -44,6 +44,19 @@ describe('isPhoneViewport', () => {
 })
 
 describe('installEasyInput', () => {
+  test.each(['mousedown', 'touchstart'])('the Text tool leaves a button’s %s available for native activation', type => {
+    const { editor } = createNestedFixture()
+    editor.state.activeTool = 'TEXT'
+    const stage = new EventTarget()
+    const stop = installEasyInput(stage, editor, { editText: editor.startTextEditing })
+    const press = () => Object.assign(new Event(type, { cancelable: true }), { button: 0, touches: [touchPoint(1, 80, 45)] })
+    expect(stage.dispatchEvent(press())).toBe(false)
+    const icon = { closest: (selector: string) => selector === 'button' ? {} : null }
+    const onButton = Object.defineProperty(press(), 'target', { value: icon })
+    expect(stage.dispatchEvent(onButton)).toBe(true)
+    stop()
+  })
+
   test('desktop click resolves zoomed, offset nested text and starts editing immediately', () => {
     const { editor, frame, title, hitSpy, selectSpy, editSpy } = createNestedFixture()
     editor.state.zoom = 2
