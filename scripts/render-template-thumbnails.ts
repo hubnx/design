@@ -37,7 +37,8 @@ export async function renderThumbnails(root = process.cwd(), draw = render) {
   const hashes: Record<string, string> = {}
   const inputs = join(root, 'templates')
   const outputs = join(root, 'public/thumbnails')
-  const slots: Record<string, Record<string, string>> = JSON.parse(readFileSync(join(inputs, 'pictures.json'), 'utf8'))
+  const photos = join(inputs, 'pictures.json')
+  const slots: Record<string, Record<string, string>> = existsSync(photos) ? JSON.parse(readFileSync(photos, 'utf8')) : {}
   const envHash = rendererHash(root)
   const keep = new Set<string>()
   let rendered = 0

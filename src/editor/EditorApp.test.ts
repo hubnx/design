@@ -1558,7 +1558,7 @@ test('canvas shortcuts stay off throughout the accessibility dialog', async () =
   expect(active()).toBe(true)
   await click(button('Accessibility check'))
   expect(active()).toBe(false)
-  const dialog = findAll(root, node => node.tag === 'dialog')[0]!
+  const dialog = findAll(root, node => node['aria-labelledby'] === 'audit-title')[0]!
   ;(dialog.onClose as () => void)()
   await nextTick()
   expect(active()).toBe(true)
