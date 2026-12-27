@@ -1,7 +1,7 @@
 import { getJob } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT } from '../open-formats.ts'
-import { createPendingFileStore } from '../pending-file.ts'
-import { isPixelSize } from '../size.ts'
+import { createPendingFileStore, FileNotRead } from '../pending-file.ts'
+import { isPixelSize, MAX_PAGE_PIXELS } from '../size.ts'
 import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
 import './shell.css'
 
@@ -25,21 +25,29 @@ function setAlert(alert: HTMLElement, message: string) {
     </svg>${message}`
 }
 
-function validate(input: HTMLInputElement) {
-  const value = input.valueAsNumber
-  const valid = isPixelSize(value)
-  input.ariaInvalid = String(!valid)
-  setAlert(document.getElementById(input.getAttribute('aria-describedby')!)!, valid ? '' : value > Number.MAX_SAFE_INTEGER
-    ? `Enter a whole number up to ${Number.MAX_SAFE_INTEGER} px.`
-    : 'Enter a whole number of at least 1 px.')
-  return valid
-}
-
 const form = document.querySelector<HTMLFormElement>('main.start form')!
 const fields = [...form.querySelectorAll('input')]
+
+/** What is wrong with a field’s number. A page too large as a whole is said at the second field. */
+function problem(input: HTMLInputElement) {
+  if (!isPixelSize(input.valueAsNumber)) return 'Enter a whole number of at least 1 px.'
+  const pixels = fields.reduce((product, field) => product * field.valueAsNumber, 1)
+  if (input !== fields.at(-1) || !(pixels > MAX_PAGE_PIXELS)) return ''
+  const side = Math.sqrt(MAX_PAGE_PIXELS)
+  return `That page is too large to download. It can have as many pixels as ${side} × ${side} px.`
+}
+
+function validate(input: HTMLInputElement) {
+  const message = problem(input)
+  input.ariaInvalid = String(Boolean(message))
+  setAlert(document.getElementById(input.getAttribute('aria-describedby')!)!, message)
+  return !message
+}
+
 for (const field of fields) {
+  // A smaller width also mends what is said at the height.
   field.addEventListener('input', () => {
-    if (field.ariaInvalid === 'true') validate(field)
+    for (const each of fields) if (each.ariaInvalid === 'true') validate(each)
   })
 }
 form.addEventListener('submit', (event) => {
@@ -102,7 +110,9 @@ async function openInEditor(file: File | undefined) {
     letGo(earlier, key)
     if (coming !== key) return
     setComing('')
-    setAlert(openError, 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
+    setAlert(openError, error instanceof FileNotRead
+      ? 'Couldn’t read that file. If it’s kept online, download it to this device first, then try again.'
+      : 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
   }
 }
 

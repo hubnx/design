@@ -52,12 +52,15 @@ const tables: Partial<Record<Job['slug'], SizeTable>> = {
 
 function sizeRow(size: PlatformSize) {
   const { platform, name, width, height, shape, safe, covered, maxBytes, source } = size
-  const keepClear = covered.length ? `Safe area ${safe.width} × ${safe.height} px` : 'Whole picture shown'
+  // Each app covers other parts: a story's lower half, a video thumbnail's foot. A pixel's difference is a rounded edge.
+  const centred = Math.abs(2 * safe.x + safe.width - width) < 2 && Math.abs(2 * safe.y + safe.height - height) < 2
+  const place = centred ? 'in the middle' : safe.y ? `from ${safe.y} px down` : 'at the top'
+  const inside = covered.length ? `<span>${safe.width} × ${safe.height} px</span> ${place}` : 'All of it shows'
   const host = new URL(source.url).hostname
   return `<tr>
     <td>${platformNames[platform]} ${escapeHtml(name)}</td>
     <td>${width} × ${height} px${shape === 'circle' ? ', shown as a circle' : ''}</td>
-    <td>${keepClear}</td>
+    <td>${inside}</td>
     <td>${maxBytes ? `${maxBytes / (1024 * 1024)} MB` : '–'}</td>
     <td>${escapeHtml(host)}, read ${escapeHtml(source.checked)}${source.official ? '' : ", not the platform's own page"}</td>
   </tr>`
@@ -70,12 +73,12 @@ export function sizesSection(job: Job): string {
   return `<section class="sizes">
     <h2>${table.heading}</h2>
     <table>
-      <caption>Sizes are width × height. Keep text and logos inside the safe area.</caption>
+      <caption>Sizes are width × height. Words and logos outside the third column’s part can be cut off or covered.</caption>
       <thead>
         <tr>
           <th scope="col">Where</th>
           <th scope="col">Size</th>
-          <th scope="col">Keep clear</th>
+          <th scope="col">Keep words inside</th>
           <th scope="col">Largest file</th>
           <th scope="col">Source</th>
         </tr>
