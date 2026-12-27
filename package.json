@@ -17,16 +17,18 @@
     "test": "vitest run --configLoader runner"
   },
   "dependencies": {
-    "@hubnx/web-parts": "github:hubnx/web-parts#09f3f95b565193eda0088d4065bbdd7df677a506",
+    "@hubnx/web-parts": "github:hubnx/web-parts#385ae9fef62415707c87d4fb4162b2a701038a0d",
     "@iconify-json/lucide": "^1.2.161",
     "@open-pencil/canvaskit": "0.18.0",
     "@open-pencil/core": "0.18.0",
     "@open-pencil/design-jsx": "0.18.0",
     "@open-pencil/scene-graph": "0.18.0",
     "@open-pencil/vue": "0.18.0",
+    "modern-screenshot": "4.7.0",
     "vue": "3.5.41"
   },
   "devDependencies": {
+    "@hubnx/phone": "github:hubnx/web-parts#385ae9fef62415707c87d4fb4162b2a701038a0d&path:/phone",
     "@open-pencil/cli": "0.18.0",
     "@types/node": "^24.19.2",
     "@vitejs/plugin-vue": "^6.0.0",

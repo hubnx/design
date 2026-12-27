@@ -22,7 +22,6 @@ export function siteHtml(html: string, { path }: IndexHtmlTransformContext): Ind
 
   return {
     html: openOutboundLinksInNewTab(html.replace('<!--more-from-hub-nexus-->', () =>
-      // @ts-expect-error The pinned AppSlug omits Design. Only a matching slug is filtered out.
       moreFromHubNexus({ self: 'design' })), SITE_URL),
     tags: [
       ...icons,
