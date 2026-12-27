@@ -1,10 +1,11 @@
+import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { LicensesPlaceholder, renderLicenses, shippedPackages } from '@hubnx/web-parts/licenses'
 import { otherApps } from '@hubnx/web-parts/more-from-hub-nexus'
 import { compileTemplate } from 'vue/compiler-sfc'
 import { beforeAll, expect, test } from 'vitest'
 import { transformedPages } from '../tests/helpers/site-pages.ts'
-import { noticesAtSource } from '../vite.config.ts'
+import { fontNotices, noticesAtSource } from '../vite.config.ts'
 import { JOBS } from './jobs.ts'
 import { listTemplates, thumbnailUrl } from './templates/catalogue.ts'
 
@@ -127,4 +128,15 @@ test('installed engine modules include the full notices alongside the WebAssembl
   expect(html).toContain('OpenPencil contributors')
   expect(html).toContain('## Skia')
   expect(html).toContain('The FreeType Project LICENSE')
+})
+
+test('every font the engine brings has its notice on the licenses page', () => {
+  const files = readdirSync(fileURLToPath(new URL('../node_modules/@open-pencil/core/assets/', import.meta.url)))
+  const families = new Set(files.filter(name => /\.(ttf|woff2)$/.test(name)).map(name => name.replace(/(Variable)?(-\w+)?\.\w+$/, '')))
+  // A new one here needs a line in vite.config.ts › fontNotices.
+  expect([...families].sort()).toEqual(['Caveat', 'Inter', 'NotoNaskhArabic', 'OpenPencilEmojiMetrics'])
+  const notices = fontNotices().map(({ text }) => text)
+  for (const owner of ['The Caveat Project Authors', 'The Inter Project Authors', 'The Noto Project Authors (https://github.com/notofonts/arabic)', '2021 Google Inc.']) {
+    expect(notices.filter(text => text.split('\n')[0]!.includes(owner) && text.includes('SIL OPEN FONT LICENSE')), owner).toHaveLength(1)
+  }
 })

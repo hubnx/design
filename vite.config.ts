@@ -25,16 +25,22 @@ const thumbnailScript = page('./scripts/render-template-thumbnails.ts')
 const runThumbnails = (dir: string) => new Promise<void>((resolve, reject) => {
   execFile(process.execPath, [thumbnailScript], { cwd: dir }, (error) => (error ? reject(error) : resolve()))
 })
-// The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
-// OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
-const fontNotices = () => {
+// Fonts are files, not code, so the licenses plugin sees none of them. Ours are in public/fonts/ (src/engine/font-catalogue.ts
+// names the commit they came from). The engine brings some too: Caveat, which is among ours, and the three below. Its Arabic
+// font has no notice beside it; the copyright line inside the font is that of its sister, at another address.
+export const fontNotices = () => {
   const folder = page('./public/fonts/')
-  return readdirSync(folder).filter((name) => !name.includes('.')).map((family) => ({
-    name: `Font: ${family}`,
-    license: 'OFL-1.1',
-    source: `https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/${family}`,
-    text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
-  }))
+  const engine = (name: string) => readFileSync(page(`./node_modules/@open-pencil/core/assets/${name}-OFL.txt`), 'utf8')
+  return [
+    ...readdirSync(folder).filter((name) => !name.includes('.')).map((family) => ({
+      name: `Font: ${family}`,
+      source: `https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/${family}`,
+      text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
+    })),
+    { name: 'Font: Inter', text: engine('Inter') },
+    { name: 'Font: Noto Naskh Arabic', text: engine('NotoSansSymbols').replace('notofonts/symbols', 'notofonts/arabic') },
+    { name: 'Font: OpenPencil Emoji Metrics, derived from Noto Color Emoji', text: engine('OpenPencilEmojiMetrics') },
+  ].map((font) => ({ ...font, license: 'OFL-1.1' }))
 }
 // CC0 asks for no credit. The people who took the photos get one all the same, and anyone can check where each came from.
 const photoNotice = () => {
