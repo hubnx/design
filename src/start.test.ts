@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { parseEditorLaunch } from './editor/route.ts'
-import { CANNOT_OPEN_FILE, OPEN_FILE_ACCEPT } from './open-formats.ts'
+import { CANNOT_OPEN_FILE, MAX_IMPORT_BYTES, OPEN_FILE_ACCEPT } from './open-formats.ts'
 import { createPendingFileStore } from './pending-file.ts'
 import { createBrowserStore } from './storage/browser-store.ts'
 import { createStubIndexedDB } from './storage/stub-idb.ts'
@@ -205,6 +205,14 @@ test('Open warns before staging a file over 100 MB in browser storage', async ()
   expect(status.textContent).toBe('')
   expect(await stored()).toEqual(before)
   expect(assign).not.toHaveBeenCalled()
+})
+
+test('on the phone, choosing an oversized file explains the device limit and how to retry', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubEnv('PHONE', 'true')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  pick(new File([new ArrayBuffer(MAX_IMPORT_BYTES + 1)], 'large.fig'))
+  expect(errors['open-error'].innerHTML).toContain('too large to open on this device (over 100 MB). Split it into smaller files and try again.')
 })
 
 test('a file it can’t open and storage that refuses each say so, and the next file still opens', async () => {

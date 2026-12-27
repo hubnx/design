@@ -150,11 +150,15 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   }
 }
 
-/* While a phone's keyboard is open the canvas takes the room of whatever isn't typed in. All of it is back when the keyboard goes. */
-@media (max-width: 899px), (max-height: 499px) and (orientation: landscape) {
-  :is([data-keyboard], [data-keyboard-took]) :is(.easy-rail, .easy-panel:not(:focus-within), .shell-notice),
-  :is([data-keyboard], [data-keyboard-took]) .file-controls:not(:focus-within) > :is(.title-field, button),
-  [data-keyboard="tight"] .topbar:not(:focus-within) { display: none; }
+/* Use the editor's layout before the keyboard opened. A shortened tablet can match the sideways phone query. */
+:is([data-keyboard], [data-keyboard-took]):has(.editor-main[data-band="phone"]) {
+  .easy-rail, .easy-panel:not(:focus-within), .shell-notice,
+  .file-controls:not(:focus-within) > :is(.title-field, button),
+  &[data-keyboard="tight"] .topbar:not(:focus-within) { display: none; }
+
+  /* A fixed header can leave less than one field in the panel. Scroll both together while typing. */
+  .easy-panel:focus-within { overflow-y: auto; }
+  .easy-panel:focus-within > .panel-body { flex: none; overflow: visible; }
 }
 
 /* 44 px minimum touch targets on phones and touch pointers (§4). */

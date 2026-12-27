@@ -68,6 +68,8 @@
       if (!headline) throw new Error('The headline is missing.')
       const layout = () => getComputedStyle(find('#left-panel')).flexDirection
       const before = layout()
+      const fullHeight = frame.clientHeight
+      const shortened = () => frame.clientHeight < fullHeight
       // Only the outer page hears how much screen the keyboard covers.
       const fit = () => {
         frame.style.top = visualViewport.offsetTop + 'px'
@@ -78,15 +80,17 @@
       headline.focus()
       fieldVisible = () => {
         const field = headline.getBoundingClientRect()
-        const panel = headline.closest('.panel-body').getBoundingClientRect()
-        return headline.matches(':focus') && layout() === before && field.height > 0
-          && field.top >= Math.max(0, panel.top) && field.bottom <= Math.min(panel.bottom, frame.clientHeight)
-          && field.left >= panel.left && field.right <= panel.right
+        const panel = headline.closest('.easy-panel').getBoundingClientRect()
+        const body = headline.closest('.panel-body').getBoundingClientRect()
+        return shortened() && headline.matches(':focus') && layout() === before && field.height > 0
+          && field.top >= Math.max(0, panel.top, body.top) && field.bottom <= Math.min(panel.bottom, body.bottom, frame.clientHeight)
+          && field.left >= Math.max(panel.left, body.left) && field.right <= Math.min(panel.right, body.right)
       }
+      await wait('The keyboard did not shorten the editor.', shortened)
       await wait('Typing moved the tools or hid part of the field.', fieldVisible)
     }),
     asked: step(async () => {
-      // Check again after both pictures, since focus can arrive before the keyboard.
+      // Check again after both pictures in case the keyboard was still moving.
       if (!fieldVisible?.()) throw new Error('The keyboard moved the tools or hid the headline.')
       const icon = await fetch('/favicon.svg', { signal: AbortSignal.timeout(45_000) })
         .then(response => response.status < 400 && response.text()).catch(() => '')

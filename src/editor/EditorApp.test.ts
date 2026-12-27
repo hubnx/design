@@ -658,6 +658,29 @@ test('Undo and Redo follow typing, undo, redo and new typing within one text ses
   expect(button('Undo').disabled).toBe(false)
 })
 
+test('Easy reports the tablet layout to CSS when typing shortens 1024 × 768 to 1024 × 390', async () => {
+  const { root } = await mountWithText()
+  vi.stubEnv('PHONE', 'true')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  vi.stubGlobal('navigator', { maxTouchPoints: 5 })
+  const toggleAttribute = vi.fn()
+  const documentElement = { toggleAttribute, hasAttribute: (name: string) => toggleAttribute.mock.lastCall?.[0] === name && toggleAttribute.mock.lastCall[1] }
+  vi.stubGlobal('document', { documentElement, activeElement: { closest: (selector: string) => selector.includes('textarea') } })
+  async function resize(innerWidth: number, innerHeight: number) {
+    Object.assign(window, { innerWidth, innerHeight })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+  }
+  const band = () => findAll(root, node => node.class === 'editor-main')[0]!['data-band']
+  await resize(1024, 768)
+  expect(band()).toBe('medium')
+  await resize(1024, 390)
+  expect(documentElement.hasAttribute('data-keyboard-took')).toBe(true)
+  expect(band()).toBe('medium')
+  await resize(390, 768)
+  expect(band()).toBe('phone')
+})
+
 test('on a phone, Text and Layers replace each other in the left panel', async () => {
   const { root, button } = await mountWithText()
   Object.assign(window, { innerWidth: 320, innerHeight: 640 })

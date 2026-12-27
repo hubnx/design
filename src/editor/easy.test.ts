@@ -1,10 +1,33 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
+import { compileStyle } from 'vue/compiler-sfc'
 
 const css = readFileSync(new URL('./easy.css', import.meta.url), 'utf8')
 
 test('the engine input stays focusable, invisible and out of document flow', () => {
   expect(css).toMatch(/\[data-canvas-text-input\]\s*\{[^}]*position: fixed;[^}]*opacity: 0;/)
+})
+
+const sheet = compileStyle({ source: css, filename: 'easy.css', id: 'easy' }).rawResult!.root
+const keyboard = ':is([data-keyboard], [data-keyboard-took]):has(.editor-main[data-band="phone"])'
+const typing: Record<string, Record<string, string>> = {}
+sheet.walkRules(keyboard, group => {
+  group.walkRules(rule => {
+    const values: Record<string, string> = {}
+    rule.walkDecls(({ prop, value }) => { values[prop] = value })
+    for (const selector of rule.selectors) typing[selector] = values
+  })
+})
+
+test('only the retained phone layout hides the rail, unfocused dock and file controls during typing', () => {
+  expect(typing['.easy-rail']).toMatchObject({ display: 'none' })
+  expect(typing['.easy-panel:not(:focus-within)']).toMatchObject({ display: 'none' })
+  expect(typing['.file-controls:not(:focus-within) > :is(.title-field, button)']).toMatchObject({ display: 'none' })
+})
+
+test('with 260 px above the keyboard the header scrolls away so the field gets the whole panel', () => {
+  expect(typing['.easy-panel:focus-within']).toMatchObject({ 'overflow-y': 'auto' })
+  expect(typing['.easy-panel:focus-within > .panel-body']).toMatchObject({ flex: 'none', overflow: 'visible' })
 })
 
 test('on a phone the way home stays, and the file has a line of its own that no message can make taller', () => {

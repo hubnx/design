@@ -20,7 +20,8 @@ export class FigTooLargeError extends Error {
   name = 'FigTooLargeError'
 
   constructor() {
-    super(`This file is too large to open in the browser (over ${MAX_IMPORT_BYTES / MB} MB). Split it into smaller files and try again.`)
+    const where = import.meta.env.PHONE ? 'on this device' : 'in the browser'
+    super(`This file is too large to open ${where} (over ${MAX_IMPORT_BYTES / MB} MB). Split it into smaller files and try again.`)
   }
 }
 
