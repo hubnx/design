@@ -52,7 +52,7 @@ test('the start page shows every job without a script: the picture its gallery o
 test('the privacy page says what a report carries, and where its address in the stores’ forms leads', () => {
   const html = pages.privacy!.replace(/\s+/g, ' ')
   for (const words of ['A report you send with <a href="/feedback/">Feedback</a> goes to Hub Nexus', 'The picture leaves out your designs, with their words and names',
-    'keeps each report for 90 days', '<h2 id="delete-a-report">Delete a report</h2>', '<a href="mailto:design@hubnx.com">']) expect(html).toContain(words)
+    'keeps each report for 90 days', '<h2 id="delete-a-report">Delete a report</h2>', 'Write to <a href="mailto:design@hubnx.com"']) expect(html).toContain(words)
 })
 
 test('start Tab order runs from home through the jobs and blank size to the footer', () => {
