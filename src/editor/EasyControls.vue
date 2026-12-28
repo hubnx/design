@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import PageColour from './PageColour.vue'
-import { computed, nextTick, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
-import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import { downloadDimensions, endEdits, useEditor, useSelectionState } from '../engine/index.ts'
 import { easySelection, editField, isLocked, startText, type FieldInput } from '../engine/easy.ts'
+import { adjustmentFailure, pictureTarget, samePicture, type PictureTarget } from '../engine/picture-adjustments.ts'
+import PictureAdjustments from './PictureAdjustments.vue'
 import EasySettings from './EasySettings.vue'
 import ElementsPanel from './ElementsPanel.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
@@ -19,7 +21,13 @@ const { selectedNode, selectedCount } = useSelectionState()
 const tools = ['Elements', 'Text', 'Uploads', 'Colours'] as const
 const panels = [...tools, 'Layers'] as const
 type Tool = typeof panels[number]
-const openPanel = computed(() => props.view.isFolded('left') ? null : panels.find(panel => panel === props.view.panel) ?? null)
+const adjusting = shallowRef<PictureTarget>()
+const adjustButton = useTemplateRef<HTMLButtonElement>('adjustButton')
+const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
+const picture = computed(() => selectedCount.value === 1 && selectedNode.value?.fills.some(fill => fill.type === 'IMAGE')
+  ? pictureTarget(editor, props) : undefined)
+const adjustError = ref('')
+const openPanel = computed(() => adjusting.value ? 'Adjust picture' : props.view.isFolded('left') ? null : panels.find(panel => panel === props.view.panel) ?? null)
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 const doneButton = useTemplateRef<HTMLButtonElement>('doneButton')
@@ -66,13 +74,41 @@ const selectedLocked = computed(() => selectedCount.value === 1 && Boolean(selec
 const selectedText = computed(() => (selectedCount.value === 1 && selectedNode.value?.type === 'TEXT' ? selectedNode.value : null))
 const pageSize = computed(() => { void editor.state.sceneVersion; return downloadDimensions(editor, 'page', 1) })
 
+watch([picture, design], ([next]) => {
+  adjustError.value = ''
+  if (adjusting.value && (!samePicture(adjusting.value, next) || next?.reason)) {
+    adjusting.value = undefined
+    nextTick(() => { if (typeof document !== 'undefined' && document.activeElement === document.body) focusCanvas(editor) })
+  }
+})
+
+function toggleAdjustments() {
+  if (adjusting.value) return closePanel()
+  adjustError.value = ''
+  try {
+    endEdits(editor)
+    const target = pictureTarget(editor, props)
+    if (!target || target.reason) return
+    adjusting.value = target
+    nextTick(() => closeButton.value?.focus())
+  } catch {
+    adjustError.value = adjustmentFailure()
+  }
+}
+
 function togglePanel(tool: Tool) {
   if (tool !== 'Text' && textToolActive.value) editor.setTool('SELECT')
   if (openPanel.value === tool) props.view.setFolded('left', true)
   else props.view.showPanel(tool)
+  adjusting.value = undefined
   panelError.value = null
 }
 function closePanel() {
+  if (adjusting.value) {
+    adjusting.value = undefined
+    nextTick(() => adjustButton.value?.focus())
+    return
+  }
   buttons.value?.find(button => button.title === openPanel.value)?.focus()
   props.view.setFolded('left', true)
   panelError.value = null
@@ -159,14 +195,15 @@ function runBarAction(request: BarAction) {
       </button>
     </nav>
     <ElementsPanel v-if="openPanel === 'Elements'" :key="design" :canvas-ready="canvasReady" @close="closePanel" />
-    <section v-else-if="openPanel && openPanel !== 'Layers'" :id="`easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
+    <section v-else-if="openPanel && openPanel !== 'Layers'" :id="adjusting ? 'adjust-picture' : `easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
       <div class="panel-header">
         <h2 id="easy-panel-title">{{ openPanel }}</h2>
-        <button type="button" class="icon-button compact" :aria-label="`Close ${openPanel} panel`" title="Close" @click="closePanel">
+        <button ref="closeButton" type="button" class="icon-button compact" :aria-label="`Close ${openPanel} panel`" title="Close" @click="closePanel">
           <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
         </button>
       </div>
-      <div v-if="openPanel === 'Text'" class="panel-body">
+      <PictureAdjustments v-if="adjusting && picture" :target="picture" :canvas-ready="canvasReady" @announce="emit('announce', $event)" />
+      <div v-else-if="openPanel === 'Text'" class="panel-body">
         <button type="button" class="button-secondary panel-action" :disabled="!canvasReady"
           :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'"
           :class="{ selected: textToolActive }" :aria-pressed="textToolActive"
@@ -217,6 +254,14 @@ function runBarAction(request: BarAction) {
     </template>
     <span v-if="selectedLocked" class="selection-hint">Locked</span>
     <EasySettings v-if="settings" :key="`${design} ${selectedNode?.id}`" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
+    <template v-if="picture">
+      <button ref="adjustButton" class="button-secondary adjust-button" type="button" :disabled="!!picture.reason" :aria-expanded="!!adjusting"
+        :aria-describedby="picture.reason || adjustError ? 'adjust-reason' : undefined" @click="toggleAdjustments">Adjust picture</button>
+      <span v-if="picture.reason || adjustError" id="adjust-reason" :class="picture.unreadable || adjustError ? 'inline-error' : 'selection-hint'" role="status">
+        <svg v-if="picture.unreadable || adjustError" class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
+        {{ picture.reason || adjustError }}
+      </span>
+    </template>
     <SelectionActions />
     <div v-if="barError" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
