@@ -8,7 +8,7 @@ import {
 import { endEdits } from '../engine/document-io.ts'
 import { isLocked } from '../engine/easy.ts'
 import { downloadDimensions, useEditor, useSelectionState, type SceneNode } from '../engine/index.ts'
-import { focusCanvas, focusSettings } from './focus.ts'
+import { focusCanvas, focusSettings, isSaveShortcut } from './focus.ts'
 import LayerThumb from './LayerThumb.vue'
 import { vRove } from './rove.ts'
 import { spacingFields, type Spacing, type SpacingDrafts } from './spacing-drafts.ts'
@@ -279,12 +279,21 @@ function commitSize(axis: 'width' | 'height', raw: string) {
 const frame = computed(() => layout.isFlex.value && layout.node.value?.type === 'FRAME' ? layout.node.value : null)
 const unavailable = computed(() => !props.canvasReady ? 'Waiting for the canvas to start.' :
   editor.state.hostRestrictions.readOnly ? 'This file is read-only. Open an editable copy.' : '')
-const { drafts, pending } = props.spacing
+const drafts = computed(() => props.spacing.forFrame(frame.value?.id))
+const spacingInputs = computed(() => {
+  // A blur from the old field can arrive after selection has switched to another frame with its own draft.
+  const owner = drafts.value
+  return spacingFields.map(([path, label]) => ({
+    path, label, commit() { if (owner === drafts.value) commitSpacing(path, label) },
+  }))
+})
+// Only the field interrupted before blur needs focus. Others may have validation errors.
+const pending = computed(() => spacingFields.find(([path]) => drafts.value[path] && !drafts.value[path].error)?.[0])
 const announcement = ref('')
 watch(() => frame.value?.id, id => {
   announcement.value = ''
   // Undo can remove auto layout without changing the selection.
-  if (!id) props.spacing.clear()
+  if (!id && layout.node.value) props.spacing.clear(layout.node.value.id)
 })
 
 function tuneFrame(label: string, apply: (node: SceneNode) => void) {
@@ -307,7 +316,7 @@ function tuneFrame(label: string, apply: (node: SceneNode) => void) {
 }
 function commitSpacing(path: Spacing, label: string) {
   const draft = drafts.value[path]
-  if (!showProperties.value || !draft || draft.id !== frame.value?.id) return
+  if (!showProperties.value || !draft || !frame.value) return
   const { raw } = draft
   const value = Number(raw)
   if (!raw || !Number.isFinite(value) || (path !== 'itemSpacing' && value < 0)) {
@@ -327,7 +336,9 @@ function commitSpacing(path: Spacing, label: string) {
     actionError.value = null
   } else delete drafts.value[path]
 }
-function spacingKey(event: KeyboardEvent, path: Spacing) {
+function spacingKey(event: KeyboardEvent, path: Spacing, commit: () => void) {
+  // FileControls saves when this key reaches the window, before blur.
+  if (!event.isComposing && isSaveShortcut(event)) return commit()
   const field = event.target as HTMLInputElement
   if (event.key === 'Escape') {
     event.stopPropagation()
@@ -532,14 +543,14 @@ function setGapAuto(auto: boolean) {
               </button>
               <span v-if="layout.gapAuto.value" id="gap-hint" class="panel-hint">Choose an alignment or turn off Space between to set a gap.</span>
               <div class="size-grid">
-                <div v-for="[path, label] in spacingFields" :key="path" class="field-label">
+                <div v-for="{ path, label, commit } in spacingInputs" :key="path" class="field-label">
                   <label :for="path">{{ label }}</label>
                   <span class="field-box">
                     <input :id="path" class="number-input" type="number" step="any" :min="path === 'itemSpacing' ? undefined : 0"
                       :aria-label="label" :value="drafts[path]?.raw ?? frame[path]" :disabled="path === 'itemSpacing' && layout.gapAuto.value"
                       :aria-invalid="!!drafts[path]?.error" :aria-describedby="drafts[path]?.error ? path + '-error' : path === 'itemSpacing' && layout.gapAuto.value ? 'gap-hint' : undefined"
                       @vue:mounted="pending === path && $event.el.focus()"
-                      @input="drafts[path] = { id: frame.id, raw: ($event.target as HTMLInputElement).value }" @keydown="spacingKey($event, path)" @blur="commitSpacing(path, label)">
+                      @input="drafts[path] = { raw: ($event.target as HTMLInputElement).value }" @keydown="spacingKey($event, path, commit)" @blur="commit">
                     <span class="field-unit">px</span>
                   </span>
                   <span v-if="drafts[path]?.error" :id="path + '-error'" class="inline-error" role="alert">

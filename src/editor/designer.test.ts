@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
 import { LayerThumbnails } from '../engine/designer.ts'
 import { openFigBytes, serializeDocument } from '../engine/document-io.ts'
+import { createBrowserStore } from '../storage/browser-store.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
 
 const harness = vi.hoisted(() => ({
   mounts: 0,
@@ -109,11 +111,11 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
     },
     /** A key or the pointer, as the window hears it before anything in the page does. */
     press(type: 'keydown' | 'pointerdown', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
-    keydown(target: Node, key: string, code = key) {
+    keydown(target: Node, key: string, code = key, modifiers: Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey'>> = {}) {
       const path: Node[] = []
       for (let node: Node | undefined = target; node; node = node.parent) path.push(node)
       const event = Object.assign(new Event('keydown', { cancelable: true }), {
-        key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, composedPath: () => path,
+        key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...modifiers, composedPath: () => path,
       })
       Object.defineProperty(event, 'target', { value: target })
       const handlers = listeners.get('keydown')!
@@ -1679,7 +1681,7 @@ test('a spacing draft survives the automatic switch to Easy and back without edi
   expect(editor.undo.canUndo).toBe(false)
 })
 
-test('a padding draft waits through Easy only while its frame stays selected', async () => {
+test('a padding draft kept through Easy stays off the newly selected frame', async () => {
   const { graph, page, editor, win, field, input } = designerDocks()
   const frame = graph.createNode('FRAME', page.id, flow)
   const other = graph.createNode('FRAME', page.id, { ...flow, paddingTop: 20 })
@@ -1698,6 +1700,78 @@ test('a padding draft waits through Easy only while its frame stays selected', a
   await nextTick()
   expect(Number(field('Padding top').value)).toBe(20)
   expect(frame.paddingTop).toBe(1)
+})
+
+test.each(['FRAME', 'RECTANGLE'] as const)('a hidden Gap draft survives selecting a different %s and returning', async kind => {
+  const { graph, page, editor, win, field, input, click, button, row } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode(kind, page.id, kind === 'FRAME' ? { ...flow, name: 'Other', itemSpacing: 20 } : box('Other'))
+  editor.select([frame.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  expect(field('Gap').value).toBe('27')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  click(row(other.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(other.id)
+  click(row(frame.name))
+  await nextTick()
+  click(button('Properties'))
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  expect(field('Gap').focus).toHaveBeenCalled()
+  expect(frame.itemSpacing).toBe(8)
+  click(row(other.name))
+  if (kind === 'FRAME') expect(other.itemSpacing).toBe(20)
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+})
+
+test('a late blur cannot commit the Gap restored on a different frame', async () => {
+  const { graph, page, editor, win, field, input } = designerDocks()
+  const original = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, itemSpacing: 20 })
+  editor.select([original.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(Number(field('Gap').value)).toBe(20)
+  const leaving = input('Gap', '32')
+  leaving.focus()
+  editor.select([original.id])
+  ;(leaving.onBlur as Function)({ target: leaving })
+  await nextTick()
+  expect(original.itemSpacing).toBe(8)
+  expect(other.itemSpacing).toBe(20)
+  expect(field('Gap').value).toBe('27')
+})
+
+test.each(['ctrlKey', 'metaKey'])('%s + S saves the focused Gap before blur', async modifier => {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { graph, page, editor, win, input, root } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  await nextTick()
+  const gap = input('Gap', '27')
+  gap.focus()
+  expect(frame.itemSpacing).toBe(8)
+  expect(win.keydown(gap, 's', 'KeyS', { [modifier]: true }).defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Saved in this browser'), { timeout: 10_000 })
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const saved = await store.load(design!.id)
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, saved!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
 })
 
 test('selecting another layer commits the restored Gap to the original frame without refocusing it', async () => {
