@@ -2,6 +2,7 @@
 import { createRenderer, h, nextTick, reactive } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { appearanceBrowser } from '../../tests/helpers/appearance.ts'
+import { applyAppearancePrefs, loadAppearancePrefs } from '../styles/appearance.ts'
 import AppearancePanel from './AppearancePanel.vue'
 
 class Control extends EventTarget {
@@ -79,6 +80,24 @@ test('the panel starts with saved choices and applies and persists each change',
   await nextTick()
   expect(saved().contrast).toBe('system')
   expect(root()).not.toHaveProperty('data-contrast')
+})
+
+test('first open shows the settings applied at page load and changing Theme leaves another tab’s size alone', async () => {
+  const { storage, saved, root } = appearanceBrowser()
+  const key = 'hubnx-design:appearance'
+  storage.setItem(key, JSON.stringify({ theme: 'light', contrast: 'more', uiSize: 'large' }))
+  applyAppearancePrefs(loadAppearancePrefs())
+  const other = { theme: 'system', contrast: 'system', uiSize: 'largest' }
+  storage.setItem(key, JSON.stringify(other))
+  const { input, sizeChange } = mountPanel()
+  expect(input('uiSize', 'large').checked).toBe(true)
+  expect(input('theme', 'light').checked).toBe(true)
+  expect(input('contrast').checked).toBe(true)
+  input('theme', 'dark').dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(root()).toEqual({ 'data-theme': 'dark', 'data-contrast': 'more', 'data-ui-size': 'large' })
+  expect(sizeChange).not.toHaveBeenCalled()
+  expect(saved()).toEqual({ ...other, theme: 'dark' })
 })
 
 const warning = 'This change applies here. Allow storage to keep it next time.'

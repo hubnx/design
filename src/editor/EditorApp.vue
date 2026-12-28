@@ -57,6 +57,13 @@ const layout = computed(() => [
   appearanceOpen.value, uiSize.value, feedbackVersion.value,
 ].join())
 
+// On phones Appearance takes the place of Done. Give it back without moving focus off the typing field.
+function showDone() {
+  if (view.band !== 'phone') return
+  appearanceOpen.value = false
+  appearanceFocused.value = false
+}
+
 // Enlarging the controls can wrap the focused choice onto a row below the scroll area.
 watch(uiSize, () => {
   if (appearanceFocused.value) document.activeElement?.scrollIntoView({ block: 'nearest' })
@@ -262,7 +269,8 @@ async function openTemplate(id: string) {
 </script>
 
 <template>
-  <header class="topbar">
+  <!-- Guide deletion listens on window independently of the canvas shortcuts. Keep native field editing. -->
+  <header class="topbar" @keydown.delete.stop>
     <div class="topbar-start">
       <a class="brand" href="/" @click="goToStart"><img src="/favicon.svg" alt="" width="28" height="28"><span>hubnx Design</span></a>
       <KeyboardShortcuts />
@@ -309,7 +317,8 @@ async function openTemplate(id: string) {
     </div>
   </header>
   <section id="editor-appearance" :hidden="!appearanceOpen" aria-labelledby="appearance-title"
-    @focusin="appearanceFocused = true" @focusout="appearanceFocused = false" @keydown.esc.stop="toggleAppearance">
+    @focusin="appearanceFocused = true" @focusout="appearanceFocused = false"
+    @keydown.delete.stop @keydown.esc.stop="toggleAppearance">
     <div class="panel-header">
       <h2 id="appearance-title">Appearance</h2>
       <button ref="appearanceClose" type="button" class="button-quiet" @click="toggleAppearance">Close</button>
@@ -344,7 +353,7 @@ async function openTemplate(id: string) {
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective" :data-band="view.band">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view"
-      :commit-hidden-drafts="storage.commitHiddenDrafts" @announce="announce" />
+      :commit-hidden-drafts="storage.commitHiddenDrafts" @typing="showDone" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
       <EditorCanvas :dialog-open="dialogOpen || appearanceFocused" :editable="editable" :view="view.effective" :layout="layout"

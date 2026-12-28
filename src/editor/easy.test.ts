@@ -43,7 +43,7 @@ test('Appearance scrolls as one section, replacing phone settings only while sho
   })
   expect(styles['#editor-appearance .panel-body']).toMatchObject({ overflow: 'visible' })
   expect(styles['#editor-appearance label']).toMatchObject({ 'min-height': 'var(--touch-min)' })
-  expect(styles['#editor-appearance:not([hidden]) ~ .editor-main[data-band="phone"] :is(.easy-selection-bar, .easy-panel)'])
+  expect(styles['#editor-appearance:not([hidden]) ~ .editor-main[data-band="phone"] :is(.easy-selection-bar, .easy-panel, .easy-rail)'])
     .toMatchObject({ display: 'none' })
 })
 

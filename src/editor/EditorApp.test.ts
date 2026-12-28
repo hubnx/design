@@ -678,7 +678,8 @@ test.each([[1440, 900, 'wide'], [320, 640, 'phone']] as const)(
     ;(dark.change as () => void)()
     await nextTick()
     expect(saved().theme).toBe('dark')
-    ;(section.onKeydown as EventListener)(Object.assign(new Event('keydown'), { key: 'Escape' }))
+    const escape = Object.assign(new Event('keydown'), { key: 'Escape' })
+    for (const handler of [section.onKeydown].flat() as EventListener[]) handler(escape)
     await nextTick()
     expect(opener.focus).toHaveBeenCalledOnce()
     expect(opener['aria-expanded']).toBe(false)
@@ -711,6 +712,72 @@ test.each([[1440, 900, 'wide'], [320, 640, 'phone']] as const)(
     click(button('Redo Edit text'))
     expect(layer.text).toBe('Sunday market')
   })
+
+async function phoneHeadline(innerWidth: number, innerHeight: number) {
+  const browser = appearanceBrowser()
+  const input = new EventTarget()
+  Object.assign(document, { querySelector: () => input })
+  const { editor, page, root, button } = await mountWithText()
+  Object.assign(window, { innerWidth, innerHeight })
+  window.dispatchEvent(new Event('resize'))
+  const headline = editor.graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Bake Sale', width: 200, height: 50 })
+  return { editor, headline, input, browser, button, root, ...appearanceControls(root) }
+}
+
+test('two phone taps after choosing Dark give Tab its Done button back without refocusing Appearance', async () => {
+  const { editor, headline, input, browser, button, root, opener, section, choice } = await phoneHeadline(320, 640)
+  await click(opener)
+  ;(choice('theme', 'dark').change as () => void)()
+  await nextTick()
+  expect(browser.root()['data-theme']).toBe('dark')
+  expect(section.hidden).toBe(false)
+  ;(section.onFocusout as () => void)()
+  await nextTick()
+  // Without a drawing surface, use the graph's own deep hit test.
+  vi.spyOn(editor, 'hitTestAtPoint').mockImplementation((x, y) => editor.graph.hitTestDeep(x, y, editor.state.currentPageId))
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  function tap(identifier: number) {
+    const changedTouches = [{ identifier, clientX: 50, clientY: 25 }]
+    ;(stage.touchstart as EventListener)(Object.assign(new Event('touchstart'), { touches: changedTouches, changedTouches }))
+    ;(stage.touchend as EventListener)(Object.assign(new Event('touchend'), { touches: [], changedTouches }))
+  }
+  tap(1)
+  expect(editor.getSelectedNode()?.id).toBe(headline.id)
+  expect(editor.state.editingTextId).toBeNull()
+  tap(2)
+  await nextTick()
+  expect(editor.state.editingTextId).toBe(headline.id)
+  editor.textEditor!.insert('Pie Day', headline)
+  editor.updateTextEditNode(headline.id, { text: editor.textEditor!.state!.text })
+  expect(section.hidden).toBe(true)
+  expect(opener['aria-expanded']).toBe(false)
+  expect(opener.focus).not.toHaveBeenCalled()
+  const done = button('Done')
+  done.focus = vi.fn()
+  input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Tab' }))
+  expect(done.focus).toHaveBeenCalledOnce()
+  click(done)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(headline.text).toBe('Pie Day')
+  expect(browser.root()['data-theme']).toBe('dark')
+})
+
+test('during a phone edit, leaving an Appearance control keeps the panel open until typing resumes', async () => {
+  const { editor, headline, input, opener, section } = await phoneHeadline(844, 390)
+  editor.startTextEditing(headline.id)
+  await nextTick()
+  await click(opener)
+  await nextTick()
+  expect(section.hidden).toBe(false)
+  ;(section.onFocusout as () => void)()
+  await nextTick()
+  expect(section.hidden).toBe(false)
+  input.dispatchEvent(new Event('focus'))
+  await nextTick()
+  expect(section.hidden).toBe(true)
+  expect(opener.focus).not.toHaveBeenCalled()
+  expect(editor.state.editingTextId).toBe(headline.id)
+})
 
 test.each([[1440, 900, 45], [320, 640, 16], [844, 390, 16]])(
   'Fit follows Appearance opening, changing size and closing at %i × %i', async (innerWidth, innerHeight, margin) => {

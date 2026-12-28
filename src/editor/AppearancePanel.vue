@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, watch } from 'vue'
 import {
-  appearanceGroups, applyAppearancePrefs, loadAppearancePrefs, saveAppearancePrefs, uiSizeChoices,
+  appearanceGroups, appliedAppearancePrefs, applyAppearancePrefs, saveAppearancePrefs, uiSizeChoices,
   type AppearancePrefs, type UiSizeChoice,
 } from '../styles/appearance.ts'
 import { inField } from './focus.ts'
@@ -9,7 +9,7 @@ import '../pages/appearance-control.css'
 
 const props = defineProps<{ shortcutsDisabled?: boolean }>()
 const emit = defineEmits<{ sizeChange: [size: UiSizeChoice]; feedbackChange: [] }>()
-const prefs = reactive(loadAppearancePrefs())
+const prefs = reactive(appliedAppearancePrefs())
 type Setting = keyof AppearancePrefs
 const saving = reactive(new Set<Setting>())
 const unsaved = reactive(new Set<Setting>())
