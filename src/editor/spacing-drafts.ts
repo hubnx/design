@@ -2,6 +2,9 @@ import { onUnmounted, reactive } from 'vue'
 import { leaveVariables } from '../engine/designer.ts'
 import { isLocked } from '../engine/easy.ts'
 import type { Editor } from '../engine/index.ts'
+import { rememberNodePage } from '../engine/pages.ts'
+import type { DraftScope } from '../storage/autosave.ts'
+import type { ViewController } from './view.ts'
 
 export const spacingFields = [
   ['itemSpacing', 'Gap'], ['paddingTop', 'Padding top'], ['paddingRight', 'Padding right'],
@@ -22,7 +25,7 @@ export function changeFrame(editor: Editor, label: string, apply: () => void) {
 }
 
 /** The editor outlives Designer when a narrow viewport temporarily switches to Easy. */
-export function useSpacingDrafts(editor: Editor) {
+export function useSpacingDrafts(editor: Editor, view: ViewController) {
   // Save needs every edited frame, including ones no longer selected. IDs belong to just one graph.
   const byFrame = reactive(new Map<string, Drafts>())
   onUnmounted(editor.onEditorEvent('graph:replaced', () => byFrame.clear()))
@@ -41,21 +44,31 @@ export function useSpacingDrafts(editor: Editor) {
     delete drafts[path]
     if (!Object.keys(drafts).length) clear(id)
   }
-  function commit(id: string, path: Spacing, label: string) {
+  function readDraft(id: string, path: Spacing) {
     const draft = forFrame(id)[path]
     if (!draft) return
     const value = Number(draft.raw)
     if (!draft.raw || !Number.isFinite(value) || (path !== 'itemSpacing' && value < 0)) {
-      draft.error = path === 'itemSpacing' ? 'Enter a gap in pixels.' : 'Use zero or more pixels.'
-      return
+      return { draft, error: path === 'itemSpacing' ? 'Enter a gap in pixels.' : 'Use zero or more pixels.' }
     }
     const node = editor.graph.getNode(id)
     if (node?.type !== 'FRAME' || (node.layoutMode !== 'HORIZONTAL' && node.layoutMode !== 'VERTICAL') ||
         editor.state.hostRestrictions.readOnly || isLocked(editor, id) ||
         (path === 'itemSpacing' && node.primaryAxisAlign === 'SPACE_BETWEEN')) return
-    if (node[path] === value) return discard(id, path)
+    return { draft, value, changed: node[path] !== value }
+  }
+  function commit(id: string, path: Spacing, label: string) {
+    const edit = readDraft(id, path)
+    if (!edit) return
+    if (edit.error) {
+      edit.draft.error = edit.error
+      return
+    }
+    if (!edit.changed) return discard(id, path)
+    const { draft, value } = edit
     const step = `${label} ${value} px`
     try {
+      const previous = editor.undo.peekUndo()
       changeFrame(editor, step, () => {
         leaveVariables(editor, [id], key => key === path)
         // The layout control targets the selection. Use the same preview on the draft's own frame.
@@ -63,19 +76,35 @@ export function useSpacingDrafts(editor: Editor) {
         preview.update(id, { [path]: value })
         preview.commit()
       })
+      rememberNodePage(editor, id, previous)
       discard(id, path)
       return step
     } catch {
       console.error('design.designer.action_failed')
       draft.error = spacingError
+      return false
     }
   }
-  function commitAll() {
+  // An autosave of another edit must leave the number still being typed alone.
+  function visible(id: string) {
+    const { selectedIds } = editor.state
+    return view.showProperties && selectedIds.size === 1 && selectedIds.has(id)
+  }
+  function hasHiddenChanges() {
     for (const id of byFrame.keys()) {
-      for (const [path, label] of spacingFields) commit(id, path, label)
+      if (!visible(id) && spacingFields.some(([path]) => readDraft(id, path)?.changed)) return true
+    }
+    return false
+  }
+  function commitAll(scope: DraftScope) {
+    for (const id of byFrame.keys()) {
+      if (scope === 'hidden' && visible(id)) continue
+      for (const [path, label] of spacingFields) {
+        if (commit(id, path, label) === false) return spacingError
+      }
     }
   }
-  return { forFrame, input, discard, clear, commit, commitAll }
+  return { forFrame, input, discard, clear, commit, commitAll, hasHiddenChanges }
 }
 
 export type SpacingDrafts = ReturnType<typeof useSpacingDrafts>

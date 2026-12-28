@@ -2,6 +2,7 @@
 import { createRenderer, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
+import * as engine from '../engine/index.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
@@ -109,8 +110,8 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
       win.innerHeight = h
       for (const fn of listeners.get('resize') ?? []) fn(new Event('resize'))
     },
-    /** A key or the pointer, as the window hears it before anything in the page does. */
-    press(type: 'keydown' | 'pointerdown', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
+    /** What the window hears before anything in the page does. */
+    press(type: 'keydown' | 'pointerdown' | 'pagehide', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
     keydown(target: Node, key: string, code = key, modifiers: Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey'>> = {}) {
       const path: Node[] = []
       for (let node: Node | undefined = target; node; node = node.parent) path.push(node)
@@ -1816,10 +1817,180 @@ test('Save in Easy keeps hidden spacing on its own frames without changing the s
   expect(editor.graph.getNode(other.id)).toMatchObject({ itemSpacing: 20, paddingTop: 12 })
 })
 
+function spacingDesign() {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const app = designerDocks()
+  const { graph, page, editor, win, input, field, root } = app
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  async function foldGap() {
+    await nextTick()
+    input('Gap', '27').focus()
+    expect(field('Gap').value).toBe('27')
+    win.dispatchResize(1279, 900)
+    await nextTick()
+    expect(field('Gap')).toBeUndefined()
+    expect(frame.itemSpacing).toBe(8)
+  }
+  const saved = () => vi.waitFor(() => expect(textContent(root)).toContain('Saved in this browser'), { timeout: 10_000 })
+  const save = () => win.keydown(field('Gap') ?? app.button('Properties')!, 's', 'KeyS', { ctrlKey: true })
+  return { ...app, frame, foldGap, save, saved }
+}
+
+function captureFile() {
+  const write = vi.fn(async (_: Uint8Array) => {})
+  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: async () => {} }) })
+  return write
+}
+
+test('renaming a design autosaves the folded Gap with the title', async () => {
+  const { editor, frame, input, foldGap, saved } = spacingDesign()
+  await foldGap()
+  input('Design title', 'Renamed')
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.name).toBe('Renamed')
+  const stored = await store.load(design!.id)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test('autosave keeps a folded Gap while another frame’s Gap is still being typed', async () => {
+  const { editor, graph, page, frame, win, input, field, foldGap, saved } = spacingDesign()
+  const other = graph.createNode('FRAME', page.id, { ...flow, itemSpacing: 20 })
+  await foldGap()
+  input('Design title', 'Renamed')
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  input('Gap', '35').focus()
+  await saved()
+  expect(field('Gap').value).toBe('35')
+  expect(other.itemSpacing).toBe(20)
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test('a folded Gap entered after the first snapshot survives the late save under the same id', async () => {
+  const { editor, frame, save, foldGap, saved } = spacingDesign()
+  await nextTick()
+  const serialize = vi.spyOn(engine, 'serializeDocument').mockImplementationOnce(async source => {
+    const bytes = await serializeDocument(source)
+    await foldGap()
+    return bytes
+  })
+  save()
+  await saved()
+  expect(serialize).toHaveBeenCalledTimes(2)
+  const store = createBrowserStore()
+  const designs = await store.list()
+  expect(designs).toMatchObject([{ revision: 2 }])
+  const stored = await store.load(designs[0]!.id)
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['Open', 'pagehide', 'autosave'])('%s keeps a folded Gap even when the rest of the design is already saved', async action => {
+  const { editor, frame, win, field, root, foldGap, save, saved } = spacingDesign()
+  await nextTick()
+  save()
+  await saved()
+  const store = createBrowserStore()
+  const [original] = await store.list()
+  await foldGap()
+  if (action === 'Open') {
+    const file = new File([new Uint8Array(await serializeDocument(editor))], 'Other.fig')
+    ;(field('Open design').onChange as Function)({ target: { files: [file] } })
+    await vi.waitFor(() => expect(field('Design title').value).toBe('Other'), { timeout: 10_000 })
+  } else if (action === 'pagehide') {
+    win.press('pagehide')
+    await nextTick()
+    expect(frame.itemSpacing).toBe(27)
+  } else {
+    expect(textContent(root)).toContain('Unsaved changes')
+  }
+  await saved()
+  if (action === 'Open') expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(8)
+  const stored = await store.load(original!.id)
+  expect(stored?.meta.revision).toBe(original!.revision + 1)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['storage warning', 'export Retry'])('the %s saves the folded Gap in the exported file', async source => {
+  const { editor, frame, button, click, root, foldGap, save, saved } = spacingDesign()
+  const write = captureFile()
+  await nextTick()
+  const warningButton = () => findAll(root, n => n.parent?.class === 'shell-notice' && textContent(n) === 'Save as file')[0]
+  if (source === 'storage warning') {
+    save()
+    await saved()
+    expect(warningButton()).toBeTruthy()
+  } else {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    write.mockRejectedValueOnce(new Error('Disk full'))
+    click(button('Save as file'))
+    await vi.waitFor(() => expect(button('Retry')).toBeTruthy(), { timeout: 10_000 })
+  }
+  await foldGap()
+  click(source === 'storage warning' ? warningButton() : button('Retry'))
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(source === 'storage warning' ? 1 : 2), { timeout: 10_000 })
+  expect(await openFigBytes(editor, write.mock.lastCall![0])).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test('Undo and Redo show the frame’s page after saving its folded Gap from another page', async () => {
+  const { editor, graph, page, frame, foldGap, save, saved } = spacingDesign()
+  const second = graph.addPage('Page 2')
+  await foldGap()
+  key('page-after')
+  await shows(editor, second.id)
+  save()
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  expect(editor.state.currentPageId).toBe(second.id)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(editor.state.currentPageId).toBe(page.id)
+  key('page-after')
+  await shows(editor, second.id)
+  editor.redoAction()
+  expect(frame.itemSpacing).toBe(27)
+  expect(editor.state.currentPageId).toBe(page.id)
+})
+
+test.each(['browser', 'file'])('a refused folded Gap stops the %s save and offers Retry in the toolbar', async target => {
+  const { editor, frame, button, root, click, foldGap, save, saved } = spacingDesign()
+  const write = captureFile()
+  await foldGap()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const start = editor.beginNodePreview
+  vi.spyOn(editor, 'beginNodePreview').mockImplementationOnce(label => {
+    const preview = start(label)
+    preview.commit = () => { throw Error('private name') }
+    return preview
+  })
+  if (target === 'browser') save()
+  else click(button('Save as file'))
+  const toolbar = findAll(root, n => n.class === 'file-controls')[0]!
+  await vi.waitFor(() => expect(textContent(root)).toMatch(/Retry|Saved in this browser|File saved\./), { timeout: 10_000 })
+  expect(textContent(toolbar)).toContain('Couldn’t change the spacing.')
+  expect(log.mock.calls).toEqual([['design.designer.action_failed']])
+  expect(frame.itemSpacing).toBe(8)
+  expect(write).not.toHaveBeenCalled()
+  expect(await createBrowserStore().list()).toEqual([])
+  click(button('Retry'))
+  if (target === 'browser') await saved()
+  else await vi.waitFor(() => expect(write).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  expect(frame.itemSpacing).toBe(27)
+})
+
 test('Save as file applies hidden spacing but skips invalid padding and a newly locked frame', async () => {
   const { graph, page, editor, win, input, spacing, click, button, root } = designerDocks()
-  const write = vi.fn()
-  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: async () => {} }) })
+  const write = captureFile()
   const locked = graph.createNode('FRAME', page.id, flow)
   const frame = graph.createNode('FRAME', page.id, flow)
   editor.select([locked.id])

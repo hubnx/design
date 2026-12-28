@@ -29,9 +29,9 @@ provideEditor(editor)
 const initialTemplate = launch.kind === 'template' ? getTemplate(launch.template) : undefined
 const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?.title ?? 'Untitled'
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
-const storage = createAutosaveController(editor, { initialTitle, initialJob })
 const view = createViewController()
-const spacing = useSpacingDrafts(editor)
+const spacing = useSpacingDrafts(editor, view)
+const storage = createAutosaveController(editor, { initialTitle, initialJob, drafts: spacing })
 // Neither view shows the other's controls, so nothing begun in one goes on in the other.
 watch(() => view.effective, (next) => {
   try { endEdits(editor) } catch (error) { console.error('design.view.edit_left_open', error) }
@@ -236,7 +236,7 @@ async function openTemplate(id: string) {
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
-        <FileControls :storage="storage" :canvas-ready="canvasReady" @before-save="spacing.commitAll" @announce="announce" />
+        <FileControls :storage="storage" :canvas-ready="canvasReady" @announce="announce" />
         <div v-if="view.canChoose" class="view-choice" role="group" aria-label="Editor view">
           <button v-for="option in (['easy', 'designer'] as const)" :key="option" type="button"
             class="choice-segment" :class="{ selected: view.effective === option }"

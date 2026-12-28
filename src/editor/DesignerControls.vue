@@ -80,7 +80,7 @@ const selectionLocked = computed(() => { void editor.state.sceneVersion; return 
 const canCombine = computed(() => commands['selection.createComponentSet'].enabled.value && regroups.value)
 const hasComponentSection = computed(() => canComponent.value || canCombine.value ||
   commands['selection.createInstance'].enabled.value || variantAuthoring.active.value || variantControls.value.length > 0)
-const showProperties = computed(() => props.view.effective === 'designer' && !props.view.isFolded('right'))
+const showProperties = computed(() => props.view.showProperties)
 const isOverlay = computed(() => props.view.band === 'medium')
 
 function runSafe(fn: () => unknown, message: string, at: ErrorPlace = 'properties') {

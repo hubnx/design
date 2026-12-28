@@ -18,12 +18,20 @@ export function pageBeside(editor: Editor, step: 1 | -1) {
   return at < 0 ? undefined : pages[at + step]?.id
 }
 
+const madeOn = new WeakMap<object, string>()
+
+/** A draft may be kept after its page was left. Only redirect the step that edit just made. */
+export function rememberNodePage(editor: Editor, id: string, previous: object | undefined) {
+  const step = editor.undo.peekUndo()
+  const page = editor.graph.pageOf(id)
+  if (step && step !== previous && page) madeOn.set(step, page)
+}
+
 /**
  * Undo and Redo show the page their step was made on before the engine takes it: it would change another page out of sight,
  * where what is open here goes on, and leaving a page after a path is reopened on it loses Redo.
  */
 export function showHistoryPages(editor: Editor) {
-  const madeOn = new WeakMap<object, string>()
   const stop = editor.onEditorEvent('history:changed', (change, step) => {
     if (change === 'record' && step) madeOn.set(step, editor.state.currentPageId)
   })

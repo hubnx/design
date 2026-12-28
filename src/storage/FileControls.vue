@@ -5,7 +5,7 @@ import { isSaveShortcut } from '../editor/focus.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
-const emit = defineEmits<{ announce: [message: string]; beforeSave: [] }>()
+const emit = defineEmits<{ announce: [message: string] }>()
 const saveLabels = { saving: 'Saving…', saved: 'Saved', unsaved: 'Unsaved changes', idle: '', error: '' }
 watch(() => {
   const { status, saveError, openError, exportErrors, notice } = props.storage.state
@@ -43,12 +43,10 @@ function onFileChange(event: Event) {
 }
 
 function saveNow() {
-  emit('beforeSave')
   void props.storage.saveNow()
 }
 
 async function saveAsFile(id?: number) {
-  if (id === undefined) emit('beforeSave')
   if (await (id === undefined ? props.storage.saveAsFile() : props.storage.retryExport(id))) {
     emit('announce', window.showSaveFilePicker ? 'File saved.' : 'Download started.')
   }
