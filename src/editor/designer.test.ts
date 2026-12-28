@@ -1,7 +1,7 @@
 // @vitest-environment vue-client
 import { createRenderer, defineComponent, h, nextTick, onMounted, onUnmounted } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import type { Editor, SceneGraph, SceneNode } from '../engine/index.ts'
+import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
@@ -46,7 +46,7 @@ vi.mock('../engine/index.ts', async (importOriginal) => {
     },
     CanvasRoot,
     CanvasSurface,
-    useEditorKeyboard(options: NonNullable<typeof harness.keys>) { harness.keys = options },
+    useEditorKeyboard: vi.fn((options: NonNullable<typeof harness.keys>) => { harness.keys = options }),
   }
 })
 
@@ -90,11 +90,13 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   const storage = createMemoryStorage()
   for (const [k, v] of Object.entries(initialStorage ?? {})) storage.setItem(k, v)
   const listeners = new Map<string, Set<EventListener>>()
+  const capture = new Set<EventListener>()
   const win = {
     innerWidth: width,
     innerHeight: height,
     location: { search: '' },
-    addEventListener(type: string, fn: EventListener) {
+    addEventListener(type: string, fn: EventListener, options?: boolean | AddEventListenerOptions) {
+      if (options === true || (options && options.capture)) capture.add(fn)
       const set = listeners.get(type) ?? new Set()
       set.add(fn)
       listeners.set(type, set)
@@ -107,6 +109,19 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
     },
     /** A key or the pointer, as the window hears it before anything in the page does. */
     press(type: 'keydown' | 'pointerdown', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
+    keydown(target: Node, key: string, code = key) {
+      const path: Node[] = []
+      for (let node: Node | undefined = target; node; node = node.parent) path.push(node)
+      const event = Object.assign(new Event('keydown', { cancelable: true }), {
+        key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, composedPath: () => path,
+      })
+      Object.defineProperty(event, 'target', { value: target })
+      const handlers = listeners.get('keydown')!
+      for (const fn of handlers) if (capture.has(fn)) fn(event)
+      for (const node of path) if (!event.cancelBubble && typeof node.onKeydown === 'function') node.onKeydown(event)
+      if (!event.cancelBubble) for (const fn of handlers) if (!capture.has(fn)) fn(event)
+      return event
+    },
   }
   vi.stubGlobal('window', win)
   vi.stubGlobal('localStorage', storage)
@@ -115,7 +130,13 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: vi.fn(), scrollIntoView: () => {},
+        tag, tagName: tag.toUpperCase(), children: [], focus: vi.fn(), scrollIntoView: () => {}, scrollTop: 0,
+        closest(selector: string) {
+          for (let parent: Node | undefined = node; parent; parent = parent.parent) {
+            if (selector.includes('[data-layer-search]') && parent['data-layer-search'] != null) return parent
+          }
+          return null
+        },
         getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
         addEventListener(type: string, fn: EventListener) { node[`__ev_${type}`] = fn },
         removeEventListener(type: string) { delete node[`__ev_${type}`] },
@@ -1442,9 +1463,13 @@ test('Layers search combines literal names and kinds across collapsed, hidden an
   await search('  BRING.1  ', 'Frames')
   expect(field('Layer name').focus).toHaveBeenCalled()
   expect(names()).toEqual([second.name, nested.name])
+  click(row(nested.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(nested.id)
   click(button('Clear'))
   await nextTick()
   expect(button('Expand Cards')).toBeTruthy()
+  expect(names()).not.toContain(nested.name)
   for (const [kind, name] of [['Pictures', 'Bring.1 photo'], ['Components', 'Bring.1 copy'], ['Text', 'Bring.1 title']] as const) {
     enter(field('Type'), kind)
     await nextTick()
@@ -1506,30 +1531,104 @@ test('Layers search pages in tree order, follows renames and resets on page chan
   expect(field('Type').value).toBe('All layers')
 })
 
-test('Layers search keeps shortcut letters and Escape on its buttons away from the canvas', async () => {
-  const { editor, graph, page, search, button, field, root } = designerDocks()
+test('Layers keeps a scrollable row below the filters and blend controls on short screens', () => {
+  const css = readFileSync(join(import.meta.dirname, 'designer.css'), 'utf8')
+  expect(css).toMatch(/\.layers-section > :has\(> \.layer-list\)\s*\{[^}]*min-height: var\(--space-16\)/)
+  expect(css).toMatch(/\.layers-section\s*\{[^}]*overflow-y: auto/)
+})
+
+test('Layers searches the page even when the slide on stage is empty', async () => {
+  const { editor, graph, root, names, search, input } = designerDocks()
+  const first = editor.addSlide()!
+  const second = editor.addSlide()!
+  graph.createNode('FRAME', second, box('On slide two'))
+  editor.focusSlide(first)
+  await vi.waitFor(() => expect(textContent(root)).toContain('No layers yet'), { timeout: 10_000 })
+  await search('slide two', 'Frames')
+  expect(textContent(root)).toContain('1–1 of 1')
+  expect(names()).toEqual(['On slide two'])
+  expect(textContent(root)).not.toContain('No layers yet')
+  input('Layer name', 'missing')
+  await nextTick()
+  expect(textContent(root)).toContain('No matching layers')
+  expect(textContent(root)).not.toContain('No layers yet')
+})
+
+test('each full page of matches starts at the top', async () => {
+  const { root, graph, page, search, click, names } = designerDocks()
+  for (let i = 0; i < 100; i++) graph.createNode('FRAME', page.id, box('Item ' + i))
+  await nextTick()
+  await search('item')
+  const list = () => findAll(root, n => n.class === 'layer-list')[0]!
+  for (const [label, first] of [['Next', 'Item 49'], ['Previous', 'Item 99']] as const) {
+    list().scrollTop = 2000
+    click(findAll(root, n => n.tag === 'button' && textContent(n) === label)[0])
+    await nextTick()
+    expect(names()[0]).toBe(first)
+    expect(list().scrollTop).toBe(0)
+  }
+})
+
+test('Layers keeps letters, Space in Type and Escape on Clear away from the canvas shortcuts', async () => {
+  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+  vi.mocked(useEditorKeyboard).mockImplementationOnce(engine.useEditorKeyboard)
+  for (const name of ['Element', 'HTMLElement', 'HTMLTextAreaElement']) vi.stubGlobal(name, class {})
+  vi.stubGlobal('HTMLInputElement', class { static [Symbol.hasInstance](node: Node) { return node?.tag === 'input' } })
+  vi.stubGlobal('HTMLButtonElement', class { static [Symbol.hasInstance](node: Node) { return node.tag === 'button' } })
+  const { editor, graph, page, search, button, field, root, win } = designerDocks()
   const layer = graph.createNode('FRAME', page.id, box('Result'))
   editor.select([layer.id])
   await nextTick()
   await search('r')
-  const region = findAll(root, n => n.class === 'dock-section layers-section')[0]!
-  const ignores = (node: Node, key: string) => harness.keys!.ignore({ key, target: {
-    tagName: node.tag!.toUpperCase(), closest: (selector: string) => selector.includes('[data-layer-search]') && region['data-layer-search'] != null,
-  } } as unknown as KeyboardEvent)
-  expect(ignores(field('Layer name'), 'r')).toBe(true)
+  expect(win.keydown(field('Layer name'), 'r', 'KeyR').defaultPrevented).toBe(false)
+  expect(win.keydown(field('Type'), 'r', 'KeyR').defaultPrevented).toBe(false)
   expect(editor.state.activeTool).toBe('SELECT')
-  expect(ignores(button('Clear')!, 'Escape')).toBe(true)
+  expect(win.keydown(field('Type'), ' ', 'Space').defaultPrevented).toBe(false)
+  expect(editor.state.activeTool).toBe('SELECT')
   expect(button('Search')!['aria-expanded']).toBe(true)
-  ;(region.onKeydown as Function)({ key: 'Escape', stopPropagation() {}, preventDefault() {} })
+  win.keydown(button('Clear')!, 'Escape')
   await nextTick()
   expect(field('Layer name')).toBeUndefined()
   expect(button('Search')!.focus).toHaveBeenCalled()
   expect(button('Search')!['aria-expanded']).toBe(false)
   expect([...editor.state.selectedIds]).toEqual([layer.id])
+  const canvas = findAll(root, node => node.tag === 'canvas-surface')[0]!
+  win.keydown(canvas, 'r', 'KeyR')
+  expect(editor.state.activeTool).toBe('RECTANGLE')
+  win.keydown(canvas, 'Escape')
+  expect(editor.state.selectedIds.size).toBe(0)
+  expect(win.keydown(canvas, ' ', 'Space').defaultPrevented).toBe(true)
+  expect(editor.state.activeTool).toBe('HAND')
 })
 
 const flow = { name: 'Bring', layoutMode: 'HORIZONTAL', layoutDirection: 'LTR', width: 300, height: 240,
   primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED', paddingTop: 1, paddingRight: 2, paddingBottom: 3, paddingLeft: 4, itemSpacing: 8 } as const
+
+test('folding Properties on resize keeps a spacing draft with its frame until blur', async () => {
+  const { editor, graph, page, root, win, button, click, field, input } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  await nextTick()
+  const panel = findAll(root, node => node.id === 'designer-properties')[0]!
+  panel.matches = (selector: string) => selector === ':focus-within'
+  const gap = input('Gap', '27')
+  expect(gap.value).toBe('27')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  // Some browsers also send blur when the focused input is removed.
+  ;(gap.onBlur as Function)()
+  expect(frame.itemSpacing).toBe(8)
+  await nextTick()
+  expect(button('Properties')!.focus).toHaveBeenCalled()
+  click(button('Properties'))
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  ;(field('Gap').onBlur as Function)()
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+})
 
 test('a saved flex frame found while typing reflows, undoes by value and reopens with the new spacing', async () => {
   const { graph, page, editor, button, click, search, field, spacing, row } = designerDocks()
@@ -1598,15 +1697,34 @@ test('a saved flex frame found while typing reflows, undoes by value and reopens
   expect(saved[1]!.text).toBe('Kept')
 })
 
+test.each(['HORIZONTAL', 'VERTICAL'] as const)('Top right uses physical edges in a %s frame inheriting RTL', async layoutMode => {
+  const { graph, page, editor, button, click } = designerDocks()
+  const parent = graph.createNode('FRAME', page.id, { layoutDirection: 'RTL' })
+  const frame = graph.createNode('FRAME', parent.id, { ...flow, layoutMode, layoutDirection: 'AUTO', primaryAxisAlign: 'CENTER' })
+  const child = graph.createNode('RECTANGLE', frame.id, box('Child'))
+  editor.select([frame.id])
+  await nextTick()
+  click(button('Top right'))
+  await nextTick()
+  expect(child).toMatchObject({ x: 258, y: 1 })
+  expect(button('Top right')!['aria-pressed']).toBe(true)
+  click(button('Top left'))
+  await nextTick()
+  expect(child).toMatchObject({ x: 4, y: 1 })
+  expect(button('Top left')!['aria-pressed']).toBe(true)
+})
+
 test('alignment follows both axes, preserves RTL and wrapping, and replaces Space between', async () => {
   const { graph, page, editor, button, click, field, root } = designerDocks()
   const frame = graph.createNode('FRAME', page.id, { ...flow, layoutDirection: 'RTL', layoutWrap: 'WRAP', counterAxisAlign: 'BASELINE' })
+  const child = graph.createNode('RECTANGLE', frame.id, box('Child'))
   editor.select([frame.id])
   await nextTick()
   expect(textContent(root)).toContain('Baseline')
   click(button('Top right'))
   await nextTick()
-  expect(frame).toMatchObject({ primaryAxisAlign: 'MAX', counterAxisAlign: 'MIN' })
+  expect(child).toMatchObject({ x: 258, y: 1 })
+  expect(frame).toMatchObject({ primaryAxisAlign: 'MIN', counterAxisAlign: 'MIN' })
   expect(button('Top right')!['aria-pressed']).toBe(true)
   click(button('Space between'))
   await nextTick()
@@ -1623,7 +1741,8 @@ test('alignment follows both axes, preserves RTL and wrapping, and replaces Spac
   click(button('Top right'))
   await nextTick()
   expect(field('Gap').disabled).toBe(false)
-  expect(frame).toMatchObject({ primaryAxisAlign: 'MIN', counterAxisAlign: 'MAX', layoutDirection: 'RTL', layoutWrap: 'WRAP', primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
+  expect(child).toMatchObject({ x: 258, y: 1 })
+  expect(frame).toMatchObject({ primaryAxisAlign: 'MIN', counterAxisAlign: 'MIN', layoutDirection: 'RTL', layoutWrap: 'WRAP', primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
   expect(editor.undo.peekUndo()?.label).toBe('Alignment Top right')
   editor.undoAction()
   expect(frame.primaryAxisAlign).toBe('SPACE_BETWEEN')

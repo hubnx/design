@@ -10,7 +10,7 @@ export { useConstraints } from '@open-pencil/vue/controls/constraints'
 export { useLayout } from '@open-pencil/vue/controls/layout'
 export { useComponentProperties } from '@open-pencil/vue/controls/component-props'
 export { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
-export { LayerTreeRoot, buildLayerTreeModel, visibleLayerRows, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
+export { LayerTreeRoot, buildLayerTreeModel, useLayerTree, visibleLayerRows, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
 export { usePageList } from '@open-pencil/vue/primitives/PageList'
 export type { BlendMode, ConstraintType, Tool }
 /** Every blend mode a layer can take. A new layer has Pass through. */

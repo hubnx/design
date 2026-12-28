@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, toRaw, useTemplateRef, watch } from 'vue'
+import { computed, defineComponent, nextTick, onUnmounted, ref, toRaw, useTemplateRef, watch } from 'vue'
 import {
   BLEND_MODES, CONSTRAINT_OPTIONS, DESIGNER_TOOLS, LayerThumbnails, LayerTreeRoot, buildLayerTreeModel, visibleLayerRows, canEditNodeSize, canRegroup, combineAsVariants, leaveVariables,
-  useAppearance, useComponentProperties, useConstraints, useEditorCommands, useLayout, usePageList, useVariantAuthoring,
+  useAppearance, useComponentProperties, useConstraints, useEditorCommands, useLayerTree, useLayout, usePageList, useVariantAuthoring,
   type BlendMode, type ConstraintType, type EditorCommandId, type LayerRow, type Tool,
 } from '../engine/designer.ts'
 import { endEdits } from '../engine/document-io.ts'
@@ -28,6 +28,7 @@ onUnmounted(() => thumbnails.dispose())
 const componentProps = useComponentProperties()
 const variantAuthoring = useVariantAuthoring()
 const propertiesButton = useTemplateRef<HTMLButtonElement>('propertiesButton')
+const showPropertiesButton = useTemplateRef<HTMLButtonElement>('showPropertiesButton')
 const closePropertiesButton = useTemplateRef<HTMLButtonElement>('closePropertiesButton')
 const sizeErrors = ref({ width: '', height: '' })
 type ErrorPlace = 'pages' | 'layers' | 'properties' | 'tools' | 'spacing'
@@ -101,6 +102,9 @@ const kindLabel = (type: string) => type.toLowerCase().replaceAll('_', ' ')
 const sentence = (value: string) => value.charAt(0) + kindLabel(value).slice(1)
 const constraintVal = (v: unknown) => (typeof v === 'string' ? v : '')
 function closeProperties() { props.view.setFolded('right', true); if (isOverlay.value) propertiesButton.value?.focus() }
+function keepPropertiesFocus({ el }: { el: HTMLElement }) {
+  if (el.matches?.(':focus-within')) void nextTick(() => (propertiesButton.value ?? showPropertiesButton.value)?.focus())
+}
 function toggleProperties() {
   const opening = !showProperties.value
   props.view.toggleFold('right')
@@ -199,6 +203,15 @@ watch(total, count => { if (first.value >= count) first.value = Math.max(0, Math
 const results = computed(() => matches.value?.slice(first.value, first.value + pageLength))
 const lastPage = computed(() => first.value + pageLength >= total.value)
 
+// The tree expands selected ancestors even while flat results replace it. Keep its disclosure state.
+const KeepDisclosure = defineComponent(() => {
+  const { expanded } = useLayerTree()
+  watch(expanded, (next, previous) => {
+    if (next.length > previous.length) expanded.value = previous
+  }, { flush: 'sync' })
+  return () => null
+})
+
 function selectMatch(id: string, event: MouseEvent) {
   // Finishing an empty text edit can remove the very row just pressed.
   if (!editor.graph.getNode(id)) return layerName.value?.focus()
@@ -251,7 +264,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
   }, 'Couldn’t resize the selection.')
 }
 
-const frame = computed(() => showProperties.value && layout.isFlex.value && layout.node.value?.type === 'FRAME' ? layout.node.value : null)
+const frame = computed(() => layout.isFlex.value && layout.node.value?.type === 'FRAME' ? layout.node.value : null)
 const unavailable = computed(() => !props.canvasReady ? 'Waiting for the canvas to start.' :
   editor.state.hostRestrictions.readOnly ? 'This file is read-only. Open an editable copy.' : '')
 const spacingFields = [
@@ -284,7 +297,7 @@ function tuneFrame(label: string, apply: (node: SceneNode) => void) {
 }
 function commitSpacing(path: Spacing, label: string) {
   const draft = drafts.value[path]
-  if (!draft || draft.id !== frame.value?.id) return
+  if (!showProperties.value || !draft || draft.id !== frame.value?.id) return
   const { raw } = draft
   const value = Number(raw)
   if (!raw || !Number.isFinite(value) || (path !== 'itemSpacing' && value < 0)) {
@@ -320,9 +333,19 @@ function spacingKey(event: KeyboardEvent, path: Spacing) {
 }
 
 const positions = ['Top left', 'Top center', 'Top right', 'Middle left', 'Center', 'Middle right', 'Bottom left', 'Bottom center', 'Bottom right']
-const alignment = computed(() => layout.alignGrid.value.map(({ primary, counter }, index) => ({
-  primary, counter, name: positions[index]!, selected: primary === frame.value?.primaryAxisAlign && counter === frame.value?.counterAxisAlign,
-})))
+const alignment = computed(() => {
+  const node = frame.value
+  if (!node) return []
+  // The engine's columns run from start to end. The button names describe physical edges.
+  const rtl = editor.graph.closest(node.id, layer => layer.layoutDirection !== 'AUTO')?.layoutDirection === 'RTL'
+  const grid = layout.alignGrid.value
+  return positions.map((name, index) => {
+    const column = index % 3
+    const rowStart = index - column
+    const { primary, counter } = grid[rowStart + (rtl ? 2 - column : column)]!
+    return { primary, counter, name, selected: primary === node.primaryAxisAlign && counter === node.counterAxisAlign }
+  })
+})
 function setGapAuto(auto: boolean) {
   tuneFrame(auto ? 'Space between on' : 'Space between off', () => layout.setGapAuto(auto))
 }
@@ -367,7 +390,7 @@ function setGapAuto(auto: boolean) {
           </label>
           <div class="filter-row">
             <label class="field-label">Type
-              <select class="prop-select" aria-label="Type" :value="layerType" @change="layerType = ($event.target as HTMLSelectElement).value">
+              <select class="prop-select" aria-label="Type" :value="layerType" @keydown.space.stop @change="layerType = ($event.target as HTMLSelectElement).value">
                 <option v-for="(_, kind) in layerTypes" :key="kind">{{ kind }}</option>
               </select>
             </label>
@@ -398,11 +421,12 @@ function setGapAuto(auto: boolean) {
             @change="setOpacity(($event.target as HTMLInputElement).value)"><span class="field-unit">%</span></span>
         </div>
         <LayerTreeRoot v-slot="{ visibleRows, expanded, selectedIds, actions }">
-          <div v-if="visibleRows.length === 0" class="empty-layers">
+          <KeepDisclosure v-if="results" />
+          <div v-if="(results ? allRows : visibleRows).length === 0" class="empty-layers">
             <h3>No layers yet</h3><p>Add text or a picture.</p>
             <button type="button" class="button-secondary" :disabled="!canvasReady" :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'" @click="addText">Add text</button>
           </div>
-          <ul v-else v-rove class="layer-list" role="list">
+          <ul v-else :key="'page-' + first" v-rove class="layer-list" role="list">
             <li v-for="row in results ?? visibleRows" @vue:before-unmount="keepSearchFocus" :key="row.node.id" data-rove-row class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
               :style="{ paddingInlineStart: `min(var(--indent-limit), var(--space-2) + ${results ? 0 : row.level - 1} * var(--space-3))` }">
               <button v-if="!results && row.hasChildren" data-rove="expand" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
@@ -432,11 +456,12 @@ function setGapAuto(auto: boolean) {
 
   <Teleport :to="toRaw(rightHost)">
     <div v-if="!showProperties && !isOverlay" class="dock-collapsed right-collapsed">
-      <button type="button" class="icon-button" aria-label="Show Properties" aria-expanded="false" title="Show Properties" @click="view.setFolded('right', false)">
+      <button ref="showPropertiesButton" type="button" class="icon-button" aria-label="Show Properties" aria-expanded="false" title="Show Properties" @click="view.setFolded('right', false)">
         <svg class="icon-row" v-bind="SVG"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18" /></svg>
       </button>
     </div>
-    <aside v-if="showProperties" id="designer-properties" class="designer-dock right-dock" :class="{ overlay: isOverlay }" aria-labelledby="designer-properties-title" @keydown.esc.stop="isOverlay ? closeProperties() : focusCanvas(editor)">
+    <aside v-if="showProperties" id="designer-properties" class="designer-dock right-dock" :class="{ overlay: isOverlay }" aria-labelledby="designer-properties-title"
+      @vue:before-unmount="keepPropertiesFocus" @keydown.esc.stop="isOverlay ? closeProperties() : focusCanvas(editor)">
       <div class="panel-header">
         <h2 id="designer-properties-title">Properties</h2>
         <button ref="closePropertiesButton" type="button" class="icon-button compact" :aria-label="isOverlay ? 'Close Properties' : 'Hide Properties'" :title="isOverlay ? 'Close' : 'Hide Properties'" @click="closeProperties">
