@@ -8,13 +8,17 @@ import {
 import { endEdits } from '../engine/document-io.ts'
 import { isLocked } from '../engine/easy.ts'
 import { downloadDimensions, useEditor, useSelectionState, type SceneNode } from '../engine/index.ts'
-import { focusCanvas } from './focus.ts'
+import { focusCanvas, focusSettings } from './focus.ts'
 import LayerThumb from './LayerThumb.vue'
 import { vRove } from './rove.ts'
+import { spacingFields, type Spacing, type SpacingDrafts } from './spacing-drafts.ts'
 import type { ViewController } from './view.ts'
 import './designer.css'
 
-const props = defineProps<{ leftHost: HTMLElement; toolbarHost: HTMLElement; rightHost: HTMLElement; canvasReady: boolean; view: ViewController }>()
+const props = defineProps<{
+  leftHost: HTMLElement; toolbarHost: HTMLElement; rightHost: HTMLElement
+  canvasReady: boolean; view: ViewController; spacing: SpacingDrafts
+}>()
 const emit = defineEmits<{ page: [id: string] }>()
 const editor = useEditor()
 const { selectedIds, selectedNode, selectedCount } = useSelectionState()
@@ -76,7 +80,7 @@ const selectionLocked = computed(() => { void editor.state.sceneVersion; return 
 const canCombine = computed(() => commands['selection.createComponentSet'].enabled.value && regroups.value)
 const hasComponentSection = computed(() => canComponent.value || canCombine.value ||
   commands['selection.createInstance'].enabled.value || variantAuthoring.active.value || variantControls.value.length > 0)
-const showProperties = computed(() => !props.view.isFolded('right'))
+const showProperties = computed(() => props.view.effective === 'designer' && !props.view.isFolded('right'))
 const isOverlay = computed(() => props.view.band === 'medium')
 
 function runSafe(fn: () => unknown, message: string, at: ErrorPlace = 'properties') {
@@ -103,12 +107,15 @@ const sentence = (value: string) => value.charAt(0) + kindLabel(value).slice(1)
 const constraintVal = (v: unknown) => (typeof v === 'string' ? v : '')
 function closeProperties() { props.view.setFolded('right', true); if (isOverlay.value) propertiesButton.value?.focus() }
 function keepPropertiesFocus({ el }: { el: HTMLElement }) {
-  if (el.matches?.(':focus-within')) void nextTick(() => (propertiesButton.value ?? showPropertiesButton.value)?.focus())
+  if (el.matches?.(':focus-within')) void nextTick(() => {
+    if (props.view.effective === 'easy') focusSettings()
+    else (propertiesButton.value ?? showPropertiesButton.value)?.focus()
+  })
 }
 function toggleProperties() {
   const opening = !showProperties.value
   props.view.toggleFold('right')
-  if (opening && isOverlay.value) void nextTick(() => closePropertiesButton.value?.focus())
+  if (opening && isOverlay.value && !pending.value) void nextTick(() => closePropertiesButton.value?.focus())
 }
 
 /** What is being typed, drawn or moved ends before another tool is taken up; the pen picked again lets its path go on. */
@@ -151,6 +158,7 @@ function newPage() {
 const onLayer = (act: () => void, message: string) => change(act, message, 'layers')
 const searchButton = useTemplateRef<HTMLButtonElement>('searchButton')
 const layerName = useTemplateRef<HTMLInputElement>('layerName')
+const layerList = useTemplateRef<HTMLUListElement>('layerList')
 const searchOpen = ref(false)
 const query = ref('')
 const allLayers = 'All layers'
@@ -185,6 +193,9 @@ function toggleSearch() {
 onUnmounted(editor.onEditorEvent('graph:replaced', closeSearch))
 watch([currentPageId, () => props.view.isFolded('left')], closeSearch)
 watch([query, layerType], () => { first.value = 0 })
+watch([query, layerType, first], () => {
+  if (layerList.value) layerList.value.scrollTop = 0
+}, { flush: 'post' })
 
 // Only a filter needs the descendants of closed rows. Reuse this snapshot across keystrokes.
 const allRows = computed(() => {
@@ -215,6 +226,7 @@ const KeepDisclosure = defineComponent(() => {
 function selectMatch(id: string, event: MouseEvent) {
   // Finishing an empty text edit can remove the very row just pressed.
   if (!editor.graph.getNode(id)) return layerName.value?.focus()
+  if (editor.state.focusedSlideId) editor.focusSlide(editor.graph.closest(id, node => node.type === 'SLIDE')?.id ?? null)
   const additive = !event.shiftKey && (event.ctrlKey || event.metaKey)
   editor.select([id], additive)
   if (!additive) editor.enterContainerOf(id)
@@ -267,15 +279,13 @@ function commitSize(axis: 'width' | 'height', raw: string) {
 const frame = computed(() => layout.isFlex.value && layout.node.value?.type === 'FRAME' ? layout.node.value : null)
 const unavailable = computed(() => !props.canvasReady ? 'Waiting for the canvas to start.' :
   editor.state.hostRestrictions.readOnly ? 'This file is read-only. Open an editable copy.' : '')
-const spacingFields = [
-  ['itemSpacing', 'Gap'], ['paddingTop', 'Padding top'], ['paddingRight', 'Padding right'],
-  ['paddingBottom', 'Padding bottom'], ['paddingLeft', 'Padding left'],
-] as const
-type Spacing = typeof spacingFields[number][0]
-const drafts = ref<Partial<Record<Spacing, { id: string; raw: string }>>>({})
-const errors = ref<Partial<Record<Spacing, string>>>({})
+const { drafts, pending } = props.spacing
 const announcement = ref('')
-watch(() => frame.value?.id, () => { drafts.value = {}; errors.value = {}; announcement.value = '' })
+watch(() => frame.value?.id, id => {
+  announcement.value = ''
+  // Undo can remove auto layout without changing the selection.
+  if (!id) props.spacing.clear()
+})
 
 function tuneFrame(label: string, apply: (node: SceneNode) => void) {
   const shown = frame.value
@@ -301,10 +311,9 @@ function commitSpacing(path: Spacing, label: string) {
   const { raw } = draft
   const value = Number(raw)
   if (!raw || !Number.isFinite(value) || (path !== 'itemSpacing' && value < 0)) {
-    errors.value[path] = path === 'itemSpacing' ? 'Enter a gap in pixels.' : 'Use zero or more pixels.'
+    draft.error = path === 'itemSpacing' ? 'Enter a gap in pixels.' : 'Use zero or more pixels.'
     return
   }
-  delete errors.value[path]
   if (value === frame.value[path]) { delete drafts.value[path]; return }
   tuneFrame(`${label} ${value} px`, node => {
     const previous = node[path]
@@ -314,7 +323,7 @@ function commitSpacing(path: Spacing, label: string) {
     layout.commitProp(path, value, previous)
   })
   if (actionError.value?.at === 'spacing') {
-    errors.value[path] = actionError.value.message
+    draft.error = actionError.value.message
     actionError.value = null
   } else delete drafts.value[path]
 }
@@ -323,12 +332,11 @@ function spacingKey(event: KeyboardEvent, path: Spacing) {
   if (event.key === 'Escape') {
     event.stopPropagation()
     delete drafts.value[path]
-    delete errors.value[path]
     field.value = String(frame.value![path])
   }
   if (event.key === 'Enter') {
     field.blur()
-    if (errors.value[path]) field.focus()
+    if (drafts.value[path]?.error) field.focus()
   }
 }
 
@@ -426,7 +434,7 @@ function setGapAuto(auto: boolean) {
             <h3>No layers yet</h3><p>Add text or a picture.</p>
             <button type="button" class="button-secondary" :disabled="!canvasReady" :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'" @click="addText">Add text</button>
           </div>
-          <ul v-else :key="'page-' + first" v-rove class="layer-list" role="list">
+          <ul v-else ref="layerList" v-rove class="layer-list" role="list">
             <li v-for="row in results ?? visibleRows" @vue:before-unmount="keepSearchFocus" :key="row.node.id" data-rove-row class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
               :style="{ paddingInlineStart: `min(var(--indent-limit), var(--space-2) + ${results ? 0 : row.level - 1} * var(--space-3))` }">
               <button v-if="!results && row.hasChildren" data-rove="expand" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
@@ -529,12 +537,13 @@ function setGapAuto(auto: boolean) {
                   <span class="field-box">
                     <input :id="path" class="number-input" type="number" step="any" :min="path === 'itemSpacing' ? undefined : 0"
                       :aria-label="label" :value="drafts[path]?.raw ?? frame[path]" :disabled="path === 'itemSpacing' && layout.gapAuto.value"
-                      :aria-invalid="!!errors[path]" :aria-describedby="errors[path] ? path + '-error' : path === 'itemSpacing' && layout.gapAuto.value ? 'gap-hint' : undefined"
+                      :aria-invalid="!!drafts[path]?.error" :aria-describedby="drafts[path]?.error ? path + '-error' : path === 'itemSpacing' && layout.gapAuto.value ? 'gap-hint' : undefined"
+                      @vue:mounted="pending === path && $event.el.focus()"
                       @input="drafts[path] = { id: frame.id, raw: ($event.target as HTMLInputElement).value }" @keydown="spacingKey($event, path)" @blur="commitSpacing(path, label)">
                     <span class="field-unit">px</span>
                   </span>
-                  <span v-if="errors[path]" :id="path + '-error'" class="inline-error" role="alert">
-                    <svg class="icon-row" v-bind="SVG"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>{{ errors[path] }}
+                  <span v-if="drafts[path]?.error" :id="path + '-error'" class="inline-error" role="alert">
+                    <svg class="icon-row" v-bind="SVG"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>{{ drafts[path].error }}
                   </span>
                 </div>
               </div>

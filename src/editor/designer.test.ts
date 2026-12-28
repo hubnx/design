@@ -1,5 +1,5 @@
 // @vitest-environment vue-client
-import { createRenderer, defineComponent, h, nextTick, onMounted, onUnmounted } from 'vue'
+import { createRenderer, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
 import { readFileSync } from 'node:fs'
@@ -126,11 +126,18 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   vi.stubGlobal('window', win)
   vi.stubGlobal('localStorage', storage)
 
+  // A click leaves the field that actually has focus, even after a panel has been rebuilt.
+  let focused: Node | undefined
+  function focus(node: Node) {
+    const previous = focused
+    focused = node
+    if (previous !== node && typeof previous?.onBlur === 'function') previous.onBlur({ target: previous })
+  }
   const root: Node = { tag: 'root', children: [], focus: vi.fn() }
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, tagName: tag.toUpperCase(), children: [], focus: vi.fn(), scrollIntoView: () => {}, scrollTop: 0,
+        tag, tagName: tag.toUpperCase(), children: [], focus: vi.fn(() => focus(node)), scrollIntoView: () => {}, scrollTop: 0,
         closest(selector: string) {
           for (let parent: Node | undefined = node; parent; parent = parent.parent) {
             if (selector.includes('[data-layer-search]') && parent['data-layer-search'] != null) return parent
@@ -141,7 +148,7 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
         addEventListener(type: string, fn: EventListener) { node[`__ev_${type}`] = fn },
         removeEventListener(type: string) { delete node[`__ev_${type}`] },
       }
-      return node
+      return markRaw(node)
     },
     patchProp(el, key, _, value) { el[key] = value },
     setElementText(el, text) { el.text = text },
@@ -182,6 +189,7 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
     n.tag === 'button' && (textContent(n).trim() === label || String(n['aria-label'] ?? '').startsWith(label)))[0]
   const click = (node: Node | undefined, event: Record<string, unknown> = { detail: 1 }) => {
     expect(node, 'expected clickable node').toBeTruthy()
+    focus(node!)
     ;(node!.onClick as (e: Record<string, unknown>) => void)(event)
   }
   return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click }
@@ -1416,10 +1424,11 @@ test('two variant properties changed one right after the other are both taken, h
   await vi.waitFor(() => expect(graph.getNode(id)!.componentId).toBe(last), { timeout: 10_000 })
 })
 
-function designerDocks() {
-  const app = mountEditor(1280, 900, DESIGNER)
+function designerDocks(width = 1280, height = 900) {
+  const app = mountEditor(width, height, DESIGNER)
   const { root, click, button } = app
   const field = (label: string) => findAll(root, n => n['aria-label'] === label)[0]!
+  const list = () => findAll(root, n => n.class === 'layer-list')[0]!
   const names = () => findAll(root, n => n.class === 'layer-name truncate').map(textContent)
   const row = (name: string) => findAll(root, n => n.title === name && n.class === 'layer-select')[0]!
   const input = (label: string, value: string) => {
@@ -1439,7 +1448,7 @@ function designerDocks() {
     enter(field('Type'), kind)
     await nextTick()
   }
-  return { ...app, field, names, row, input, spacing, search }
+  return { ...app, field, list, names, row, input, spacing, search }
 }
 
 test('Layers search combines literal names and kinds across collapsed, hidden and locked layers', async () => {
@@ -1531,17 +1540,27 @@ test('Layers search pages in tree order, follows renames and resets on page chan
   expect(field('Type').value).toBe('All layers')
 })
 
-test('Layers keeps a scrollable row below the filters and blend controls on short screens', () => {
+test('Layers keeps a scrollable row below the filters and blend controls on short screens', async () => {
+  const { graph, page, editor, row, search } = designerDocks(900, 500)
+  const frame = graph.createNode('FRAME', page.id, box('Card'))
+  editor.select([frame.id])
+  await nextTick()
+  await search('card')
+  const list = row(frame.name).parent!.parent!
+  expect(list.class).toBe('layer-list')
+  const section = list.parent!.parent!
+  expect(section.class).toBe('dock-section layers-section')
+  expect(section.children.map(node => node.class)).toEqual(expect.arrayContaining(['layer-filters', 'layer-blend']))
   const css = readFileSync(join(import.meta.dirname, 'designer.css'), 'utf8')
   expect(css).toMatch(/\.layers-section > :has\(> \.layer-list\)\s*\{[^}]*min-height: var\(--space-16\)/)
   expect(css).toMatch(/\.layers-section\s*\{[^}]*overflow-y: auto/)
 })
 
 test('Layers searches the page even when the slide on stage is empty', async () => {
-  const { editor, graph, root, names, search, input } = designerDocks()
+  const { editor, graph, root, names, search, input, click, row } = designerDocks()
   const first = editor.addSlide()!
   const second = editor.addSlide()!
-  graph.createNode('FRAME', second, box('On slide two'))
+  const frame = graph.createNode('FRAME', second, box('On slide two'))
   editor.focusSlide(first)
   await vi.waitFor(() => expect(textContent(root)).toContain('No layers yet'), { timeout: 10_000 })
   await search('slide two', 'Frames')
@@ -1552,14 +1571,40 @@ test('Layers searches the page even when the slide on stage is empty', async () 
   await nextTick()
   expect(textContent(root)).toContain('No matching layers')
   expect(textContent(root)).not.toContain('No layers yet')
+  input('Layer name', 'slide two')
+  await nextTick()
+  expect(editor.state.focusedSlideId).toBe(first)
+  click(row(frame.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(frame.id)
+  expect(editor.state.focusedSlideId).toBe(second)
+})
+
+test('changing either filter starts the first page of matches at the top', async () => {
+  const { graph, page, search, input, field, list, names } = designerDocks()
+  for (let i = 0; i < 50; i++) graph.createNode('FRAME', page.id, box('Card title ' + i))
+  graph.createNode('TEXT', page.id, box('Card title text'))
+  graph.createNode('FRAME', page.id, box('Card body'))
+  await nextTick()
+  await search('card')
+  expect(names()[0]).toBe('Card body')
+  list().scrollTop = 2000
+  input('Layer name', 'card title')
+  await nextTick()
+  expect(names()[0]).toBe('Card title text')
+  expect(list().scrollTop).toBe(0)
+  list().scrollTop = 2000
+  enter(field('Type'), 'Frames')
+  await nextTick()
+  expect(names()[0]).toBe('Card title 49')
+  expect(list().scrollTop).toBe(0)
 })
 
 test('each full page of matches starts at the top', async () => {
-  const { root, graph, page, search, click, names } = designerDocks()
+  const { root, graph, page, search, click, list, names } = designerDocks()
   for (let i = 0; i < 100; i++) graph.createNode('FRAME', page.id, box('Item ' + i))
   await nextTick()
   await search('item')
-  const list = () => findAll(root, n => n.class === 'layer-list')[0]!
   for (const [label, first] of [['Next', 'Item 49'], ['Previous', 'Item 99']] as const) {
     list().scrollTop = 2000
     click(findAll(root, n => n.tag === 'button' && textContent(n) === label)[0])
@@ -1603,6 +1648,83 @@ test('Layers keeps letters, Space in Type and Escape on Clear away from the canv
 
 const flow = { name: 'Bring', layoutMode: 'HORIZONTAL', layoutDirection: 'LTR', width: 300, height: 240,
   primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED', paddingTop: 1, paddingRight: 2, paddingBottom: 3, paddingLeft: 4, itemSpacing: 8 } as const
+
+test('a spacing draft survives the automatic switch to Easy and back without editing the design', async () => {
+  const { graph, page, editor, root, win, field, input, click, button } = designerDocks(900)
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  await nextTick()
+  click(button('Properties'))
+  await nextTick()
+  const panel = findAll(root, node => node.id === 'designer-properties')[0]!
+  panel.matches = (selector: string) => selector === ':focus-within'
+  vi.stubGlobal('document', { querySelector: (selector: string) => selector.startsWith('.easy-rail') ? button('Elements') : null })
+  const gap = input('Gap', '27')
+  gap.focus()
+  expect(gap.value).toBe('27')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  await nextTick()
+  expect(button('Elements')!.focus).toHaveBeenCalled()
+  expect(frame.itemSpacing).toBe(8)
+  win.dispatchResize(900, 900)
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  expect(field('Gap').focus).toHaveBeenCalled()
+  expect(frame.itemSpacing).toBe(8)
+  win.keydown(field('Gap'), 'Escape')
+  await nextTick()
+  expect(Number(field('Gap').value)).toBe(8)
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test('a padding draft waits through Easy only while its frame stays selected', async () => {
+  const { graph, page, editor, win, field, input } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, paddingTop: 20 })
+  editor.select([frame.id])
+  await nextTick()
+  input('Padding top', '12')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(field('Padding top').value).toBe('12')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(Number(field('Padding top').value)).toBe(20)
+  expect(frame.paddingTop).toBe(1)
+})
+
+test('selecting another layer commits the restored Gap to the original frame without refocusing it', async () => {
+  const { graph, page, editor, win, field, input, click, button, row } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, name: 'Other', itemSpacing: 20 })
+  editor.select([frame.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  expect(field('Gap').value).toBe('27')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  click(button('Properties'))
+  await nextTick()
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  expect(frame.itemSpacing).toBe(8)
+  click(row(other.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(other.id)
+  expect(other.itemSpacing).toBe(20)
+  expect(frame.itemSpacing).toBe(27)
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+})
 
 test('folding Properties on resize keeps a spacing draft with its frame until blur', async () => {
   const { editor, graph, page, root, win, button, click, field, input } = designerDocks()

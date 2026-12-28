@@ -17,6 +17,7 @@ import FindReplace from './FindReplace.vue'
 import MemoryMeter from './MemoryMeter.vue'
 import MissingFonts from './MissingFonts.vue'
 import { parseEditorLaunch } from './route.ts'
+import { useSpacingDrafts } from './spacing-drafts.ts'
 import { createViewController } from './view.ts'
 import KeyboardShortcuts from './KeyboardShortcuts.vue'
 import './easy.css'
@@ -30,6 +31,7 @@ const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
 const storage = createAutosaveController(editor, { initialTitle, initialJob })
 const view = createViewController()
+const spacing = useSpacingDrafts(editor)
 // Neither view shows the other's controls, so nothing begun in one goes on in the other.
 watch(() => view.effective, (next) => {
   try { endEdits(editor) } catch (error) { console.error('design.view.edit_left_open', error) }
@@ -301,7 +303,7 @@ async function openTemplate(id: string) {
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>
     <DesignerControls v-if="view.effective === 'designer' && designerLeft && designerToolbar && designerRight"
-      :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight"
+      :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight" :spacing="spacing"
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <ClearingNotice :storage="storage" />
