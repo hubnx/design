@@ -5,6 +5,8 @@ import { IORegistry } from '@open-pencil/core/io'
 import { exportFigFile, isFigPagePending, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { createCanvasKitRasterCodec, headlessRenderer, MAX_RASTER_PIXELS, withHeadlessExport } from '@open-pencil/core/io/formats/raster'
 import { SceneGraph } from '@open-pencil/scene-graph'
+import { imageHeader } from '@open-pencil/scene-graph/images'
+import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { MAX_PAGE_PIXELS } from '../size.ts'
 import { openFigBytes } from './document-io.ts'
 import { downloadDimensions, exportDesign } from './export.ts'
@@ -187,6 +189,125 @@ test('transparent PNG size excludes the removed background shadow and keeps the 
   expect(image.data[3]).toBe(0)
   expect(image.data[(30 * image.width + 30) * 4 + 3]).toBe(255)
   expect(frame.fills).toEqual([background])
+})
+
+async function decodeWebP(result: Awaited<ReturnType<typeof exportDesign>>) {
+  expect(result.mimeType).toBe('image/webp')
+  expect(result.extension).toBe('webp')
+  const bytes = result.data as Uint8Array
+  expect(imageHeader(bytes)?.type).toBe('image/webp')
+  const { width, height, data } = createCanvasKitRasterCodec(await getCanvasKit()).decode(bytes)!
+  function pixel(x: number, y: number) {
+    const i = (y * width + x) * 4
+    return { red: data[i], blue: data[i + 2], alpha: data[i + 3] }
+  }
+  return { size: { width, height }, pixel }
+}
+
+test('WebP toggles the page background without trimming the frame or losing its blue child', async () => {
+  const { editor } = design()
+  for (const transparent of [false, true, false]) {
+    const result = await exportDesign(editor, { format: 'webp', scope: 'page', transparent })
+    const { size, pixel } = await decodeWebP(result)
+    expect(size).toEqual({ width: 200, height: 100 })
+    expect(pixel(0, 0).alpha).toBe(transparent ? 0 : 255)
+    const child = pixel(100, 50)
+    expect(child.alpha).toBe(255)
+    expect(child.blue).toBeGreaterThan(child.red)
+  }
+})
+
+test('transparent WebP measures without the background shadow and keeps those dimensions through quality retries', async () => {
+  const { editor, graph, frame } = design()
+  graph.updateNode(frame.id, { effects: [{ ...blur, type: 'DROP_SHADOW' }] })
+  const options = { format: 'webp', scope: 'page', scale: 2, quality: 90 } as const
+  const opaque = await decodeWebP(await exportDesign(editor, options))
+  expect(opaque.size.width).toBeGreaterThan(400)
+  expect(opaque.size.height).toBeGreaterThan(200)
+  expect(downloadDimensions(editor, 'page', 2, options)).toEqual(opaque.size)
+
+  const clear = { ...options, transparent: true }
+  const measured = downloadDimensions(editor, 'page', 2, clear)
+  expect(measured).toEqual({ width: 400, height: 200 })
+  const full = await exportDesign(editor, clear)
+  expect(full.warnings).toEqual([])
+  const maxBytes = full.data.length - 1
+  const limited = await exportDesign(editor, { ...clear, maxBytes })
+  expect(limited.warnings).toEqual([expect.stringContaining('Quality lowered from 90%')])
+  expect(limited.data.length).toBeLessThanOrEqual(maxBytes)
+  for (const result of [full, limited]) {
+    const { size, pixel } = await decodeWebP(result)
+    expect(size).toEqual(measured)
+    expect(pixel(0, 0).alpha).toBe(0)
+    expect(pixel(60, 60).alpha).toBe(255)
+  }
+})
+
+test('transparent WebP removes a picture fill but keeps the outer stroke and the live picture', async () => {
+  const { editor, graph, frame } = design()
+  const picture = await exportDesign(editor, { format: 'png', scope: 'page' })
+  const fill = stillFramePaint(editor.storeImage(picture.data as Uint8Array))
+  graph.updateNode(frame.id, { fills: [fill], strokes: [{ ...ink, weight: 4, align: 'INSIDE' }] })
+  const options = { format: 'webp', scope: 'page' } as const
+  const opaque = await decodeWebP(await exportDesign(editor, options))
+  expect(opaque.pixel(180, 80).alpha).toBe(255)
+  const clear = await decodeWebP(await exportDesign(editor, { ...options, transparent: true }))
+  expect(clear.pixel(180, 80).alpha).toBe(0)
+  expect(clear.pixel(2, 50).alpha).toBe(255)
+  expect(frame.fills).toEqual([fill])
+})
+
+test('transparent WebP from an imported .fig clears only selected frame roots and preserves edits and history', async () => {
+  const source = design()
+  source.graph.createNode('RECTANGLE', source.child.id, { x: 90, y: 10, width: 20, height: 20, fills: [background] })
+  const editor = createEditor()
+  await openFigBytes(editor, await exportFigFile(source.graph))
+  const { graph } = editor
+  const [outer] = graph.getChildren(editor.state.currentPageId)
+  const [inner] = graph.getChildren(outer.id)
+  const [text, rectangle] = graph.getChildren(inner.id)
+  editor.updateNodeWithUndo(rectangle.id, { name: 'Mark' }, 'Rename')
+  editor.updateNodeWithUndo(rectangle.id, { x: 80 }, 'Move')
+  editor.undoAction()
+  expect(editor.undo.peekUndo()?.label).toBe('Rename')
+  expect(editor.undo.peekRedo()?.label).toBe('Move')
+  function state() {
+    return {
+      fills: [outer, inner, text, rectangle].map(node => structuredClone(graph.getNode(node.id)!.fills)),
+      text: graph.getNode(text.id)!.text,
+      selection: [...editor.state.selectedIds],
+      undo: editor.undo.peekUndo(), redo: editor.undo.peekRedo(),
+    }
+  }
+  expect(state().text).toBe('Print')
+  async function selection(ids: string[], { transparent = true } = {}) {
+    editor.state.selectedIds = new Set(ids)
+    const before = state()
+    const result = await exportDesign(editor, { format: 'webp', scope: 'selection', transparent })
+    expect(state()).toEqual(before)
+    return decodeWebP(result)
+  }
+  const both = [outer.id, inner.id]
+  const original = await selection(both, { transparent: false })
+  expect(original.pixel(0, 0).alpha).toBe(255)
+  const selected = await selection(both)
+  expect(selected.pixel(0, 0).alpha).toBe(0)
+  expect(selected.pixel(105, 60).alpha).toBe(255)
+  const child = await selection([inner.id])
+  expect(child.size).toEqual({ width: 120, height: 50 })
+  expect(child.pixel(85, 40).alpha).toBe(0)
+  expect(child.pixel(100, 20).alpha).toBe(255)
+  const mark = await selection([rectangle.id])
+  expect(mark.size).toEqual({ width: 20, height: 20 })
+  expect(mark.pixel(10, 10).alpha).toBe(255)
+
+  const saved = await exportDesign(editor, { format: 'fig', scope: 'document', transparent: true })
+  const reopened = createEditor()
+  await openFigBytes(reopened, saved.data as Uint8Array)
+  const [frame] = reopened.graph.getChildren(reopened.state.currentPageId)
+  const [nested] = reopened.graph.getChildren(frame.id)
+  expect(frame.fills[0].color).toEqual(background.color)
+  expect(nested.fills[0].color).toEqual(ink.color)
 })
 
 test('JPG paints white behind rounded corners and leaves the live frame alone', async () => {
