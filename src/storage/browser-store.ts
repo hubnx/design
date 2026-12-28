@@ -1,7 +1,12 @@
 import type { Job } from '../jobs.ts'
 
 export const DB_NAME = 'hubnx-design'
-export const DB_VERSION = 1
+export const DB_VERSION = 2
+export const RECENT_PAGE_SIZE = 12
+export type RecentKey = [updatedAt: number, id: string]
+export class UpgradeBlocked extends Error {
+  constructor() { super('Close other Design tabs and try again.') }
+}
 
 export interface DesignMeta { id: string; name: string; job: Job['slug'] | null; updatedAt: number; revision: number }
 export interface StoredDesign { meta: DesignMeta; bytes: Uint8Array }
@@ -12,7 +17,9 @@ export type SaveResult = { status: 'saved'; meta: DesignMeta } | { status: 'conf
 export interface BrowserStore {
   load(id: string): Promise<StoredDesign | null>
   save(input: SaveInput): Promise<SaveResult>
-  list(): Promise<DesignMeta[]>
+  list(page?: { query?: string; after?: RecentKey; signal?: AbortSignal }): Promise<DesignMeta[]>
+  readPreview(id: string, revision: number, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer> | null>
+  savePreview(id: string, revision: number, png: Uint8Array<ArrayBuffer>): Promise<void>
 }
 
 export const finish = <T>(tx: IDBTransaction, value: () => T) => new Promise<T>((resolve, reject) => {
@@ -22,11 +29,13 @@ export const finish = <T>(tx: IDBTransaction, value: () => T) => new Promise<T>(
 })
 
 /** Fails once storage has taken 30 seconds, so that no page waits for good; by `late` its work knows that nobody does. */
-export async function inTime<T>(work: (late: AbortSignal) => Promise<T>): Promise<T> {
+export async function inTime<T>(work: (late: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
   const late = new AbortController()
+  const stop = signal ? AbortSignal.any([signal, late.signal]) : late.signal
+  stop.throwIfAborted()
   const timer = setTimeout(() => late.abort(new Error('Storage didn’t answer.')), 30_000)
-  const limit = new Promise<never>((_, reject) => { late.signal.onabort = () => reject(late.signal.reason) })
-  try { return await Promise.race([work(late.signal), limit]) } finally { clearTimeout(timer) }
+  const limit = new Promise<never>((_, reject) => { stop.onabort = () => reject(stop.reason) })
+  try { return await Promise.race([work(stop), limit]) } finally { clearTimeout(timer); stop.onabort = null }
 }
 
 export function createBrowserStore(idb: IDBFactory | undefined = globalThis.indexedDB): BrowserStore {
@@ -34,21 +43,39 @@ export function createBrowserStore(idb: IDBFactory | undefined = globalThis.inde
 
   function openDb(): Promise<IDBDatabase> {
     if (!idb) return Promise.reject(new Error('Browser storage isn’t available.'))
-    return (dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
+    return (dbPromise ??= inTime(late => new Promise<IDBDatabase>((resolve, reject) => {
+      let blocked = false
       const request = idb.open(DB_NAME, DB_VERSION)
+      request.onblocked = () => { blocked = true; reject(new UpgradeBlocked()) }
       request.onupgradeneeded = () => {
         const db = request.result
         if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' })
         if (!db.objectStoreNames.contains('bytes')) db.createObjectStore('bytes')
+        request.transaction!.objectStore('meta').createIndex('recent', ['updatedAt', 'id'])
+        db.createObjectStore('previews')
       }
       request.onsuccess = () => {
         const db = request.result
+        if (blocked || late.aborted) { db.close(); return }
         db.onclose = () => { dbPromise = null }
         db.onversionchange = () => { db.close(); dbPromise = null }
         resolve(db)
       }
-      request.onerror = () => { dbPromise = null; reject(request.error ?? new Error('Couldn’t open browser storage.')) }
-    }))
+      request.onerror = () => reject(request.error ?? new Error('Couldn’t open browser storage.'))
+    })).catch(error => { dbPromise = null; throw error }))
+  }
+
+  function recentTransaction<T>(stores: string[], mode: IDBTransactionMode, signal: AbortSignal | undefined,
+    run: (tx: IDBTransaction) => () => T) {
+    return inTime(async stop => {
+      const db = await openDb()
+      stop.throwIfAborted()
+      const tx = db.transaction(stores, mode)
+      const abort = () => { try { tx.abort() } catch { /* already finished */ } }
+      stop.addEventListener('abort', abort)
+      try { return await finish(tx, run(tx)) }
+      finally { stop.removeEventListener('abort', abort) }
+    }, signal)
   }
 
   return {
@@ -81,10 +108,38 @@ export function createBrowserStore(idb: IDBFactory | undefined = globalThis.inde
       }
       return finish(tx, () => result)
     },
-    async list() {
-      const tx = (await openDb()).transaction(['meta'], 'readonly')
-      const req = tx.objectStore('meta').getAll()
-      return finish(tx, () => ((req.result as DesignMeta[] | undefined) ?? []).slice().sort((a, b) => b.updatedAt - a.updatedAt))
+    list(page) {
+      const query = page?.query?.trim().toLowerCase() ?? ''
+      return recentTransaction(['meta'], 'readonly', page?.signal, tx => {
+        const rows: DesignMeta[] = []
+        const range = page?.after && IDBKeyRange.upperBound(page.after, true)
+        const request = tx.objectStore('meta').index('recent').openCursor(range, 'prev')
+        request.onsuccess = () => {
+          const cursor = request.result
+          if (!cursor) return
+          const row: DesignMeta = cursor.value
+          if (!query || row.name.toLowerCase().includes(query)) rows.push(row)
+          if (!page || rows.length <= RECENT_PAGE_SIZE) cursor.continue()
+        }
+        return () => rows
+      })
+    },
+    readPreview(id, revision, signal) {
+      return recentTransaction(['meta', 'previews'], 'readonly', signal, tx => {
+        // Another tab may have saved since this card was listed, before it scrolled into view.
+        const meta = tx.objectStore('meta').get(id)
+        const read = tx.objectStore('previews').get(id)
+        return () => meta.result?.revision === revision && read.result?.revision === revision ? read.result.png : null
+      })
+    },
+    savePreview(id, revision, png) {
+      return recentTransaction(['meta', 'previews'], 'readwrite', undefined, tx => {
+        const read = tx.objectStore('meta').get(id)
+        read.onsuccess = () => {
+          if (read.result?.revision === revision) tx.objectStore('previews').put({ revision, png }, id)
+        }
+        return () => undefined
+      })
     },
   }
 }

@@ -3,6 +3,11 @@
 export interface StubIdbControls {
   idb: IDBFactory
   transactions: Array<{ stores: string[]; mode: IDBTransactionMode }>
+  blockNextOpen?: boolean
+  closed: number
+  aborted: number
+  visited: number
+  reads: [string, IDBValidKey][]
   failNextOpen?: Error
   failNextWrite?: Error
   failNextRead?: Error
@@ -11,6 +16,7 @@ export interface StubIdbControls {
 }
 
 interface StoreRecord {
+  indexName?: string
   keyPath?: string
   data: Map<IDBValidKey, unknown>
 }
@@ -22,7 +28,7 @@ export function createStubIndexedDB(): StubIdbControls {
 
   const controls: StubIdbControls = {
     idb: null as unknown as IDBFactory,
-    transactions,
+    transactions, closed: 0, aborted: 0, visited: 0, reads: [],
   }
 
   function makeDb(entry: { version: number; stores: Map<string, StoreRecord> }) {
@@ -41,27 +47,76 @@ export function createStubIndexedDB(): StubIdbControls {
         entry.stores.set(name, record)
         return {}
       },
-      close() {},
+      close() { controls.closed++ },
       onclose: null as (() => void) | null,
       onversionchange: null as (() => void) | null,
       transaction(storeNames: string | string[], mode: IDBTransactionMode = 'readonly') {
         const names = Array.isArray(storeNames) ? [...storeNames] : [storeNames]
-        transactions.push({ stores: names, mode })
+        if (mode !== 'versionchange') transactions.push({ stores: names, mode })
         const tx = {
           oncomplete: null as (() => void) | null,
           onerror: null as (() => void) | null,
           onabort: null as (() => void) | null,
           error: null as DOMException | Error | null,
+          abort() {
+            controls.aborted++
+            pendingOps.length = 0
+            tx.onabort?.()
+          },
           objectStore(name: string) {
-            if (!names.includes(name)) throw new Error(`Store ${name} not in transaction`)
+            if (mode !== 'versionchange' && !names.includes(name)) throw new Error(`Store ${name} not in transaction`)
             const store = entry.stores.get(name)
+            function readFailed() {
+              if (controls.silentStore === name) return true
+              if (controls.failNextRead) {
+                tx.error = controls.failNextRead
+                controls.failNextRead = undefined
+                tx.onerror?.()
+                return true
+              }
+            }
             if (!store) throw new Error(`Missing store ${name}`)
             return {
+              createIndex(indexName: string, keys: string[]) {
+                if (keys.join() !== 'updatedAt,id' || store.indexName) throw new Error('Unexpected index')
+                store.indexName = indexName
+              },
+              index(indexName: string) {
+                if (indexName !== store.indexName) throw new Error('Missing index')
+                return {
+                  openCursor(range?: IDBKeyRange, direction?: string) {
+                    const req = { result: null as unknown, onsuccess: null as (() => void) | null }
+                    type Row = { updatedAt: number; id: string }
+                    const compare = (a: Row, b: Row) => a.updatedAt - b.updatedAt || (a.id < b.id ? -1 : Number(a.id > b.id))
+                    pendingOps.push(() => {
+                      if (readFailed()) return false
+                      let rows = [...store.data.values()] as Row[]
+                      if (range) {
+                        const [updatedAt, id] = range.upper as [number, string]
+                        rows = rows.filter(row => compare(row, { updatedAt, id }) < (range.upperOpen ? 0 : 1))
+                      }
+                      rows.sort(compare)
+                      if (direction === 'prev') rows.reverse()
+                      let at = 0
+                      function next() {
+                        const value = rows[at++]
+                        if (value) controls.visited++
+                        req.result = value ? { value: structuredClone(value), continue: () => pendingOps.push(next) } : null
+                        req.onsuccess?.()
+                      }
+                      next()
+                    })
+                    return req
+                  },
+                }
+              },
               get(key: IDBValidKey) {
                 const req: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
                   result: undefined, onsuccess: null, onerror: null,
                 }
                 pendingOps.push(() => {
+                  controls.reads.push([name, key])
+                  if (readFailed()) return false
                   const val = store.data.get(key)
                   req.result = val === undefined ? undefined : structuredClone(val)
                   req.onsuccess?.()
@@ -104,13 +159,7 @@ export function createStubIndexedDB(): StubIdbControls {
                   result: undefined, onsuccess: null, onerror: null,
                 }
                 pendingOps.push(() => {
-                  if (controls.silentStore === name) return false
-                  if (controls.failNextRead) {
-                    tx.error = controls.failNextRead
-                    controls.failNextRead = undefined
-                    tx.onerror?.()
-                    return false
-                  }
+                  if (readFailed()) return false
                   req.result = [...store.data.values()].map((val) => structuredClone(val))
                   req.onsuccess?.()
                 })
@@ -140,6 +189,8 @@ export function createStubIndexedDB(): StubIdbControls {
       const req: {
         result: IDBDatabase | undefined
         error: Error | null
+        transaction?: IDBTransaction
+        onblocked?: () => void
         onupgradeneeded: (() => void) | null
         onsuccess: (() => void) | null
         onerror: (() => void) | null
@@ -151,6 +202,10 @@ export function createStubIndexedDB(): StubIdbControls {
           req.onerror?.()
           return
         }
+        if (controls.blockNextOpen) {
+          controls.blockNextOpen = false
+          req.onblocked?.()
+        }
         let entry = dbs.get(name)
         const needsUpgrade = !entry || entry.version < version
         if (!entry) {
@@ -161,7 +216,10 @@ export function createStubIndexedDB(): StubIdbControls {
         }
         const db = makeDb(entry)
         req.result = db
-        if (needsUpgrade) req.onupgradeneeded?.()
+        if (needsUpgrade) {
+          req.transaction = db.transaction([], 'versionchange')
+          req.onupgradeneeded?.()
+        }
         req.onsuccess?.()
       })
       return req as unknown as IDBOpenDBRequest
@@ -170,3 +228,5 @@ export function createStubIndexedDB(): StubIdbControls {
 
   return controls
 }
+
+export const stubKeyRange = { upperBound: (upper: IDBValidKey, upperOpen = false) => ({ upper, upperOpen }) }

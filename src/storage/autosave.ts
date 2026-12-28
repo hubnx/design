@@ -4,10 +4,11 @@ import {
   blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
   type Editor, type OpenableFile,
 } from '../engine/index.ts'
+import { recentPreview } from '../engine/recent-preview.ts'
 import { figFontNotice } from '../engine/user-fonts.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
-import { createBrowserStore, type BrowserStore } from './browser-store.ts'
+import { createBrowserStore, UpgradeBlocked, type BrowserStore } from './browser-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
 export const AUTOSAVE_MAX_WAIT_MS = 10_000
@@ -127,9 +128,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
 
   function saveFailed(error: unknown) {
-    console.error('design.autosave.failed', error)
+    console.error('design.autosave.failed')
     state.status = 'error'
-    state.saveError = 'Changes haven’t been saved in this browser.'
+    state.saveError = 'Changes haven’t been saved in this browser.' + (error instanceof UpgradeBlocked ? ' ' + error.message : '')
     return false
   }
 
@@ -148,7 +149,20 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     urlId = id
   }
 
-  async function writeSnapshot(bytes: Uint8Array, capturedScene: number, capturedTitle: number): Promise<boolean> {
+  function snapshot() {
+    return { graph: editor.graph, page: editor.state.currentPageId, scene: editor.state.sceneVersion, title: titleVersion }
+  }
+
+  async function savePreview(id: string, savedRevision: number, saved: ReturnType<typeof snapshot>) {
+    const { currentPageId, editingTextId, penState, nodeEditState, pencilState } = editor.state
+    if (disposed || state.phase !== 'ready' || state.status !== 'saved' || editor.graph !== saved.graph ||
+        currentPageId !== saved.page || editingTextId || penState || nodeEditState || pencilState || editor.isInteractiveEditing()) return
+    const png = recentPreview(editor)
+    if (png) await store.savePreview(id, savedRevision, png)
+  }
+
+  async function writeSnapshot(bytes: Uint8Array, saved: ReturnType<typeof snapshot>): Promise<boolean> {
+    const { scene: capturedScene, title: capturedTitle } = saved
     const targetId = state.id ?? createId()
     const name = cleanTitle(state.title)
     try {
@@ -172,6 +186,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       state.saveError = null
       void requestPersistence()
       if (isDirty()) { state.status = 'unsaved'; void enqueueSave() } else state.status = hasOpenPath(editor) ? 'unsaved' : 'saved'
+      void savePreview(state.id, revision, saved).catch(() => console.error('design.preview.save_failed'))
       return true
     } catch (error) {
       return saveFailed(error)
@@ -184,10 +199,10 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     state.status = 'saving'
     try {
       keepOpenText(editor)
-      const capturedScene = editor.state.sceneVersion, capturedTitle = titleVersion
+      const captured = snapshot()
       const bytes = await serializeDocument(editor)
       // A closing editor lets go of its pictures, so these bytes may lack some.
-      return !disposed && await writeSnapshot(bytes, capturedScene, capturedTitle)
+      return !disposed && await writeSnapshot(bytes, captured)
     } catch (error) {
       return saveFailed(error)
     }
@@ -246,11 +261,11 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!wanted()) return false
         state.phase = 'ready'
         return true
-      } catch {
+      } catch (error) {
         console.error('design.storage.restore_failed')
         if (!wanted()) return false
         state.phase = 'failed'
-        state.loadError = 'Couldn’t open this saved design. Autosave is off so nothing is overwritten.'
+        state.loadError = error instanceof UpgradeBlocked ? error.message : 'Couldn’t open this saved design. Autosave is off so nothing is overwritten.'
         return false
       }
     })
@@ -292,7 +307,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       if (wanted()) state.phase = 'ready'
       savedSceneVersion = -1
       state.status = 'saving'
-      return writeSnapshot(bytes, editor.state.sceneVersion, titleVersion)
+      return writeSnapshot(bytes, snapshot())
     })
   }
 
