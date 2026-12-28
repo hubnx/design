@@ -8,10 +8,10 @@ import {
 import { endEdits } from '../engine/document-io.ts'
 import { isLocked } from '../engine/easy.ts'
 import { downloadDimensions, useEditor, useSelectionState, type SceneNode } from '../engine/index.ts'
-import { focusCanvas, focusSettings, isSaveShortcut } from './focus.ts'
+import { focusCanvas, focusSettings } from './focus.ts'
 import LayerThumb from './LayerThumb.vue'
 import { vRove } from './rove.ts'
-import { spacingFields, type Spacing, type SpacingDrafts } from './spacing-drafts.ts'
+import { changeFrame, spacingError, spacingFields, type Spacing, type SpacingDrafts } from './spacing-drafts.ts'
 import type { ViewController } from './view.ts'
 import './designer.css'
 
@@ -280,11 +280,12 @@ const frame = computed(() => layout.isFlex.value && layout.node.value?.type === 
 const unavailable = computed(() => !props.canvasReady ? 'Waiting for the canvas to start.' :
   editor.state.hostRestrictions.readOnly ? 'This file is read-only. Open an editable copy.' : '')
 const drafts = computed(() => props.spacing.forFrame(frame.value?.id))
+const draftOwner = computed(() => frame.value && editor.graph.getNode(frame.value.id))
 const spacingInputs = computed(() => {
   // A blur from the old field can arrive after selection has switched to another frame with its own draft.
-  const owner = drafts.value
+  const owner = draftOwner.value
   return spacingFields.map(([path, label]) => ({
-    path, label, commit() { if (owner === drafts.value) commitSpacing(path, label) },
+    path, label, commit() { if (owner && owner === draftOwner.value) commitSpacing(owner.id, path, label) },
   }))
 })
 // Only the field interrupted before blur needs focus. Others may have validation errors.
@@ -303,46 +304,22 @@ function tuneFrame(label: string, apply: (node: SceneNode) => void) {
     const node = editor.getSelectedNode()
     if (node?.id !== shown.id || node.type !== 'FRAME' || node.layoutMode !== shown.layoutMode ||
         !layout.isFlex.value || unavailable.value || isLocked(editor, node.id)) return
-    try {
-      editor.undo.runBatch(label, () => apply(node))
-    } catch (error) {
-      // The Vue binding releases its preview before calling commit, which can itself fail.
-      layout.cancelPreview()
-      editor.cancelNodePreviews()
-      throw error
-    }
+    changeFrame(editor, label, () => apply(node))
     announcement.value = label
-  }, 'Couldn’t change the spacing. Try again.', 'spacing')
+  }, spacingError, 'spacing')
 }
-function commitSpacing(path: Spacing, label: string) {
-  const draft = drafts.value[path]
-  if (!showProperties.value || !draft || !frame.value) return
-  const { raw } = draft
-  const value = Number(raw)
-  if (!raw || !Number.isFinite(value) || (path !== 'itemSpacing' && value < 0)) {
-    draft.error = path === 'itemSpacing' ? 'Enter a gap in pixels.' : 'Use zero or more pixels.'
-    return
-  }
-  if (value === frame.value[path]) { delete drafts.value[path]; return }
-  tuneFrame(`${label} ${value} px`, node => {
-    const previous = node[path]
-    if (previous === value || (path === 'itemSpacing' && node.primaryAxisAlign === 'SPACE_BETWEEN')) return
-    leaveVariables(editor, [node.id], key => key === path)
-    layout.updateProp(path, value)
-    layout.commitProp(path, value, previous)
-  })
-  if (actionError.value?.at === 'spacing') {
-    draft.error = actionError.value.message
-    actionError.value = null
-  } else delete drafts.value[path]
+function commitSpacing(id: string, path: Spacing, label: string) {
+  if (!showProperties.value || unavailable.value || !drafts.value[path]) return
+  change(() => {
+    const step = props.spacing.commit(id, path, label)
+    if (step) announcement.value = step
+  }, spacingError, 'spacing')
 }
-function spacingKey(event: KeyboardEvent, path: Spacing, commit: () => void) {
-  // FileControls saves when this key reaches the window, before blur.
-  if (!event.isComposing && isSaveShortcut(event)) return commit()
+function spacingKey(event: KeyboardEvent, path: Spacing) {
   const field = event.target as HTMLInputElement
   if (event.key === 'Escape') {
     event.stopPropagation()
-    delete drafts.value[path]
+    props.spacing.discard(frame.value!.id, path)
     field.value = String(frame.value![path])
   }
   if (event.key === 'Enter') {
@@ -550,7 +527,7 @@ function setGapAuto(auto: boolean) {
                       :aria-label="label" :value="drafts[path]?.raw ?? frame[path]" :disabled="path === 'itemSpacing' && layout.gapAuto.value"
                       :aria-invalid="!!drafts[path]?.error" :aria-describedby="drafts[path]?.error ? path + '-error' : path === 'itemSpacing' && layout.gapAuto.value ? 'gap-hint' : undefined"
                       @vue:mounted="pending === path && $event.el.focus()"
-                      @input="drafts[path] = { raw: ($event.target as HTMLInputElement).value }" @keydown="spacingKey($event, path, commit)" @blur="commit">
+                      @input="spacing.input(frame.id, path, ($event.target as HTMLInputElement).value)" @keydown="spacingKey($event, path)" @blur="commit">
                     <span class="field-unit">px</span>
                   </span>
                   <span v-if="drafts[path]?.error" :id="path + '-error'" class="inline-error" role="alert">

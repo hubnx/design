@@ -236,7 +236,7 @@ async function openTemplate(id: string) {
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
-        <FileControls :storage="storage" :canvas-ready="canvasReady" @announce="announce" />
+        <FileControls :storage="storage" :canvas-ready="canvasReady" @before-save="spacing.commitAll" @announce="announce" />
         <div v-if="view.canChoose" class="view-choice" role="group" aria-label="Editor view">
           <button v-for="option in (['easy', 'designer'] as const)" :key="option" type="button"
             class="choice-segment" :class="{ selected: view.effective === option }"

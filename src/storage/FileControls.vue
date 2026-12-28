@@ -5,7 +5,7 @@ import { isSaveShortcut } from '../editor/focus.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
-const emit = defineEmits<{ announce: [message: string] }>()
+const emit = defineEmits<{ announce: [message: string]; beforeSave: [] }>()
 const saveLabels = { saving: 'Saving…', saved: 'Saved', unsaved: 'Unsaved changes', idle: '', error: '' }
 watch(() => {
   const { status, saveError, openError, exportErrors, notice } = props.storage.state
@@ -25,7 +25,7 @@ const cannotOpen = computed(() => !props.canvasReady || props.storage.state.phas
 const alerts = computed(() => {
   const { saveError, openError, exportErrors } = props.storage.state
   const alerts: { key: string | number; message: string; label: string; act: () => void; dismiss?: () => void }[] = []
-  if (saveError) alerts.push({ key: 'save', message: saveError, label: 'Retry', act: () => void props.storage.saveNow() })
+  if (saveError) alerts.push({ key: 'save', message: saveError, label: 'Retry', act: saveNow })
   if (openError) alerts.push({ key: 'open', message: openError, label: 'Open', act: pickFile })
   for (const { id, message } of exportErrors) {
     alerts.push({ key: id, message, label: 'Retry', act: () => saveAsFile(id), dismiss: () => props.storage.dismissExport(id) })
@@ -42,7 +42,13 @@ function onFileChange(event: Event) {
   if (file) void props.storage.openFile(file)
 }
 
+function saveNow() {
+  emit('beforeSave')
+  void props.storage.saveNow()
+}
+
 async function saveAsFile(id?: number) {
+  if (id === undefined) emit('beforeSave')
   if (await (id === undefined ? props.storage.saveAsFile() : props.storage.retryExport(id))) {
     emit('announce', window.showSaveFilePicker ? 'File saved.' : 'Download started.')
   }
@@ -52,7 +58,7 @@ function onKeydown(event: KeyboardEvent) {
   if (isSaveShortcut(event)) {
     event.preventDefault()
     if ((event.target as Element | null)?.closest('dialog')) return
-    if (!disabled.value) void props.storage.saveNow()
+    if (!disabled.value && !event.isComposing) saveNow()
   }
 }
 
