@@ -139,7 +139,7 @@ const stops = [
     if (error) historyError.value = { action, ...liveMessage(error) }
     return !error
   }),
-  guardEdits(editor),
+  guardEdits(editor, storage.commitHiddenDrafts),
   editor.onEditorEvent('history:changed', onHistoryEvent),
   editor.onEditorEvent('edit:discarded', syncHistory),
   editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; onHistoryEvent() }),
@@ -300,7 +300,8 @@ async function openTemplate(id: string) {
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective" :data-band="view.band">
-    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
+    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view"
+      :commit-hidden-drafts="storage.commitHiddenDrafts" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
       <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout"

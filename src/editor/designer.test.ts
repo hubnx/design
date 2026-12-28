@@ -1,6 +1,7 @@
 // @vitest-environment vue-client
-import { createRenderer, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted } from 'vue'
+import { createRenderer, defineComponent, effectScope, h, markRaw, nextTick, onMounted, onUnmounted, shallowRef } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { createStagePair } from '../../tests/helpers/stage-pair.ts'
 import * as downloads from '../download/download.ts'
 import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
 import * as engine from '../engine/index.ts'
@@ -197,7 +198,7 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
     focus(node!)
     ;(node!.onClick as (e: Record<string, unknown>) => void)(event)
   }
-  return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click }
+  return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click, activeElement: () => focused }
 }
 
 test('a panel that takes some of the canvas leaves a design shown whole, and a view the person chose where it was', async () => {
@@ -1619,12 +1620,16 @@ test('each full page of matches starts at the top', async () => {
   }
 })
 
-test('Layers keeps letters, Space in Type and Escape on Clear away from the canvas shortcuts', async () => {
+async function useRealKeyboard() {
   const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
   vi.mocked(useEditorKeyboard).mockImplementationOnce(engine.useEditorKeyboard)
   for (const name of ['Element', 'HTMLElement', 'HTMLTextAreaElement']) vi.stubGlobal(name, class {})
   vi.stubGlobal('HTMLInputElement', class { static [Symbol.hasInstance](node: Node) { return node?.tag === 'input' } })
   vi.stubGlobal('HTMLButtonElement', class { static [Symbol.hasInstance](node: Node) { return node.tag === 'button' } })
+}
+
+test('Layers keeps letters, Space in Type and Escape on Clear away from the canvas shortcuts', async () => {
+  await useRealKeyboard()
   const { editor, graph, page, search, button, field, root, win } = designerDocks()
   const layer = graph.createNode('FRAME', page.id, box('Result'))
   editor.select([layer.id])
@@ -1825,11 +1830,11 @@ function spacingDesign() {
   const { graph, page, editor, win, input, field, root } = app
   const frame = graph.createNode('FRAME', page.id, flow)
   editor.select([frame.id])
-  async function foldGap() {
+  async function foldGap(width = 1279) {
     await nextTick()
     input('Gap', '27').focus()
     expect(field('Gap').value).toBe('27')
-    win.dispatchResize(1279, 900)
+    win.dispatchResize(width, 900)
     await nextTick()
     expect(field('Gap')).toBeUndefined()
     expect(frame.itemSpacing).toBe(8)
@@ -1872,15 +1877,145 @@ test('Undo takes the folded Gap before finished text and autosave leaves the Gap
 })
 
 test('the Undo button and shortcut work when the folded Gap is the only edit', async () => {
-  const { editor, frame, button, foldGap } = spacingDesign()
+  await useRealKeyboard()
+  const { editor, frame, button, foldGap, root, win, activeElement } = spacingDesign()
+  await nextTick()
+  const panel = findAll(root, node => node.id === 'designer-properties')[0]!
+  panel.matches = (selector: string) => selector === ':focus-within' && activeElement()?.['aria-label'] === 'Gap'
   await foldGap()
+  await nextTick()
+  expect(activeElement()).toBe(button('Properties'))
   expect(editor.undo.canUndo).toBe(false)
   expect(button('Undo')).toMatchObject({ disabled: false, title: 'Undo Gap 27 px' })
-  expect(harness.keys!.shortcuts.find(({ id }) => id === 'undo-draft')).toMatchObject({ keys: 'Mod+Z' })
-  expect(key('undo-draft')).not.toBe(false)
+  expect(win.keydown(activeElement()!, 'z', 'KeyZ', { ctrlKey: true }).defaultPrevented).toBe(true)
   expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
   editor.redoAction()
   expect(frame.itemSpacing).toBe(27)
+})
+
+test('autosave during a rectangle drag keeps the drawing and the folded Gap as separate steps', async () => {
+  await useRealKeyboard()
+  const { editor, frame, button, graph, win, foldGap, saved } = spacingDesign()
+  const { canvas, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  const noLabel = () => null
+  scope.run(() => engine.useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
+  await foldGap()
+  win.keydown(button('Properties')!, 'r', 'KeyR')
+  expect(editor.state.activeTool).toBe('RECTANGLE')
+  fire('mousedown', { button: 0, detail: 1, clientX: 400, clientY: 300 })
+  fire('mousemove', { clientX: 480, clientY: 350 })
+  const rectangle = editor.getSelectedNode()!
+  const shape = { type: 'RECTANGLE', width: 80, height: 50 }
+  expect(rectangle).toMatchObject(shape)
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  fire('mousemove', { clientX: 490, clientY: 350 })
+  fire('mouseup', { button: 0, clientX: 490, clientY: 350 })
+  const finished = { ...shape, width: 90 }
+  expect(graph.getNode(rectangle.id)).toMatchObject(finished)
+  await nextTick()
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.revision).toBe(2)
+  const stored = await store.load(design!.id)
+  editor.undoAction()
+  expect(graph.getNode(rectangle.id)).toBeFalsy()
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  expect(editor.graph.getNode(rectangle.id)).toMatchObject(finished)
+})
+
+test.each(['empty', 'typed'])('leaving %s Easy text after autosave keeps the folded Gap and its Undo step', async words => {
+  await useRealKeyboard()
+  const { editor, frame, graph, button, win, root, foldGap, saved } = spacingDesign()
+  await foldGap(899)
+  win.keydown(button('Elements')!, 't', 'KeyT')
+  expect(editor.state.activeTool).toBe('TEXT')
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    const event = Object.assign(new Event(type), { button: 0, clientX: 100, clientY: 100 })
+    ;(stage[`__ev_${type}`] as EventListener)(event)
+  }
+  const text = editor.state.editingTextId!
+  expect(graph.getNode(text)).toMatchObject({ type: 'TEXT', text: '' })
+  if (words === 'typed') type(editor, graph.getNode(text)!, 'Hello')
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  if (words === 'typed') type(editor, graph.getNode(text)!, 'Hello again')
+  editor.commitTextEdit()
+  if (words === 'empty') expect(graph.getNode(text)).toBeFalsy()
+  else expect(graph.getNode(text)?.text).toBe('Hello again')
+  expect(frame.itemSpacing).toBe(27)
+  await nextTick()
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.revision).toBe(2)
+  const stored = await store.load(design!.id)
+  if (words === 'typed') {
+    expect(editor.undo.peekUndo()?.label).toBe('Add text')
+    editor.undoAction()
+    expect(graph.getNode(text)).toBeFalsy()
+    expect(frame.itemSpacing).toBe(27)
+  }
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  if (words === 'empty') expect(editor.graph.getNode(text)).toBeFalsy()
+  else expect(editor.graph.getNode(text)?.text).toBe('Hello again')
+})
+
+test('autosaving a folded Gap does not take over a live property preview', async () => {
+  const { editor, frame, graph, page, foldGap, saved } = spacingDesign()
+  const other = graph.createNode('RECTANGLE', page.id, box('Other'))
+  await foldGap()
+  const preview = editor.beginNodePreview('Opacity')
+  preview.update(other.id, { opacity: 0.5 })
+  expect(other.opacity).toBe(0.5)
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  expect(preview.closed).toBe(false)
+  preview.commit()
+  expect(other.opacity).toBe(0.5)
+  editor.undoAction()
+  expect(other.opacity).toBe(1)
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test('undoing a lock leaves Redo available after autosave', async () => {
+  const { editor, frame, button, click, foldGap, saved } = spacingDesign()
+  await foldGap()
+  click(button('Lock Bring'))
+  expect(frame.locked).toBe(true)
+  editor.undoAction()
+  expect(frame.locked).toBe(false)
+  expect(editor.undo.peekRedo()?.label).toBe('Lock layer')
+  await saved()
+  expect(frame.itemSpacing).toBe(8)
+  expect(editor.undo.peekRedo()?.label).toBe('Lock layer')
+  editor.redoAction()
+  expect(frame.locked).toBe(true)
+})
+
+test('undoing Delete restores the frame with its folded Gap and leaves Delete available to Redo', async () => {
+  await useRealKeyboard()
+  const { editor, graph, frame, foldGap, win, button } = spacingDesign()
+  await foldGap()
+  win.keydown(button('Properties')!, 'Delete')
+  expect(graph.getNode(frame.id)).toBeFalsy()
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  expect(editor.undo.peekRedo()?.label).toBe('Delete')
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.itemSpacing).toBe(8)
 })
 
 test('Download includes the folded Gap in the editable file before autosave', async () => {

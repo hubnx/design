@@ -1,5 +1,5 @@
 import { computed, onUnmounted, reactive } from 'vue'
-import { leaveVariables } from '../engine/designer.ts'
+import { assertNodeEditable, leaveVariables } from '../engine/designer.ts'
 import { isLocked } from '../engine/easy.ts'
 import type { Editor } from '../engine/index.ts'
 import { rememberNodePage } from '../engine/pages.ts'
@@ -30,6 +30,11 @@ export function useSpacingDrafts(editor: Editor, view: ViewController) {
   const byFrame = reactive(new Map<string, Drafts>())
   onUnmounted(editor.onEditorEvent('graph:replaced', () => byFrame.clear()))
   onUnmounted(editor.onEditorEvent('node:deleted', clear))
+  onUnmounted(editor.onEditorEvent('node:updated', (_, changes) => {
+    // Undoing a lock must not revive a draft that would then overwrite Redo.
+    if (!changes.locked) return
+    for (const id of byFrame.keys()) if (isLocked(editor, id)) clear(id)
+  }))
 
   function clear(id: string) { byFrame.delete(id) }
   function forFrame(id?: string): Drafts {
@@ -68,13 +73,24 @@ export function useSpacingDrafts(editor: Editor, view: ViewController) {
     if (!step) return discard(id, path)
     try {
       const previous = editor.undo.peekUndo()
-      changeFrame(editor, step, () => {
-        leaveVariables(editor, [id], key => key === path)
-        // The layout control targets the selection. Use the same preview on the draft's own frame.
-        const preview = editor.beginNodePreview(step)
-        preview.update(id, { [path]: value })
-        preview.commit()
-      })
+      const unbind = () => leaveVariables(editor, [id], key => key === path)
+      const changes = { [path]: value }
+      if (editor.isInteractiveEditing() || editor.undo.isBatching) {
+        // Starting another preview cancels a drag. Joining its batch loses the Gap on cancel.
+        editor.recordEdit({ label: step, selection: 'keep', ownStep: true }, () => {
+          assertNodeEditable(editor.graph, id)
+          unbind()
+          editor.updateNode(id, changes)
+        })
+      } else {
+        changeFrame(editor, step, () => {
+          unbind()
+          // The layout control targets the selection. Use the same preview on the draft's own frame.
+          const preview = editor.beginNodePreview(step)
+          preview.update(id, changes)
+          preview.commit()
+        })
+      }
       rememberNodePage(editor, id, previous)
       discard(id, path)
       return step

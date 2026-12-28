@@ -228,6 +228,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     return false
   }
 
+  const commitHiddenDrafts = () => keepDrafts('hidden')
+
   function enqueueSave(force = false): Promise<void> {
     if (!canSave()) return queue
     if (force) forceNextSave = true
@@ -235,7 +237,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     queuedSave = enqueue(async () => {
       queuedSave = null
       const forced = forceNextSave; forceNextSave = false
-      if (!canSave() || !keepDrafts('hidden')) return
+      if (!canSave() || !commitHiddenDrafts()) return
       if (forced || isDirty()) await saveDesign()
     })
     return queuedSave
@@ -488,7 +490,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   ]
   const dispose = () => { disposed = true; clearTimers(); forgetExports(() => true); for (const stop of cleanups) stop() }
 
-  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, setTitle, commitTitle, dismissNotice, dispose }
+  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, commitHiddenDrafts, setTitle, commitTitle, dismissNotice, dispose }
 }
 
 export type AutosaveController = ReturnType<typeof createAutosaveController>
