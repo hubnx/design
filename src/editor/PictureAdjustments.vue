@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from 'vue'
 import { useEditor } from '../engine/index.ts'
-import { adjustmentFailure, adjustments, adjustPicture, inRange, limit, type Field, type PictureTarget } from '../engine/picture-adjustments.ts'
+import { adjustmentFailure, adjustments, adjustmentValue, adjustPicture, inRange, limit, type DragStart, type Field, type PictureTarget } from '../engine/picture-adjustments.ts'
+import { isSaveShortcut } from './focus.ts'
 
 const props = defineProps<{ target: PictureTarget; canvasReady: boolean }>()
 const emit = defineEmits<{ announce: [message: string] }>()
@@ -13,12 +14,14 @@ const drafts = reactive<Partial<Record<Field, string>>>({})
 const failed = ref<{ field?: Field; message: string }>()
 const session = useId()
 let drag = 0
+let firstClick: number | undefined
+let start: DragStart | undefined
 let preview = ''
 let closed = false
 onBeforeUnmount(() => { closed = true })
 
 function value(field: Field) {
-  return Number(((target.value.paint.filters?.[field] ?? 0) * limit).toFixed(5))
+  return adjustmentValue(target.value, field)
 }
 
 function invalid(field: Field) {
@@ -32,6 +35,18 @@ function endDrag() {
   preview = ''
 }
 
+// The first click has already fired input and change when the browser recognises a double-click.
+function pressTrack(event: MouseEvent) {
+  if (event.detail === 1) firstClick = drag
+  else if (event.detail === 2 && firstClick !== undefined) drag = firstClick
+}
+
+function resetTrack(field: Field) {
+  apply(field, 0, firstClick === undefined ? undefined : session + field + firstClick)
+  endDrag()
+  firstClick = undefined
+}
+
 function apply(field?: Field, amount = 0, coalesceKey?: string) {
   if (closed) return
   if (!coalesceKey) endDrag()
@@ -39,8 +54,9 @@ function apply(field?: Field, amount = 0, coalesceKey?: string) {
   for (const row of adjustments) if (!field || row.field === field) delete drafts[row.field]
   try {
     const { canvasReady } = props
-    const result = adjustPicture(editor, target.value, field ? { canvasReady, field, value: amount, coalesceKey } : { canvasReady })
+    const result = adjustPicture(editor, target.value, field ? { canvasReady, field, value: amount, coalesceKey, start } : { canvasReady })
     if (!result) return
+    start = result.start
     target.value = result.target
     if (coalesceKey) preview = result.label
     else emit('announce', result.label)
@@ -55,6 +71,8 @@ function commit(field: Field) {
 }
 
 function keydown(event: KeyboardEvent, field: Field) {
+  // FileControls saves when this key reaches the window, before blur.
+  if (!event.isComposing && isSaveShortcut(event)) return commit(field)
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
   const key = event.key
   if (key === 'Escape' && drafts[field] !== undefined) {
@@ -93,15 +111,17 @@ function track(field: Field) {
       <input type="range" :aria-label="name" :aria-describedby="failed?.field === field ? field + '-error' : undefined"
         :min="-limit" :max="limit" :value="value(field)" :style="track(field)"
         @input="apply(field, ($event.target as HTMLInputElement).valueAsNumber, session + field + drag)"
-        @change="endDrag" @blur="endDrag" @pointercancel="endDrag" @keydown="keydown($event, field)" @dblclick="apply(field)" />
+        @mousedown="pressTrack" @change="endDrag" @blur="endDrag" @pointercancel="endDrag" @keydown="keydown($event, field)" @dblclick="resetTrack(field)" />
     </div>
     <p class="panel-hint">Use −100 to 100. Arrow keys move by 1, Shift with arrows by 10. Double-click to reset one setting.</p>
+  </div>
+  <div class="reset">
     <div v-if="failed && !failed.field" id="reset-error" role="alert" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
       {{ failed.message }}
     </div>
+    <button type="button" class="button-secondary" :aria-describedby="failed && !failed.field ? 'reset-error' : undefined" @click="apply()">Reset</button>
   </div>
-  <button type="button" class="button-secondary" :aria-describedby="failed && !failed.field ? 'reset-error' : undefined" @click="apply()">Reset</button>
 </template>
 
 <style scoped>
@@ -129,9 +149,8 @@ input::-moz-range-thumb {
   box-sizing: border-box; width: var(--icon-row); height: var(--icon-row);
   border: var(--focus-ring-width) solid var(--page); border-radius: var(--radius-pill); background: var(--ink);
 }
-.button-secondary {
-  flex: none; min-height: var(--height-footer); margin: var(--space-1) var(--space-4) var(--space-2);
-}
+.reset { flex: none; display: grid; gap: var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); background: var(--surface); }
+.button-secondary { min-height: var(--height-footer); }
 @media (max-width: 899px), (max-height: 499px) and (orientation: landscape) {
   input[type="number"] { font-size: var(--text-phone-input); }
   :global(.editor-main:has(#adjust-picture) .easy-selection-bar) { display: none; }
@@ -140,6 +159,6 @@ input::-moz-range-thumb {
 @media (max-height: 599px) and (orientation: portrait) {
   :global(#adjust-picture) { overflow-y: auto; }
   .panel-body { flex: none; overflow: visible; }
-  .button-secondary { position: sticky; bottom: var(--space-1); }
+  .reset { position: sticky; bottom: var(--space-0); }
 }
 </style>

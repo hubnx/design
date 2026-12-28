@@ -1,6 +1,7 @@
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { createCanvasKitRasterCodec, headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import { colorToFill } from '@open-pencil/scene-graph/color'
+import { imageHeader } from '@open-pencil/scene-graph/images'
 import { stillFramePaint } from '@open-pencil/scene-graph/paints'
 import { PNG } from 'pngjs'
 import { expect, onTestFinished, test, vi } from 'vitest'
@@ -25,6 +26,46 @@ function fixture() {
   editor.select([picture.id])
   return { editor, graph, frame, picture, photo, bytes: bytes.slice() }
 }
+
+test('SVG warns that a desaturated picture keeps its original colour, until Reset', async () => {
+  const { editor } = fixture()
+  adjustPicture(editor, pictureTarget(editor, ready)!, { ...ready, field: 'saturation', value: -100 })
+  const svg = () => exportDesign(editor, { format: 'svg', scope: 'page' })
+  const result = await svg()
+  expect(result.data).toContain('<image')
+  expect(result.warnings.join()).toMatch(/picture adjustments.*PNG/i)
+  adjustPicture(editor, pictureTarget(editor, ready)!, ready)
+  expect((await svg()).warnings).toEqual([])
+})
+
+test('typing Contrast 10 again after a save and reopen leaves the original fraction and history alone', async () => {
+  const { editor } = fixture()
+  const ten = () => adjustPicture(editor, pictureTarget(editor, ready)!, { ...ready, field: 'contrast', value: 10 })
+  ten()
+  expect(editor.undo.canUndo).toBe(true)
+  await openFigBytes(editor, await serializeDocument(editor))
+  const dog = editor.graph.getAllNodes().find(node => node.name === 'Dog')!
+  editor.select([dog.id])
+  const paint = dog.fills[1]
+  expect(paint.filters?.contrast).toBeCloseTo(0.1)
+  ten()
+  expect(editor.undo.canUndo).toBe(false)
+  expect(dog.fills[1]).toBe(paint)
+})
+
+test('a picture with only its PNG header needs replacement and cannot record adjustments', async () => {
+  const { editor, graph, picture, bytes } = fixture()
+  const renderer = await headlessRenderer()
+  vi.spyOn(editor, 'renderer', 'get').mockReturnValue(renderer)
+  const broken = bytes.slice(0, 33)
+  expect(imageHeader(broken)).toMatchObject({ width: 2, height: 2 })
+  expect(createCanvasKitRasterCodec(renderer.ck).decode(broken)).toBeNull()
+  graph.updateNode(picture.id, { fills: [stillFramePaint(editor.storeImage(broken))] })
+  const target = pictureTarget(editor, ready)!
+  adjustPicture(editor, target, { ...ready, field: 'contrast', value: 10 })
+  expect(target.reason).toContain('Choose Replace picture.')
+  expect(editor.undo.canUndo).toBe(false)
+})
 
 test('a pre-adjustment picture over a gradient changes downloaded pixels and reopens with the same source', async () => {
   const { editor, bytes } = fixture()

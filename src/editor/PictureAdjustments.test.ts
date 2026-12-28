@@ -4,6 +4,12 @@ import { h, nextTick, ref } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import { createDesignEditor, provideEditor } from '../engine/index.ts'
+import '../engine/test-assets.ts'
+import * as easy from '../engine/easy.ts'
+import { createAutosaveController } from '../storage/autosave.ts'
+import { createBrowserStore } from '../storage/browser-store.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
+import FileControls from '../storage/FileControls.vue'
 import { createViewController } from './view.ts'
 import EasyControls from './EasyControls.vue'
 
@@ -45,6 +51,119 @@ function mount() {
   }
   return { editor, picture, slot, other, view, button, root, opener, open, ready, controls }
 }
+
+test.each(['ctrlKey', 'metaKey'])('%s + S saves the number still in focus before showing Saved', async modifier => {
+  const { editor, picture, open } = mount()
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  vi.stubGlobal('window', new EventTarget())
+  const storage = createAutosaveController(editor, { store })
+  storage.markReady()
+  const files = mountComponent({ render: () => h(FileControls, { storage, canvasReady: true }) })
+  onTestFinished(() => { files.app.unmount(); storage.dispose(); vi.unstubAllGlobals() })
+  const { numbers: [, contrast] } = await open()
+  type(contrast, '25')
+  const keys = { key: 's', [modifier]: true }
+  fire(contrast, 'Keydown', keys)
+  const event = Object.assign(new Event('keydown', { cancelable: true }), keys)
+  contrast.closest = () => null
+  Object.defineProperty(event, 'target', { value: contrast })
+  expect(window.dispatchEvent(event)).toBe(false)
+  await vi.waitFor(() => expect(textContent(files.root)).toContain('Saved in this browser'), { timeout: 10_000 })
+  const copy = createDesignEditor()
+  const reopened = createAutosaveController(copy.editor, { store })
+  onTestFinished(() => { reopened.dispose(); copy.editor.dispose() })
+  expect(await reopened.restore(storage.state.id!)).toBe(true)
+  expect(copy.editor.graph.getNode(picture.id)?.fills[0].filters?.contrast).toBeCloseTo(0.25)
+})
+
+test('unrelated scene edits skip full picture target resolution until the panel opens', async () => {
+  const { editor, other, open } = mount()
+  const resolve = vi.spyOn(easy, 'picturePaint')
+  editor.updateNode(other.id, { name: 'Another layer' })
+  await nextTick()
+  const closed = resolve.mock.calls.length
+  await open()
+  expect(resolve).toHaveBeenCalled()
+  expect(closed).toBe(0)
+})
+
+test('closing Adjust picture restores the Elements search and its results', async () => {
+  const { button, controls, open } = mount()
+  click(button('Elements'))
+  await nextTick()
+  expect(button('Triangle')).toBeDefined()
+  type(controls('search')[0], 'star')
+  await nextTick()
+  expect(button('Triangle')).toBeUndefined()
+  const star = button('Star')
+  expect(star).toBeDefined()
+  await open()
+  click(button('Close Adjust picture panel'))
+  await nextTick()
+  expect(controls('search')[0].value).toBe('star')
+  expect(button('Star')).toBe(star)
+  expect(button('Triangle')).toBeUndefined()
+})
+
+test('Reset explains a failure beside its button outside the scrolling fields', async () => {
+  const { open, editor, button, root } = mount()
+  const { numbers: [brightness] } = await open()
+  fire(brightness, 'Keydown', { key: 'ArrowUp' })
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(editor, 'updateNode').mockImplementationOnce(() => { throw new Error('private') })
+  const reset = button('Reset')
+  click(reset)
+  await nextTick()
+  expect(log.mock.calls).toEqual([['design.easy.adjust_picture_failed']])
+  const error = findAll(root, n => n.id === 'reset-error')[0]
+  expect(textContent(error)).toContain('Couldn’t adjust')
+  expect(error.parent === reset.parent).toBe(true)
+  expect((error.parent as Control).class).not.toBe('panel-body')
+  click(reset)
+  await nextTick()
+  expect(brightness.value).toBe(0)
+  expect(textContent(root)).not.toContain('Couldn’t adjust')
+})
+
+test.each([
+  { gesture: 'double click', final: 0, undone: 25 },
+  { gesture: 'double click with movement', final: 0, undone: 25 },
+  { gesture: 'return drag', final: 25, undone: 0 },
+])('$gesture leaves no intermediate track position in history', async ({ gesture, final, undone }) => {
+  const { editor, open } = mount()
+  const { numbers: [, contrast], ranges: [, track] } = await open()
+  type(contrast, '25')
+  fire(contrast, 'Blur')
+  await nextTick()
+  if (track.onMousedown) fire(track, 'Mousedown', { detail: 1 })
+  type(track, '60')
+  await nextTick()
+  if (gesture === 'return drag') {
+    type(track, '25')
+    fire(track, 'Change')
+  } else {
+    fire(track, 'Change')
+    if (track.onMousedown) fire(track, 'Mousedown', { detail: 2 })
+    if (gesture === 'double click with movement') {
+      type(track, '61')
+      fire(track, 'Change')
+    }
+    fire(track, 'Dblclick')
+  }
+  await nextTick()
+  expect(contrast.value).toBe(final)
+  editor.undoAction()
+  await nextTick()
+  expect(contrast.value).toBe(undone)
+  // A drag back to the same value keeps the Redo step too.
+  expect(editor.undo.canRedo).toBe(true)
+  type(track, '60')
+  type(track, String(undone))
+  fire(track, 'Change')
+  editor.redoAction()
+  await nextTick()
+  expect(contrast.value).toBe(final)
+})
 
 test('one temporary panel keeps Replace picture, restores Uploads and focus, and skips empty slots', async () => {
   const { editor, slot, view, button, root, opener, open } = mount()

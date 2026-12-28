@@ -24,12 +24,12 @@ type Tool = typeof panels[number]
 const adjusting = shallowRef<PictureTarget>()
 const adjustButton = useTemplateRef<HTMLButtonElement>('adjustButton')
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
+const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 const picture = computed(() => selectedCount.value === 1 && selectedNode.value?.fills.some(fill => fill.type === 'IMAGE')
-  ? pictureTarget(editor, props) : undefined)
+  ? pictureTarget(editor, props, settings.value) : undefined)
 const adjustError = ref('')
 const openPanel = computed(() => adjusting.value ? 'Adjust picture' : props.view.isFolded('left') ? null : panels.find(panel => panel === props.view.panel) ?? null)
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons')
-const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 const doneButton = useTemplateRef<HTMLButtonElement>('doneButton')
 const editButton = useTemplateRef<HTMLButtonElement>('editButton')
 type ToolAction = 'place' | 'toggle'
@@ -128,7 +128,7 @@ function addText(action: ToolAction, point?: Point) {
 }
 
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
-defineExpose({ editText, addText })
+defineExpose({ editText, addText, openPanel })
 
 // Save can happen before blur. Publish each input but undo the whole visit to a field.
 const panelId = useId()
@@ -194,8 +194,10 @@ function runBarAction(request: BarAction) {
         <span class="rail-caption">{{ tool }}</span>
       </button>
     </nav>
-    <ElementsPanel v-if="openPanel === 'Elements'" :key="design" :canvas-ready="canvasReady" @close="closePanel" />
-    <section v-else-if="openPanel && openPanel !== 'Layers'" :id="adjusting ? 'adjust-picture' : `easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
+    <KeepAlive v-if="view.panel === 'Elements' && !view.isFolded('left')" :key="design">
+      <ElementsPanel v-if="!adjusting" :canvas-ready="canvasReady" @close="closePanel" />
+    </KeepAlive>
+    <section v-if="openPanel && openPanel !== 'Layers' && openPanel !== 'Elements'" :id="adjusting ? 'adjust-picture' : `easy-${openPanel.toLowerCase()}-panel`" class="easy-panel" aria-labelledby="easy-panel-title" @keydown.esc.stop="closePanel">
       <div class="panel-header">
         <h2 id="easy-panel-title">{{ openPanel }}</h2>
         <button ref="closeButton" type="button" class="icon-button compact" :aria-label="`Close ${openPanel} panel`" title="Close" @click="closePanel">
