@@ -9,6 +9,7 @@ type Pending = { x: number; y: number; prior: string | null; adds: boolean } & (
 
 export interface EasyInputOptions {
   editText: (id: string) => void
+  commitHiddenDrafts?: () => boolean
   /** Adds words at a point of the page: on top of the design, where the engine's Text tool would move its layers to make room. */
   addText?: (point: { x: number; y: number }) => void
   /** Enables Easy text and picture gestures. Selection locks apply in both views. */
@@ -75,6 +76,11 @@ export function installEasyInput(
   }
 
   function guardSelection(event: MouseEvent | TouchEvent) {
+    // Scale restores its press-time snapshot before applying the factor, even after an autosave.
+    if (editor.state.activeTool === 'SCALE' && options.commitHiddenDrafts?.() === false) {
+      take(event)
+      return true
+    }
     if (!canTransform(editor)) return false
     const free = unlockedSelection(editor)
     if (free.length === editor.state.selectedIds.size) return false

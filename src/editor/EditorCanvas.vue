@@ -17,6 +17,7 @@ import { isPhoneViewport } from './viewport.ts'
 // `layout` names the arrangement round the canvas, so its size is looked at again with each new one.
 const props = defineProps<{
   dialogOpen: boolean; editable: boolean; view: EditorView; layout: string; pendingUndo: boolean
+  commitHiddenDrafts: () => boolean
   editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
 }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
@@ -124,10 +125,11 @@ onMounted(() => {
     resized.observe(stage.value)
     stops.push(() => resized.disconnect())
   }
+  const { commitHiddenDrafts } = props
   stops.push(
     followKeyboard(stage.value, open => { keyboardOpen = open; fitRoom() }),
-    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),
-    installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
+    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', commitHiddenDrafts, editText: props.editText, addText: props.addText }),
+    installClipboard(editor, stage.value, { enabled, commitHiddenDrafts, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
   )
 })
 onUnmounted(() => { for (const stop of stops) stop() })

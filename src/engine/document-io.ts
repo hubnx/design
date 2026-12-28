@@ -129,9 +129,11 @@ export function endEdits(editor: Editor) {
  * opened again with a step of its own.
  */
 export function guardEdits(editor: Editor, commitHiddenDrafts: () => boolean) {
-  const { setTool, penCommit, exitNodeEditMode, deleteSelected } = editor
-  // Delete snapshots the layers as they stand, including the spacing Undo will restore.
+  const { setTool, penCommit, exitNodeEditMode, deleteSelected, toggleNodeLock, toggleLock } = editor
+  // Keep spacing as its own step while the layers are still editable. The selection lock runs its own batch.
   editor.deleteSelected = () => { if (commitHiddenDrafts()) deleteSelected() }
+  editor.toggleNodeLock = id => { if (commitHiddenDrafts()) toggleNodeLock(id) }
+  editor.toggleLock = () => { if (commitHiddenDrafts()) toggleLock() }
   editor.setTool = (tool, options) => {
     const { activeTool, nodeEditState, pencilState, penState } = editor.state
     // The pen goes on with a path being drawn or edited, Move with one being edited, and a tool only held with either.
@@ -141,7 +143,7 @@ export function guardEdits(editor: Editor, commitHiddenDrafts: () => boolean) {
   }
   editor.penCommit = (closed) => { if (closed || !leaveByRedo(editor)) penCommit(closed) }
   editor.exitNodeEditMode = (commit, options) => { if (!commit || !leaveByRedo(editor)) exitNodeEditMode(commit, options) }
-  return () => { Object.assign(editor, { setTool, penCommit, exitNodeEditMode, deleteSelected }) }
+  return () => { Object.assign(editor, { setTool, penCommit, exitNodeEditMode, deleteSelected, toggleNodeLock, toggleLock }) }
 }
 
 export async function openFigBytes(editor: Editor, bytes: Uint8Array | ArrayBuffer, options: OpenOptions = {}): Promise<boolean> {

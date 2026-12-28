@@ -7,6 +7,7 @@ import { inField } from './focus.ts'
 interface ClipboardOptions {
   /** Whether the design takes changes now: a dialog, or a design still loading, keeps it as it is. */
   enabled: () => boolean
+  commitHiddenDrafts?: () => boolean
   openDesign: (file: File) => void
   /** Says what went wrong; an empty message takes back the last one. */
   tell: (message: string) => void
@@ -16,7 +17,7 @@ const holds = ({ dataTransfer }: DragEvent, type: string) => Boolean(dataTransfe
 /** What the browser would leave the design to show, wherever it lands on this page: a file, or a link outside a field. */
 const leadsAway = (event: DragEvent) => holds(event, 'Files') || !inField(event) && holds(event, 'text/uri-list')
 
-export function installClipboard(editor: Editor, stage: Element, { enabled, openDesign, tell }: ClipboardOptions) {
+export function installClipboard(editor: Editor, stage: Element, { enabled, commitHiddenDrafts, openDesign, tell }: ClipboardOptions) {
   const layers = createLayerClipboard(editor)
 
   function leaves(event: Event) {
@@ -50,6 +51,8 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, open
   function take(event: ClipboardEvent) {
     if (leaves(event) || hasPickedWords() || !event.clipboardData) return
     const cutting = event.type === 'cut'
+    // Cut takes its copy before Delete gets a chance to keep the drafts.
+    if (cutting && commitHiddenDrafts?.() === false) return
     void attempt('design.copy_failed', () => cutting ? 'Couldn’t copy what you cut. Undo brings it back.' : 'Couldn’t copy that. Try again.', async () => {
       const taken = cutting ? layers.cut() : layers.copy()
       if (!taken) return
