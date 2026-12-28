@@ -13,6 +13,7 @@ import { createBrowserStore, UpgradeBlocked, type BrowserStore } from './browser
 export const AUTOSAVE_DEBOUNCE_MS = 1500
 export const AUTOSAVE_MAX_WAIT_MS = 10_000
 export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error'
+export type DraftScope = 'hidden' | 'all'
 
 export interface AutosaveState {
   phase: 'loading' | 'ready' | 'failed'
@@ -28,6 +29,11 @@ export interface AutosaveState {
 }
 export interface AutosaveOptions {
   store?: BrowserStore; initialTitle?: string; initialJob?: Job['slug'] | null; createId?: () => string
+  drafts?: {
+    hasHiddenChanges: () => boolean
+    /** Apply pending fields to the open design, or return the message to show instead of saving. */
+    commitAll: (scope: DraftScope) => string | undefined
+  }
 }
 
 // The design an export was asked for. Its graph is live while that design is open.
@@ -83,7 +89,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     queue = run.then(() => undefined, () => undefined)
     return run
   }
-  const isDirty = () => editor.state.sceneVersion !== savedSceneVersion || titleVersion !== savedTitleVersion
+  const hasHiddenChanges = () => options.drafts?.hasHiddenChanges() ?? false
+  const isDirty = () => editor.state.sceneVersion !== savedSceneVersion || titleVersion !== savedTitleVersion || hasHiddenChanges()
   // Autosave leaves an open path alone, so the design counts as unsaved until the path is kept.
   function keepPath() {
     try { keepOpenPath(editor) } catch (error) { console.error('design.path.keep_failed', error) }
@@ -101,9 +108,12 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     state.exportErrors = state.exportErrors.filter(({ id }) => failedExports.has(id))
     releaseGraphs()
   }
-  /** One alert a design, whatever else fails or opens meanwhile. */
   function exportFailed(item: FileExport, event: string, error: unknown, message: string) {
     console.error(event, error)
+    return offerExportRetry(item, message)
+  }
+  /** One alert a design, whatever else fails or opens meanwhile. */
+  function offerExportRetry(item: FileExport, message: string) {
     forgetExports(({ graph }) => graph === item.graph)
     failedExports.set(++failures, item)
     state.exportErrors.push({ id: failures, message })
@@ -208,6 +218,18 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     }
   }
 
+  function keepDrafts(scope: DraftScope) {
+    const error = options.drafts?.commitAll(scope)
+    if (!error) return true
+    // A preview that rolled back can itself have scheduled another autosave.
+    clearTimers()
+    state.status = 'error'
+    state.saveError = error
+    return false
+  }
+
+  const commitHiddenDrafts = () => keepDrafts('hidden')
+
   function enqueueSave(force = false): Promise<void> {
     if (!canSave()) return queue
     if (force) forceNextSave = true
@@ -215,7 +237,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     queuedSave = enqueue(async () => {
       queuedSave = null
       const forced = forceNextSave; forceNextSave = false
-      if (canSave() && (forced || isDirty())) await saveDesign()
+      if (!canSave() || !commitHiddenDrafts()) return
+      if (forced || isDirty()) await saveDesign()
     })
     return queuedSave
   }
@@ -281,6 +304,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         state.openError = 'Couldn’t finish the edit in progress, so the file wasn’t opened. Try again.'
         return false
       }
+      // Loading makes the editor read-only before the previous design gets its last save.
+      if (!keepDrafts('all')) return false
     }
     const { id } = state
     const clean = !isDirty()
@@ -352,6 +377,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     if (disposed) return false
     const { documentName } = editor.state
     const item = { graph: editor.graph, state: { documentName } }
+    const error = options.drafts?.commitAll('all')
+    if (error) return offerExportRetry(item, `File wasn’t saved. ${error}`)
     // A file without the path would say it holds the design, and could replace one that does.
     try { keepOpenPath(editor) } catch (error) {
       return exportFailed(item, 'design.save_as.path_failed', error, `Couldn’t save “${documentName}” as a file, because the path in progress couldn’t be finished. Try again.`)
@@ -416,7 +443,14 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     onEdit()
   }
   const commitTitle = () => { state.title = cleanTitle(state.title) }
-  const saveNow = () => (!canSave() ? queue : (keepPath(), clearTimers(), enqueueSave(true)))
+  function saveNow() {
+    if (!canSave()) return queue
+    keepPath()
+    // By the time a slow export finishes, the focused field may hold a different draft.
+    if (!keepDrafts('all')) return queue
+    clearTimers()
+    return enqueueSave(true)
+  }
   const flush = () => (!canSave() || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
   const dismissNotice = () => { notices.design = null; notices.fonts = undefined }
   const settled = () => state.status === 'idle' || state.status === 'saved'
@@ -434,6 +468,15 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       }))
     }, { flush: 'sync' }),
     watch(() => editor.state.sceneVersion, onEdit, { flush: 'sync' }),
+    watch(hasHiddenChanges, pending => {
+      if (state.phase !== 'ready') return
+      if (pending) return onEdit()
+      // Reopening Properties before autosave puts an uncommitted number back in its field.
+      if (state.status === 'unsaved' && !isDirty() && !hasOpenPath(editor)) {
+        clearTimers()
+        state.status = state.saveError ? 'error' : state.id ? 'saved' : 'idle'
+      }
+    }),
     editor.onEditorEvent('render:requested', onEdit),
     // A change to a path being edited only repaints until it is kept.
     editor.onEditorEvent('repaint:requested', () => { if (state.phase === 'ready' && settled() && hasOpenPath(editor)) state.status = 'unsaved' }),
@@ -447,7 +490,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   ]
   const dispose = () => { disposed = true; clearTimers(); forgetExports(() => true); for (const stop of cleanups) stop() }
 
-  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, setTitle, commitTitle, dismissNotice, dispose }
+  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, commitHiddenDrafts, setTitle, commitTitle, dismissNotice, dispose }
 }
 
 export type AutosaveController = ReturnType<typeof createAutosaveController>

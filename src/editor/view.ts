@@ -66,6 +66,7 @@ export function createViewController(options: ViewControllerOptions = {}) {
     const key = foldKey(side, v, b)
     return sheets[side]?.key === key ? false : (folds[key] ?? defaultFold(v, b, side))
   }
+  const showProperties = computed(() => effective.value === 'designer' && !isFolded('right'))
   function setFolded(side: DockSide, folded: boolean) {
     delete sheets[side]
     folds[foldKey(side)] = folded
@@ -113,7 +114,7 @@ export function createViewController(options: ViewControllerOptions = {}) {
   if (listen) window.addEventListener('resize', onResize)
   const dispose = () => { if (listen) window.removeEventListener('resize', onResize) }
 
-  return reactive({ preferred, effective, band, canChoose, width, height, choose, setViewport, isFolded, setFolded, toggleFold, openSheet, closeSheet, panel, showPanel, dispose })
+  return reactive({ preferred, effective, band, canChoose, width, height, choose, setViewport, isFolded, setFolded, toggleFold, openSheet, closeSheet, panel, showPanel, showProperties, dispose })
 }
 
 export type ViewController = ReturnType<typeof createViewController>

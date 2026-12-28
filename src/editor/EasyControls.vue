@@ -14,7 +14,7 @@ import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 import FontFileButton from './FontFileButton.vue'
 
-const props = defineProps<{ canvasReady: boolean; view: ViewController }>()
+const props = defineProps<{ canvasReady: boolean; view: ViewController; commitHiddenDrafts?: () => boolean }>()
 const emit = defineEmits<{ announce: [message: string] }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
@@ -117,8 +117,11 @@ function closePanel() {
 function addText(action: ToolAction, point?: Point) {
   panelError.value = barError.value = null
   try {
-    if (action === 'place') startText(editor, point)
-    else editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
+    if (action === 'place') {
+      // Add text owns one batch until typing ends. Autosave must neither join nor split it.
+      if (props.commitHiddenDrafts?.() === false) return
+      startText(editor, point)
+    } else editor.setTool(textToolActive.value ? 'SELECT' : 'TEXT')
   } catch (error) {
     console.error('design.easy.text_tool_failed', error)
     // T picks the tool while its panel is folded away.

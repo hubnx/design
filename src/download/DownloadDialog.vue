@@ -6,6 +6,7 @@ import {
   buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, sizeLimits, triggerBrowserDownload,
 } from './download.ts'
 
+const props = defineProps<{ commitDrafts?: () => string | undefined }>()
 defineEmits<{ close: [result: string] }>()
 const editor = useEditor()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
@@ -26,7 +27,7 @@ function finishPath() {
     return 'The path in progress couldn’t be finished, so nothing can be downloaded yet. Close this, finish the path and try again.'
   }
 }
-const unfinished = finishPath()
+const unfinished = props.commitDrafts?.() ?? finishPath()
 const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(editor.state.selectedIds.size)))
 const task = ref<'copy' | 'download' | null>(null)
 const disabled = computed(() => !!task.value || !!unfinished)

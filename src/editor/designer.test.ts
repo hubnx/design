@@ -1,11 +1,18 @@
 // @vitest-environment vue-client
-import { createRenderer, defineComponent, h, nextTick, onMounted, onUnmounted } from 'vue'
+import { createRenderer, defineComponent, effectScope, h, markRaw, nextTick, onMounted, onUnmounted, shallowRef } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import type { Editor, SceneGraph, SceneNode } from '../engine/index.ts'
+import { clipboard, type Clipboard } from '../../tests/helpers/clipboard.ts'
+import { createStagePair } from '../../tests/helpers/stage-pair.ts'
+import * as downloads from '../download/download.ts'
+import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
+import * as engine from '../engine/index.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
 import { LayerThumbnails } from '../engine/designer.ts'
+import { openFigBytes, serializeDocument } from '../engine/document-io.ts'
+import { createBrowserStore } from '../storage/browser-store.ts'
+import { createStubIndexedDB } from '../storage/stub-idb.ts'
 
 const harness = vi.hoisted(() => ({
   mounts: 0,
@@ -45,7 +52,7 @@ vi.mock('../engine/index.ts', async (importOriginal) => {
     },
     CanvasRoot,
     CanvasSurface,
-    useEditorKeyboard(options: NonNullable<typeof harness.keys>) { harness.keys = options },
+    useEditorKeyboard: vi.fn((options: NonNullable<typeof harness.keys>) => { harness.keys = options }),
   }
 })
 
@@ -89,11 +96,13 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
   const storage = createMemoryStorage()
   for (const [k, v] of Object.entries(initialStorage ?? {})) storage.setItem(k, v)
   const listeners = new Map<string, Set<EventListener>>()
+  const capture = new Set<EventListener>()
   const win = {
     innerWidth: width,
     innerHeight: height,
     location: { search: '' },
-    addEventListener(type: string, fn: EventListener) {
+    addEventListener(type: string, fn: EventListener, options?: boolean | AddEventListenerOptions) {
+      if (options === true || (options && options.capture)) capture.add(fn)
       const set = listeners.get(type) ?? new Set()
       set.add(fn)
       listeners.set(type, set)
@@ -104,22 +113,54 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
       win.innerHeight = h
       for (const fn of listeners.get('resize') ?? []) fn(new Event('resize'))
     },
-    /** A key or the pointer, as the window hears it before anything in the page does. */
-    press(type: 'keydown' | 'pointerdown', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
+    /** What the window hears before anything in the page does. */
+    press(type: 'keydown' | 'pointerdown' | 'pagehide', key?: string) { for (const fn of listeners.get(type) ?? []) fn({ type, key } as unknown as Event) },
+    clipboard(type: 'cut' | 'paste', clipboardData: Clipboard) {
+      const event = Object.assign(new Event(type, { cancelable: true }), { clipboardData })
+      for (const fn of listeners.get(type) ?? []) fn(event)
+      return event
+    },
+    keydown(target: Node, key: string, code = key, modifiers: Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>> = {}) {
+      const path: Node[] = []
+      for (let node: Node | undefined = target; node; node = node.parent) path.push(node)
+      const event = Object.assign(new Event('keydown', { cancelable: true }), {
+        key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...modifiers, composedPath: () => path,
+      })
+      Object.defineProperty(event, 'target', { value: target })
+      const handlers = listeners.get('keydown')!
+      for (const fn of handlers) if (capture.has(fn)) fn(event)
+      for (const node of path) if (!event.cancelBubble && typeof node.onKeydown === 'function') node.onKeydown(event)
+      if (!event.cancelBubble) for (const fn of handlers) if (!capture.has(fn)) fn(event)
+      return event
+    },
   }
   vi.stubGlobal('window', win)
   vi.stubGlobal('localStorage', storage)
 
+  // A click leaves the field that actually has focus, even after a panel has been rebuilt.
+  let focused: Node | undefined
+  function focus(node: Node) {
+    const previous = focused
+    focused = node
+    if (previous !== node && typeof previous?.onBlur === 'function') previous.onBlur({ target: previous })
+  }
   const root: Node = { tag: 'root', children: [], focus: vi.fn() }
   const renderer = createRenderer<Node, Node>({
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: vi.fn(), scrollIntoView: () => {},
+        tag, tagName: tag.toUpperCase(), children: [], focus: vi.fn(() => focus(node)), scrollIntoView: () => {}, scrollTop: 0,
+        showModal() { node.open = true }, close() { node.open = false }, options: [],
+        closest(selector: string) {
+          for (let parent: Node | undefined = node; parent; parent = parent.parent) {
+            if (selector.includes('[data-layer-search]') && parent['data-layer-search'] != null) return parent
+          }
+          return null
+        },
         getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
         addEventListener(type: string, fn: EventListener) { node[`__ev_${type}`] = fn },
         removeEventListener(type: string) { delete node[`__ev_${type}`] },
       }
-      return node
+      return markRaw(node)
     },
     patchProp(el, key, _, value) { el[key] = value },
     setElementText(el, text) { el.text = text },
@@ -160,9 +201,10 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
     n.tag === 'button' && (textContent(n).trim() === label || String(n['aria-label'] ?? '').startsWith(label)))[0]
   const click = (node: Node | undefined, event: Record<string, unknown> = { detail: 1 }) => {
     expect(node, 'expected clickable node').toBeTruthy()
+    focus(node!)
     ;(node!.onClick as (e: Record<string, unknown>) => void)(event)
   }
-  return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click }
+  return { root, storage, win, editor: harness.editor!, graph: harness.graph!, page: harness.page!, button, click, activeElement: () => focused }
 }
 
 test('a panel that takes some of the canvas leaves a design shown whole, and a view the person chose where it was', async () => {
@@ -1392,4 +1434,1259 @@ test('two variant properties changed one right after the other are both taken, h
   await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3), { timeout: 10_000 })
   both!.resolve(true)
   await vi.waitFor(() => expect(graph.getNode(id)!.componentId).toBe(last), { timeout: 10_000 })
+})
+
+function designerDocks(width = 1280, height = 900) {
+  const app = mountEditor(width, height, DESIGNER)
+  const { root, click, button } = app
+  const field = (label: string) => findAll(root, n => n['aria-label'] === label)[0]!
+  const list = () => findAll(root, n => n.class === 'layer-list')[0]!
+  const names = () => findAll(root, n => n.class === 'layer-name truncate').map(textContent)
+  const row = (name: string) => findAll(root, n => n.title === name && n.class === 'layer-select')[0]!
+  const input = (label: string, value: string) => {
+    const target = field(label)
+    target.value = value
+    ;(target.onInput as Function)({ target })
+    return target
+  }
+  const spacing = (label: string, value: string) => {
+    const target = input(label, value)
+    ;(target.onBlur as Function)({ target })
+  }
+  const search = async (name: string, kind = 'All layers') => {
+    click(button('Search'))
+    await nextTick()
+    input('Layer name', name)
+    enter(field('Type'), kind)
+    await nextTick()
+  }
+  return { ...app, field, list, names, row, input, spacing, search }
+}
+
+test('Layers search combines literal names and kinds across collapsed, hidden and locked layers', async () => {
+  const { graph, page, editor, field, row, button, click, names, search } = designerDocks()
+  const group = graph.createNode('GROUP', page.id, box('Cards'))
+  const nested = graph.createNode('FRAME', group.id, box('Bring.1'))
+  graph.createNode('FRAME', page.id, box('BringX1'))
+  graph.createNode('TEXT', page.id, { ...box('Bring.1 title'), visible: false, locked: true })
+  graph.createNode('RECTANGLE', page.id, { ...box('Bring.1 photo'), fills: [
+    { type: 'IMAGE', visible: true, opacity: 1, color: { r: 0, g: 0, b: 0, a: 1 } },
+  ] })
+  graph.createNode('INSTANCE', page.id, box('Bring.1 copy'))
+  const second = graph.createNode('FRAME', page.id, box('Also bring.1'))
+  await nextTick()
+  click(button('Expand Cards'))
+  await nextTick()
+  expect(names()).toContain(nested.name)
+  click(button('Collapse Cards'))
+  await nextTick()
+  expect(names()).not.toContain(nested.name)
+  await search('  BRING.1  ', 'Frames')
+  expect(field('Layer name').focus).toHaveBeenCalled()
+  expect(names()).toEqual([second.name, nested.name])
+  click(row(nested.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(nested.id)
+  click(button('Clear'))
+  await nextTick()
+  expect(button('Expand Cards')).toBeTruthy()
+  expect(names()).not.toContain(nested.name)
+  for (const [kind, name] of [['Pictures', 'Bring.1 photo'], ['Components', 'Bring.1 copy'], ['Text', 'Bring.1 title']] as const) {
+    enter(field('Type'), kind)
+    await nextTick()
+    expect(names()).toEqual([name])
+  }
+  click(button('Show Bring.1 title'))
+  click(button('Unlock Bring.1 title'))
+  await nextTick()
+  expect(button('Hide Bring.1 title')).toBeTruthy()
+  expect(button('Lock Bring.1 title')).toBeTruthy()
+  enter(field('Type'), 'Frames')
+  await nextTick()
+  click(row(second.name))
+  click(row(nested.name), { shiftKey: true })
+  expect([...editor.state.selectedIds]).toEqual([nested.id])
+  click(row(second.name), { shiftKey: true })
+  expect([...editor.state.selectedIds]).toEqual([second.id])
+  click(row(nested.name))
+  click(row(second.name), { ctrlKey: true })
+  expect(editor.state.selectedIds).toEqual(new Set([nested.id, second.id]))
+  click(row(second.name), { metaKey: true })
+  expect([...editor.state.selectedIds]).toEqual([nested.id])
+})
+
+test('Layers search pages in tree order, follows renames and resets on page change', async () => {
+  const { editor, graph, page, root, button, click, search, names, field, row, input } = designerDocks()
+  const other = graph.addPage('Other page')
+  graph.createNode('FRAME', other.id, box('Item elsewhere'))
+  const layers = Array.from({ length: 51 }, (_, i) => graph.createNode('FRAME', page.id, box('Item ' + i)))
+  await nextTick()
+  await search('item')
+  expect(names()).toEqual(layers.slice(1).reverse().map(n => n.name))
+  expect(textContent(root)).toContain('1–50 of 51')
+  click(findAll(root, n => n.tag === 'button' && textContent(n) === 'Next')[0])
+  await nextTick()
+  expect(names()).toEqual(['Item 0'])
+  expect(textContent(root)).toContain('51–51 of 51')
+  click(findAll(root, n => n.tag === 'button' && textContent(n) === 'Previous')[0])
+  await nextTick()
+  expect(names()[0]).toBe('Item 50')
+  input('Layer name', 'Item 50')
+  await nextTick()
+  expect(names()).toEqual(['Item 50'])
+  const focus = field('Layer name').focus.mockClear()
+  row('Item 50').parent!.matches = (selector: string) => selector === ':focus-within'
+  editor.renameNode(layers[50]!.id, 'Changed')
+  await nextTick()
+  expect(focus).toHaveBeenCalled()
+  expect(names()).toEqual([])
+  expect(textContent(root)).toContain('No matching layers. Clear the filters.')
+  graph.deleteNode(graph.getChildren(other.id)[0]!.id)
+  click(button('Other page'))
+  await shows(editor, other.id)
+  expect(field('Layer name')).toBeUndefined()
+  expect(textContent(root)).toContain('No layers yet')
+  click(button('Search'))
+  await nextTick()
+  expect(field('Layer name').value).toBe('')
+  expect(field('Type').value).toBe('All layers')
+})
+
+test('Layers keeps a scrollable row below the filters and blend controls on short screens', async () => {
+  const { graph, page, editor, row, search } = designerDocks(900, 500)
+  const frame = graph.createNode('FRAME', page.id, box('Card'))
+  editor.select([frame.id])
+  await nextTick()
+  await search('card')
+  const list = row(frame.name).parent!.parent!
+  expect(list.class).toBe('layer-list')
+  const section = list.parent!.parent!
+  expect(section.class).toBe('dock-section layers-section')
+  expect(section.children.map(node => node.class)).toEqual(expect.arrayContaining(['layer-filters', 'layer-blend']))
+  const css = readFileSync(join(import.meta.dirname, 'designer.css'), 'utf8')
+  expect(css).toMatch(/\.layers-section > :has\(> \.layer-list\)\s*\{[^}]*min-height: var\(--space-16\)/)
+  expect(css).toMatch(/\.layers-section\s*\{[^}]*overflow-y: auto/)
+})
+
+test('Layers searches the page even when the slide on stage is empty', async () => {
+  const { editor, graph, root, names, search, input, click, row } = designerDocks()
+  const first = editor.addSlide()!
+  const second = editor.addSlide()!
+  const frame = graph.createNode('FRAME', second, box('On slide two'))
+  editor.focusSlide(first)
+  await vi.waitFor(() => expect(textContent(root)).toContain('No layers yet'), { timeout: 10_000 })
+  await search('slide two', 'Frames')
+  expect(textContent(root)).toContain('1–1 of 1')
+  expect(names()).toEqual(['On slide two'])
+  expect(textContent(root)).not.toContain('No layers yet')
+  input('Layer name', 'missing')
+  await nextTick()
+  expect(textContent(root)).toContain('No matching layers')
+  expect(textContent(root)).not.toContain('No layers yet')
+  input('Layer name', 'slide two')
+  await nextTick()
+  expect(editor.state.focusedSlideId).toBe(first)
+  click(row(frame.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(frame.id)
+  expect(editor.state.focusedSlideId).toBe(second)
+})
+
+test('changing either filter starts the first page of matches at the top', async () => {
+  const { graph, page, search, input, field, list, names } = designerDocks()
+  for (let i = 0; i < 50; i++) graph.createNode('FRAME', page.id, box('Card title ' + i))
+  graph.createNode('TEXT', page.id, box('Card title text'))
+  graph.createNode('FRAME', page.id, box('Card body'))
+  await nextTick()
+  await search('card')
+  expect(names()[0]).toBe('Card body')
+  list().scrollTop = 2000
+  input('Layer name', 'card title')
+  await nextTick()
+  expect(names()[0]).toBe('Card title text')
+  expect(list().scrollTop).toBe(0)
+  list().scrollTop = 2000
+  enter(field('Type'), 'Frames')
+  await nextTick()
+  expect(names()[0]).toBe('Card title 49')
+  expect(list().scrollTop).toBe(0)
+})
+
+test('each full page of matches starts at the top', async () => {
+  const { root, graph, page, search, click, list, names } = designerDocks()
+  for (let i = 0; i < 100; i++) graph.createNode('FRAME', page.id, box('Item ' + i))
+  await nextTick()
+  await search('item')
+  for (const [label, first] of [['Next', 'Item 49'], ['Previous', 'Item 99']] as const) {
+    list().scrollTop = 2000
+    click(findAll(root, n => n.tag === 'button' && textContent(n) === label)[0])
+    await nextTick()
+    expect(names()[0]).toBe(first)
+    expect(list().scrollTop).toBe(0)
+  }
+})
+
+async function useRealKeyboard() {
+  const engine = await vi.importActual<typeof import('../engine/index.ts')>('../engine/index.ts')
+  vi.mocked(useEditorKeyboard).mockImplementationOnce(engine.useEditorKeyboard)
+  for (const name of ['Element', 'HTMLElement', 'HTMLTextAreaElement']) vi.stubGlobal(name, class {})
+  vi.stubGlobal('HTMLInputElement', class { static [Symbol.hasInstance](node: Node) { return node?.tag === 'input' } })
+  vi.stubGlobal('HTMLButtonElement', class { static [Symbol.hasInstance](node: Node) { return node.tag === 'button' } })
+}
+
+test('Layers keeps letters, Space in Type and Escape on Clear away from the canvas shortcuts', async () => {
+  await useRealKeyboard()
+  const { editor, graph, page, search, button, field, root, win } = designerDocks()
+  const layer = graph.createNode('FRAME', page.id, box('Result'))
+  editor.select([layer.id])
+  await nextTick()
+  await search('r')
+  expect(win.keydown(field('Layer name'), 'r', 'KeyR').defaultPrevented).toBe(false)
+  expect(win.keydown(field('Type'), 'r', 'KeyR').defaultPrevented).toBe(false)
+  expect(editor.state.activeTool).toBe('SELECT')
+  expect(win.keydown(field('Type'), ' ', 'Space').defaultPrevented).toBe(false)
+  expect(editor.state.activeTool).toBe('SELECT')
+  expect(button('Search')!['aria-expanded']).toBe(true)
+  win.keydown(button('Clear')!, 'Escape')
+  await nextTick()
+  expect(field('Layer name')).toBeUndefined()
+  expect(button('Search')!.focus).toHaveBeenCalled()
+  expect(button('Search')!['aria-expanded']).toBe(false)
+  expect([...editor.state.selectedIds]).toEqual([layer.id])
+  const canvas = findAll(root, node => node.tag === 'canvas-surface')[0]!
+  win.keydown(canvas, 'r', 'KeyR')
+  expect(editor.state.activeTool).toBe('RECTANGLE')
+  win.keydown(canvas, 'Escape')
+  expect(editor.state.selectedIds.size).toBe(0)
+  expect(win.keydown(canvas, ' ', 'Space').defaultPrevented).toBe(true)
+  expect(editor.state.activeTool).toBe('HAND')
+})
+
+const flow = { name: 'Bring', layoutMode: 'HORIZONTAL', layoutDirection: 'LTR', width: 300, height: 240,
+  primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED', paddingTop: 1, paddingRight: 2, paddingBottom: 3, paddingLeft: 4, itemSpacing: 8 } as const
+
+test('a spacing draft survives the automatic switch to Easy and back without editing the design', async () => {
+  const { graph, page, editor, root, win, field, input, click, button } = designerDocks(900)
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  await nextTick()
+  click(button('Properties'))
+  await nextTick()
+  const panel = findAll(root, node => node.id === 'designer-properties')[0]!
+  panel.matches = (selector: string) => selector === ':focus-within'
+  vi.stubGlobal('document', { querySelector: (selector: string) => selector.startsWith('.easy-rail') ? button('Elements') : null })
+  const gap = input('Gap', '27')
+  gap.focus()
+  expect(gap.value).toBe('27')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  await nextTick()
+  expect(button('Elements')!.focus).toHaveBeenCalled()
+  expect(frame.itemSpacing).toBe(8)
+  win.dispatchResize(900, 900)
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  expect(field('Gap').focus).toHaveBeenCalled()
+  expect(frame.itemSpacing).toBe(8)
+  win.keydown(field('Gap'), 'Escape')
+  await nextTick()
+  expect(Number(field('Gap').value)).toBe(8)
+  expect(editor.undo.canUndo).toBe(false)
+})
+
+test('a padding draft kept through Easy stays off the newly selected frame', async () => {
+  const { graph, page, editor, win, field, input } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, paddingTop: 20 })
+  editor.select([frame.id])
+  await nextTick()
+  input('Padding top', '12')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(field('Padding top').value).toBe('12')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(Number(field('Padding top').value)).toBe(20)
+  expect(frame.paddingTop).toBe(1)
+})
+
+test.each(['FRAME', 'RECTANGLE'] as const)('a hidden Gap draft survives selecting a different %s and returning', async kind => {
+  const { graph, page, editor, win, field, input, click, button, row } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode(kind, page.id, kind === 'FRAME' ? { ...flow, name: 'Other', itemSpacing: 20 } : box('Other'))
+  editor.select([frame.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  expect(field('Gap').value).toBe('27')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  click(row(other.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(other.id)
+  click(row(frame.name))
+  await nextTick()
+  click(button('Properties'))
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  expect(field('Gap').focus).toHaveBeenCalled()
+  expect(frame.itemSpacing).toBe(8)
+  click(row(other.name))
+  if (kind === 'FRAME') expect(other.itemSpacing).toBe(20)
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+})
+
+test('a late blur cannot commit the Gap restored on a different frame', async () => {
+  const { graph, page, editor, win, field, input } = designerDocks()
+  const original = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, itemSpacing: 20 })
+  editor.select([original.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(Number(field('Gap').value)).toBe(20)
+  const leaving = input('Gap', '32')
+  leaving.focus()
+  editor.select([original.id])
+  ;(leaving.onBlur as Function)({ target: leaving })
+  await nextTick()
+  expect(original.itemSpacing).toBe(8)
+  expect(other.itemSpacing).toBe(20)
+  expect(field('Gap').value).toBe('27')
+})
+
+test.each([
+  ['ctrlKey', 1280], ['metaKey', 1280], ['ctrlKey', 1279],
+] as const)('%s + S saves the Gap before blur at %i px', async (modifier, width) => {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { graph, page, editor, win, input, root, field, button } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  await nextTick()
+  const gap = input('Gap', '27')
+  gap.focus()
+  expect(gap.value).toBe('27')
+  win.dispatchResize(width, 900)
+  await nextTick()
+  if (width < 1280) expect(field('Gap')).toBeUndefined()
+  else expect(field('Gap')).toBe(gap)
+  expect(frame.itemSpacing).toBe(8)
+  const target = field('Gap') ?? button('Properties')!
+  expect(win.keydown(target, 's', 'KeyS', { [modifier]: true }).defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Saved in this browser'), { timeout: 10_000 })
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const saved = await store.load(design!.id)
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, saved!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test('Save in Easy keeps hidden spacing on its own frames without changing the selection', async () => {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const { graph, page, editor, win, input, root, field, button } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, itemSpacing: 20 })
+  editor.select([frame.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  input('Padding top', '12').focus()
+  expect(field('Padding top').value).toBe('12')
+  win.dispatchResize(899, 900)
+  await nextTick()
+  expect(field('Padding top')).toBeUndefined()
+  expect(frame.itemSpacing).toBe(8)
+  expect(other.paddingTop).toBe(1)
+  win.keydown(button('Elements')!, 's', 'KeyS', { metaKey: true })
+  await vi.waitFor(() => expect(textContent(root)).toContain('Saved in this browser'), { timeout: 10_000 })
+  expect(editor.getSelectedNode()?.id).toBe(other.id)
+  editor.undoAction()
+  expect(other.paddingTop).toBe(1)
+  expect(frame.itemSpacing).toBe(27)
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const saved = await store.load(design!.id)
+  expect(await openFigBytes(editor, saved!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)).toMatchObject({ itemSpacing: 27, paddingTop: 1 })
+  expect(editor.graph.getNode(other.id)).toMatchObject({ itemSpacing: 20, paddingTop: 12 })
+})
+
+function spacingDesign() {
+  vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+  const app = designerDocks()
+  const { graph, page, editor, win, input, field, root } = app
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  async function foldGap(width = 1279) {
+    await nextTick()
+    input('Gap', '27').focus()
+    expect(field('Gap').value).toBe('27')
+    win.dispatchResize(width, 900)
+    await nextTick()
+    expect(field('Gap')).toBeUndefined()
+    expect(frame.itemSpacing).toBe(8)
+  }
+  const saved = () => vi.waitFor(() => expect(textContent(root)).toContain('Saved in this browser'), { timeout: 10_000 })
+  const save = () => win.keydown(field('Gap') ?? app.button('Properties')!, 's', 'KeyS', { ctrlKey: true })
+  return { ...app, frame, foldGap, save, saved }
+}
+
+function captureFile() {
+  const write = vi.fn(async (_: Uint8Array) => {})
+  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: async () => {} }) })
+  return write
+}
+
+test('Undo takes the folded Gap before finished text and autosave leaves the Gap available to Redo', async () => {
+  const { editor, graph, page, frame, button, click, foldGap, saved } = spacingDesign()
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  editor.select([text.id])
+  editor.startTextEditing(text.id)
+  type(editor, text, 'Hello')
+  editor.commitTextEdit()
+  expect(text.text).toBe('Hello')
+  editor.select([frame.id])
+  await foldGap()
+  click(button('Undo'))
+  expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
+  await saved()
+  expect(text.text).toBe('Hello')
+  expect(frame.itemSpacing).toBe(8)
+  expect(button('Redo')?.title).toBe('Redo Gap 27 px')
+  click(button('Redo'))
+  expect(frame.itemSpacing).toBe(27)
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const stored = await store.load(design!.id)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(text.id)?.text).toBe('Hello')
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(8)
+})
+
+test('the Undo button and shortcut work when the folded Gap is the only edit', async () => {
+  await useRealKeyboard()
+  const { editor, frame, button, foldGap, root, win, activeElement } = spacingDesign()
+  await nextTick()
+  const panel = findAll(root, node => node.id === 'designer-properties')[0]!
+  panel.matches = (selector: string) => selector === ':focus-within' && activeElement()?.['aria-label'] === 'Gap'
+  await foldGap()
+  await nextTick()
+  expect(activeElement()).toBe(button('Properties'))
+  expect(editor.undo.canUndo).toBe(false)
+  expect(button('Undo')).toMatchObject({ disabled: false, title: 'Undo Gap 27 px' })
+  expect(win.keydown(activeElement()!, 'z', 'KeyZ', { ctrlKey: true }).defaultPrevented).toBe(true)
+  expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
+  editor.redoAction()
+  expect(frame.itemSpacing).toBe(27)
+})
+
+function canvasInput(editor: Editor, root: Node) {
+  const { stage, canvas, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
+  const mounted = findAll(root, node => node.class === 'canvas-stage')[0]!
+  stage.addEventListener('mousedown', mounted.__ev_mousedown as EventListener, true)
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  const noLabel = () => null
+  scope.run(() => engine.useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
+  return fire
+}
+
+test('autosave during Scale keeps the folded Gap as the starting value for the drag and Undo', async () => {
+  await useRealKeyboard()
+  const { editor, frame, button, root, win, foldGap, saved } = spacingDesign()
+  const fire = canvasInput(editor, root)
+  await foldGap()
+  win.keydown(button('Properties')!, 'k', 'KeyK')
+  expect(editor.state.activeTool).toBe('SCALE')
+  fire('mousedown', { button: 0, detail: 1, clientX: 300, clientY: 240 })
+  fire('mousemove', { clientX: 600, clientY: 480 })
+  expect(frame.width).toBe(600)
+  await saved()
+  fire('mouseup', { button: 0, clientX: 600, clientY: 480 })
+  expect(editor.undo.peekUndo()?.label).toBe('Scale')
+  expect(frame.itemSpacing).toBe(54)
+  editor.undoAction()
+  expect(frame).toMatchObject({ width: 300, itemSpacing: 27 })
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  await nextTick()
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.revision).toBe(2)
+  const stored = await store.load(design!.id)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)).toMatchObject({ width: 300, itemSpacing: 27 })
+})
+
+test('autosave during a rectangle drag keeps the drawing and the folded Gap as separate steps', async () => {
+  await useRealKeyboard()
+  const { editor, frame, button, graph, root, win, foldGap, saved } = spacingDesign()
+  const fire = canvasInput(editor, root)
+  await foldGap()
+  win.keydown(button('Properties')!, 'r', 'KeyR')
+  expect(editor.state.activeTool).toBe('RECTANGLE')
+  fire('mousedown', { button: 0, detail: 1, clientX: 400, clientY: 300 })
+  fire('mousemove', { clientX: 480, clientY: 350 })
+  const rectangle = editor.getSelectedNode()!
+  const shape = { type: 'RECTANGLE', width: 80, height: 50 }
+  expect(rectangle).toMatchObject(shape)
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  fire('mousemove', { clientX: 490, clientY: 350 })
+  fire('mouseup', { button: 0, clientX: 490, clientY: 350 })
+  const finished = { ...shape, width: 90 }
+  expect(graph.getNode(rectangle.id)).toMatchObject(finished)
+  await nextTick()
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.revision).toBe(2)
+  const stored = await store.load(design!.id)
+  editor.undoAction()
+  expect(graph.getNode(rectangle.id)).toBeFalsy()
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  expect(editor.graph.getNode(rectangle.id)).toMatchObject(finished)
+})
+
+test.each(['empty', 'typed'])('leaving %s Easy text after autosave keeps the folded Gap and its Undo step', async words => {
+  await useRealKeyboard()
+  const { editor, frame, graph, button, win, root, foldGap, saved } = spacingDesign()
+  await foldGap(899)
+  win.keydown(button('Elements')!, 't', 'KeyT')
+  expect(editor.state.activeTool).toBe('TEXT')
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  for (const type of ['mousedown', 'mouseup']) {
+    const event = Object.assign(new Event(type), { button: 0, clientX: 100, clientY: 100 })
+    ;(stage[`__ev_${type}`] as EventListener)(event)
+  }
+  const text = editor.state.editingTextId!
+  expect(graph.getNode(text)).toMatchObject({ type: 'TEXT', text: '' })
+  if (words === 'typed') type(editor, graph.getNode(text)!, 'Hello')
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  if (words === 'typed') type(editor, graph.getNode(text)!, 'Hello again')
+  editor.commitTextEdit()
+  if (words === 'empty') expect(graph.getNode(text)).toBeFalsy()
+  else expect(graph.getNode(text)?.text).toBe('Hello again')
+  expect(frame.itemSpacing).toBe(27)
+  await nextTick()
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.revision).toBe(2)
+  const stored = await store.load(design!.id)
+  if (words === 'typed') {
+    expect(editor.undo.peekUndo()?.label).toBe('Add text')
+    editor.undoAction()
+    expect(graph.getNode(text)).toBeFalsy()
+    expect(frame.itemSpacing).toBe(27)
+  }
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  if (words === 'empty') expect(editor.graph.getNode(text)).toBeFalsy()
+  else expect(editor.graph.getNode(text)?.text).toBe('Hello again')
+})
+
+test('autosaving a folded Gap does not take over a live property preview', async () => {
+  const { editor, frame, graph, page, foldGap, saved } = spacingDesign()
+  const other = graph.createNode('RECTANGLE', page.id, box('Other'))
+  await foldGap()
+  const preview = editor.beginNodePreview('Opacity')
+  preview.update(other.id, { opacity: 0.5 })
+  expect(other.opacity).toBe(0.5)
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  expect(preview.closed).toBe(false)
+  preview.commit()
+  expect(other.opacity).toBe(0.5)
+  editor.undoAction()
+  expect(other.opacity).toBe(1)
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test.each(['Layers', 'shortcut'])('locking via %s keeps the folded Gap before the lock and preserves Redo after autosave', async via => {
+  await useRealKeyboard()
+  const { editor, frame, button, click, win, foldGap, saved } = spacingDesign()
+  await foldGap()
+  if (via === 'Layers') click(button('Lock Bring'))
+  else win.keydown(button('Properties')!, 'l', 'KeyL', { ctrlKey: true, shiftKey: true })
+  const label = via === 'Layers' ? 'Lock layer' : 'Toggle lock'
+  expect(frame.locked).toBe(true)
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.locked).toBe(false)
+  expect(editor.undo.peekRedo()?.label).toBe(label)
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  expect(editor.undo.peekRedo()?.label).toBe(label)
+  editor.redoAction()
+  expect(frame.locked).toBe(true)
+  editor.undoAction()
+  editor.undoAction()
+  expect(frame).toMatchObject({ locked: false, itemSpacing: 8 })
+})
+
+test('Cut takes the same folded Gap to Paste and Undo Delete', async () => {
+  const { editor, graph, frame, foldGap, win } = spacingDesign()
+  await foldGap()
+  vi.spyOn(console, 'warn').mockImplementation(() => {}) // Only the local clipboard is available.
+  const data = clipboard()
+  expect(win.clipboard('cut', data).defaultPrevented).toBe(true)
+  expect(graph.getNode(frame.id)).toBeFalsy()
+  expect(win.clipboard('paste', data).defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(editor.undo.peekUndo()?.label).toBe('Paste'), { timeout: 10_000 })
+  expect(editor.getSelectedNode()?.itemSpacing).toBe(27)
+  editor.undoAction()
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.itemSpacing).toBe(8)
+})
+
+test('undoing Delete restores the frame with its folded Gap and leaves Delete available to Redo', async () => {
+  await useRealKeyboard()
+  const { editor, graph, frame, foldGap, win, button } = spacingDesign()
+  await foldGap()
+  win.keydown(button('Properties')!, 'Delete')
+  expect(graph.getNode(frame.id)).toBeFalsy()
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.itemSpacing).toBe(27)
+  expect(editor.undo.peekRedo()?.label).toBe('Delete')
+  editor.undoAction()
+  expect(graph.getNode(frame.id)?.itemSpacing).toBe(8)
+})
+
+test('Download includes the folded Gap in the editable file before autosave', async () => {
+  const { editor, frame, button, click, foldGap, root } = spacingDesign()
+  const download = vi.spyOn(downloads, 'triggerBrowserDownload').mockImplementation(() => {})
+  const { prefs } = downloads.downloadChoices(1)
+  const previous = prefs.format
+  onTestFinished(() => { prefs.format = previous })
+  prefs.format = 'fig'
+  await foldGap()
+  click(button('Download'))
+  await nextTick()
+  const form = findAll(root, n => n.tag === 'form' && n.parent?.open === true)[0]!
+  expect(textContent(form)).toContain('Whole editable file')
+  await (form.onSubmit as Function)({ preventDefault() {} })
+  expect(download).toHaveBeenCalledOnce()
+  expect(await openFigBytes(editor, download.mock.calls[0]![0] as Uint8Array)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['cancelled', 'still focused'])('Ctrl+S during export saves the requested Gap when the next draft is %s', async next => {
+  const { editor, frame, button, click, input, win, field, save, saved } = spacingDesign()
+  const hold = Promise.withResolvers<void>()
+  onTestFinished(() => hold.resolve())
+  const write = captureFile().mockReturnValueOnce(hold.promise)
+  await nextTick()
+  click(button('Save as file'))
+  await vi.waitFor(() => expect(write).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  input('Gap', '27').focus()
+  expect(save().defaultPrevented).toBe(true)
+  const gap = input('Gap', '35')
+  if (next === 'cancelled') win.keydown(gap, 'Escape')
+  hold.resolve()
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  expect(Number(field('Gap').value)).toBe(next === 'cancelled' ? 27 : 35)
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const stored = await store.load(design!.id)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test('renaming a design autosaves the folded Gap with the title', async () => {
+  const { editor, frame, input, foldGap, saved } = spacingDesign()
+  await foldGap()
+  input('Design title', 'Renamed')
+  await saved()
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  expect(design?.name).toBe('Renamed')
+  const stored = await store.load(design!.id)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test('autosave keeps a folded Gap while another frame’s Gap is still being typed', async () => {
+  const { editor, graph, page, frame, win, input, field, foldGap, saved } = spacingDesign()
+  const other = graph.createNode('FRAME', page.id, { ...flow, itemSpacing: 20 })
+  await foldGap()
+  input('Design title', 'Renamed')
+  editor.select([other.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  input('Gap', '35').focus()
+  await saved()
+  expect(field('Gap').value).toBe('35')
+  expect(other.itemSpacing).toBe(20)
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test('a folded Gap entered after the first snapshot survives the late save under the same id', async () => {
+  const { editor, frame, save, foldGap, saved } = spacingDesign()
+  await nextTick()
+  const serialize = vi.spyOn(engine, 'serializeDocument').mockImplementationOnce(async source => {
+    const bytes = await serializeDocument(source)
+    await foldGap()
+    return bytes
+  })
+  save()
+  await saved()
+  expect(serialize).toHaveBeenCalledTimes(2)
+  const store = createBrowserStore()
+  const designs = await store.list()
+  expect(designs).toMatchObject([{ revision: 2 }])
+  const stored = await store.load(designs[0]!.id)
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['Open', 'pagehide', 'autosave'])('%s keeps a folded Gap even when the rest of the design is already saved', async action => {
+  const { editor, frame, win, field, root, foldGap, save, saved } = spacingDesign()
+  await nextTick()
+  save()
+  await saved()
+  const store = createBrowserStore()
+  const [original] = await store.list()
+  await foldGap()
+  if (action === 'Open') {
+    const file = new File([new Uint8Array(await serializeDocument(editor))], 'Other.fig')
+    ;(field('Open design').onChange as Function)({ target: { files: [file] } })
+    await vi.waitFor(() => expect(field('Design title').value).toBe('Other'), { timeout: 10_000 })
+  } else if (action === 'pagehide') {
+    win.press('pagehide')
+    await nextTick()
+    expect(frame.itemSpacing).toBe(27)
+  } else {
+    expect(textContent(root)).toContain('Unsaved changes')
+  }
+  await saved()
+  if (action === 'Open') expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(8)
+  const stored = await store.load(original!.id)
+  expect(stored?.meta.revision).toBe(original!.revision + 1)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['storage warning', 'export Retry'])('the %s saves the folded Gap in the exported file', async source => {
+  const { editor, frame, button, click, root, foldGap, save, saved } = spacingDesign()
+  const write = captureFile()
+  await nextTick()
+  const warningButton = () => findAll(root, n => n.parent?.class === 'shell-notice' && textContent(n) === 'Save as file')[0]
+  if (source === 'storage warning') {
+    save()
+    await saved()
+    expect(warningButton()).toBeTruthy()
+  } else {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    write.mockRejectedValueOnce(new Error('Disk full'))
+    click(button('Save as file'))
+    await vi.waitFor(() => expect(button('Retry')).toBeTruthy(), { timeout: 10_000 })
+  }
+  await foldGap()
+  click(source === 'storage warning' ? warningButton() : button('Retry'))
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(source === 'storage warning' ? 1 : 2), { timeout: 10_000 })
+  expect(await openFigBytes(editor, write.mock.lastCall![0])).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['before', 'after'])('Undo and Redo show the frame’s page %s saving its folded Gap from another page', async when => {
+  if (when === 'before') {
+    vi.useFakeTimers() // Keep autosave behind the page switch.
+    onTestFinished(() => vi.useRealTimers())
+  }
+  const { editor, graph, page, frame, foldGap, save, saved } = spacingDesign()
+  const second = graph.addPage('Page 2')
+  await foldGap()
+  key('page-after')
+  await shows(editor, second.id)
+  if (when === 'after') {
+    save()
+    await saved()
+    expect(frame.itemSpacing).toBe(27)
+  } else expect(frame.itemSpacing).toBe(8)
+  expect(editor.state.currentPageId).toBe(second.id)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+  expect(editor.state.currentPageId).toBe(page.id)
+  key('page-after')
+  await shows(editor, second.id)
+  editor.redoAction()
+  expect(frame.itemSpacing).toBe(27)
+  expect(editor.state.currentPageId).toBe(page.id)
+})
+
+function refuseSpacingOnce(editor: Editor) {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const start = editor.beginNodePreview
+  vi.spyOn(editor, 'beginNodePreview').mockImplementationOnce(label => {
+    const preview = start(label)
+    preview.commit = () => { throw Error('private name') }
+    return preview
+  })
+  return log
+}
+
+test.each(['Scale', 'Lock', 'Cut'])('a refused folded Gap stops %s and can be retried', async action => {
+  const { editor, frame, button, root, click, win, foldGap, saved } = spacingDesign()
+  const fire = canvasInput(editor, root)
+  await nextTick()
+  if (action === 'Scale') click(button('Scale'))
+  await foldGap()
+  refuseSpacingOnce(editor)
+  if (action === 'Scale') {
+    expect(editor.state.activeTool).toBe('SCALE')
+    fire('mousedown', { button: 0, detail: 1, clientX: 300, clientY: 240 })
+    fire('mousemove', { clientX: 600, clientY: 480 })
+    fire('mouseup', { button: 0, clientX: 600, clientY: 480 })
+  } else if (action === 'Lock') click(button('Lock Bring'))
+  else {
+    const data = clipboard()
+    win.clipboard('cut', data)
+    expect(data.held).toEqual({})
+  }
+  await nextTick()
+  expect(editor.graph.getNode(frame.id)).toMatchObject({ width: 300, itemSpacing: 8, locked: false })
+  expect(textContent(root)).toContain('Couldn’t change the spacing.')
+  click(button('Retry'))
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test('a refused folded Gap leaves the earlier Undo step alone and Retry undoes just the Gap', async () => {
+  const { editor, frame, button, root, click, foldGap } = spacingDesign()
+  editor.updateNodeWithUndo(frame.id, { x: 50 }, 'Move')
+  await foldGap()
+  refuseSpacingOnce(editor)
+  click(button('Undo'))
+  await nextTick()
+  expect(frame).toMatchObject({ x: 50, itemSpacing: 8 })
+  expect(textContent(root)).toContain('Couldn’t change the spacing.')
+  click(button('Retry'))
+  expect(editor.undo.peekUndo()?.label).toBe('Move')
+  expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
+})
+
+test('a refused folded Gap stops Download and shows why', async () => {
+  const { editor, frame, button, root, click, foldGap } = spacingDesign()
+  await foldGap()
+  refuseSpacingOnce(editor)
+  click(button('Download'))
+  await nextTick()
+  expect(textContent(root)).toContain('Couldn’t change the spacing.')
+  expect(findAll(root, n => n.class === 'download')[0]?.disabled).toBe(true)
+  expect(frame.itemSpacing).toBe(8)
+})
+
+test.each(['browser', 'file'])('a refused folded Gap stops the %s save and offers Retry in the toolbar', async target => {
+  const { editor, frame, button, root, click, foldGap, save, saved } = spacingDesign()
+  const write = captureFile()
+  await foldGap()
+  const log = refuseSpacingOnce(editor)
+  if (target === 'browser') save()
+  else click(button('Save as file'))
+  const toolbar = findAll(root, n => n.class === 'file-controls')[0]!
+  await vi.waitFor(() => expect(textContent(root)).toMatch(/Retry|Saved in this browser|File saved\./), { timeout: 10_000 })
+  expect(textContent(toolbar)).toContain('Couldn’t change the spacing.')
+  expect(log.mock.calls).toEqual([['design.designer.action_failed']])
+  expect(frame.itemSpacing).toBe(8)
+  expect(write).not.toHaveBeenCalled()
+  expect(await createBrowserStore().list()).toEqual([])
+  click(button('Retry'))
+  if (target === 'browser') await saved()
+  else await vi.waitFor(() => expect(write).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test.each(['controls', 'graph'])('Save as file skips invalid padding and respects the spacing when the %s locked the frame', async source => {
+  const { graph, page, editor, win, input, spacing, click, button, root } = designerDocks()
+  const write = captureFile()
+  const locked = graph.createNode('FRAME', page.id, flow)
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([locked.id])
+  await nextTick()
+  input('Gap', '50').focus()
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  // The controls can keep drafts before locking. Once locked, Save may no longer apply them.
+  if (source === 'controls') editor.toggleNodeLock(locked.id)
+  else graph.updateNode(locked.id, { locked: true })
+  expect(locked.locked).toBe(true)
+  editor.select([frame.id])
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  spacing('Padding top', '-1')
+  input('Gap', '27').focus()
+  await nextTick()
+  expect(textContent(root)).toContain('Use zero or more pixels.')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(frame.itemSpacing).toBe(8)
+  click(button('Save as file'))
+  await vi.waitFor(() => expect(textContent(root)).toContain('File saved.'), { timeout: 10_000 })
+  expect(await openFigBytes(editor, write.mock.calls[0]![0])).toBe(true)
+  expect(editor.graph.getNode(locked.id)?.itemSpacing).toBe(source === 'controls' ? 50 : 8)
+  expect(editor.graph.getNode(frame.id)).toMatchObject({ itemSpacing: 27, paddingTop: 1 })
+})
+
+test('selecting another layer commits the restored Gap to the original frame without refocusing it', async () => {
+  const { graph, page, editor, win, field, input, click, button, row } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const other = graph.createNode('FRAME', page.id, { ...flow, name: 'Other', itemSpacing: 20 })
+  editor.select([frame.id])
+  await nextTick()
+  input('Gap', '27').focus()
+  expect(field('Gap').value).toBe('27')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  click(button('Properties'))
+  await nextTick()
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  expect(frame.itemSpacing).toBe(8)
+  click(row(other.name))
+  await nextTick()
+  expect(editor.getSelectedNode()?.id).toBe(other.id)
+  expect(other.itemSpacing).toBe(20)
+  expect(frame.itemSpacing).toBe(27)
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 27 px')
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+})
+
+test('folding Properties on resize keeps a spacing draft with its frame until blur', async () => {
+  const { editor, graph, page, root, win, button, click, field, input } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  editor.select([frame.id])
+  await nextTick()
+  const panel = findAll(root, node => node.id === 'designer-properties')[0]!
+  panel.matches = (selector: string) => selector === ':focus-within'
+  const gap = input('Gap', '27')
+  expect(gap.value).toBe('27')
+  win.dispatchResize(1279, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  // Some browsers also send blur when the focused input is removed.
+  ;(gap.onBlur as Function)()
+  expect(frame.itemSpacing).toBe(8)
+  await nextTick()
+  expect(button('Properties')!.focus).toHaveBeenCalled()
+  click(button('Properties'))
+  await nextTick()
+  expect(field('Gap').value).toBe('27')
+  ;(field('Gap').onBlur as Function)()
+  expect(frame.itemSpacing).toBe(27)
+  editor.undoAction()
+  expect(frame.itemSpacing).toBe(8)
+})
+
+test('a saved flex frame found while typing reflows, undoes by value and reopens with the new spacing', async () => {
+  const { graph, page, editor, button, click, search, field, spacing, row } = designerDocks()
+  const original = graph.createNode('FRAME', page.id, flow)
+  graph.createNode('RECTANGLE', original.id, { ...box('First', 4), y: 1 })
+  graph.createNode('RECTANGLE', original.id, { ...box('Second', 52), y: 1 })
+  graph.createNode('TEXT', page.id, { ...box('Words'), text: 'Before' })
+  await nextTick()
+  await search('bring', 'Frames')
+  expect(field('Layer name')).toBeTruthy()
+  const reopen = async () => {
+    expect(await openFigBytes(editor, await serializeDocument(editor))).toBe(true)
+    await nextTick()
+    return editor.graph.getChildren(editor.state.currentPageId)
+  }
+  const [frame, words] = await reopen()
+  expect(field('Layer name')).toBeUndefined()
+  await search('bring', 'Frames')
+  editor.select([words!.id]); editor.startTextEditing(words!.id)
+  type(editor, words!, 'Kept')
+  expect(editor.state.editingTextId).toBe(words!.id)
+  click(row('Bring'))
+  await nextTick()
+  expect(editor.state.editingTextId).toBeNull()
+  expect(words!.text).toBe('Kept')
+  expect(['Top', 'Right', 'Bottom', 'Left'].map(side => Number(field('Padding ' + side.toLowerCase()).value))).toEqual([1, 2, 3, 4])
+  const [, second] = editor.graph.getChildren(frame!.id)
+  const before = { x: second!.x, y: second!.y }
+  click(button('Vertical'))
+  await nextTick()
+  expect(frame).toMatchObject({ layoutMode: 'VERTICAL', layoutDirection: 'LTR' })
+  expect(second).toMatchObject({ x: 4, y: 49 })
+  expect(editor.undo.peekUndo()?.label).toBe('Direction Vertical')
+  editor.undoAction()
+  expect(second).toMatchObject(before)
+  expect(frame!.layoutMode).toBe('HORIZONTAL')
+  editor.redoAction()
+  await nextTick()
+  spacing('Gap', '16')
+  expect(second!.y).toBe(57)
+  expect(editor.undo.peekUndo()?.label).toBe('Gap 16 px')
+  editor.undoAction()
+  expect(second!.y).toBe(49)
+  editor.redoAction()
+  await nextTick()
+  const step = editor.undo.peekUndo()
+  spacing('Gap', '16')
+  click(button('Vertical'))
+  expect(editor.undo.peekUndo()).toBe(step)
+  for (const [label, value] of [['top', '7'], ['right', '8.5'], ['bottom', '9'], ['left', '10']] as const) {
+    spacing('Padding ' + label, value)
+    expect(editor.undo.peekUndo()?.label).toBe('Padding ' + label + ' ' + value + ' px')
+    await nextTick()
+  }
+  expect(second).toMatchObject({ x: 10, y: 63 })
+  click(button('Bottom left'))
+  await nextTick()
+  expect(second).toMatchObject({ x: 10, y: 191 })
+  editor.undoAction()
+  expect(second).toMatchObject({ x: 10, y: 63 })
+  editor.redoAction()
+  expect(second).toMatchObject({ x: 10, y: 191 })
+  const saved = await reopen()
+  expect(saved[0]).toMatchObject({ layoutMode: 'VERTICAL', itemSpacing: 16, paddingTop: 7, paddingRight: 8.5, paddingBottom: 9, paddingLeft: 10 })
+  expect(saved[0]!.primaryAxisAlign).toBe('MAX')
+  expect(saved[1]!.text).toBe('Kept')
+})
+
+test.each(['HORIZONTAL', 'VERTICAL'] as const)('Top right uses physical edges in a %s frame inheriting RTL', async layoutMode => {
+  const { graph, page, editor, button, click } = designerDocks()
+  const parent = graph.createNode('FRAME', page.id, { layoutDirection: 'RTL' })
+  const frame = graph.createNode('FRAME', parent.id, { ...flow, layoutMode, layoutDirection: 'AUTO', primaryAxisAlign: 'CENTER' })
+  const child = graph.createNode('RECTANGLE', frame.id, box('Child'))
+  editor.select([frame.id])
+  await nextTick()
+  click(button('Top right'))
+  await nextTick()
+  expect(child).toMatchObject({ x: 258, y: 1 })
+  expect(button('Top right')!['aria-pressed']).toBe(true)
+  click(button('Top left'))
+  await nextTick()
+  expect(child).toMatchObject({ x: 4, y: 1 })
+  expect(button('Top left')!['aria-pressed']).toBe(true)
+})
+
+test('alignment follows both axes, preserves RTL and wrapping, and replaces Space between', async () => {
+  const { graph, page, editor, button, click, field, root } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, { ...flow, layoutDirection: 'RTL', layoutWrap: 'WRAP', counterAxisAlign: 'BASELINE' })
+  const child = graph.createNode('RECTANGLE', frame.id, box('Child'))
+  editor.select([frame.id])
+  await nextTick()
+  expect(textContent(root)).toContain('Baseline')
+  click(button('Top right'))
+  await nextTick()
+  expect(child).toMatchObject({ x: 258, y: 1 })
+  expect(frame).toMatchObject({ primaryAxisAlign: 'MIN', counterAxisAlign: 'MIN' })
+  expect(button('Top right')!['aria-pressed']).toBe(true)
+  click(button('Space between'))
+  await nextTick()
+  expect(frame.primaryAxisAlign).toBe('SPACE_BETWEEN')
+  expect(field('Gap').disabled).toBe(true)
+  expect(textContent(root)).toContain('Choose an alignment or turn off Space between to set a gap.')
+  click(button('Space between'))
+  await nextTick()
+  expect(frame.primaryAxisAlign).toBe('MIN')
+  click(button('Vertical'))
+  await nextTick()
+  click(button('Space between'))
+  await nextTick()
+  click(button('Top right'))
+  await nextTick()
+  expect(field('Gap').disabled).toBe(false)
+  expect(child).toMatchObject({ x: 258, y: 1 })
+  expect(frame).toMatchObject({ primaryAxisAlign: 'MIN', counterAxisAlign: 'MIN', layoutDirection: 'RTL', layoutWrap: 'WRAP', primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' })
+  expect(editor.undo.peekUndo()?.label).toBe('Alignment Top right')
+  editor.undoAction()
+  expect(frame.primaryAxisAlign).toBe('SPACE_BETWEEN')
+})
+
+test('spacing validates each field, cancels one draft, and undoes only its own variable binding', async () => {
+  const { graph, page, editor, spacing, field, root, input } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  const collection = graph.createCollection('Spacing')
+  for (const path of ['itemSpacing', 'paddingTop'] as const) editor.bindVariable(frame.id, path, graph.createVariable(path, 'FLOAT', collection.id, flow[path]).id)
+  const bound = structuredClone(frame.boundVariables)
+  editor.select([frame.id])
+  await nextTick()
+  expect(field('Gap')).toBeTruthy()
+  const step = editor.undo.peekUndo()
+  spacing('Gap', '')
+  spacing('Padding top', '-1')
+  await nextTick()
+  expect(textContent(root)).toContain('Enter a gap in pixels.')
+  expect(textContent(root)).toContain('Use zero or more pixels.')
+  expect(editor.undo.peekUndo()).toBe(step)
+  const padding = field('Padding top')
+  ;(padding.onKeydown as Function)({ key: 'Escape', target: padding, stopPropagation() {}, preventDefault() {} })
+  await nextTick()
+  expect(Number(padding.value)).toBe(1)
+  expect(padding['aria-invalid']).toBe(false)
+  expect(field('Gap')['aria-invalid']).toBe(true)
+  const gap = input('Gap', '-3.5')
+  gap.blur = () => (gap.onBlur as Function)({ target: gap })
+  ;(gap.onKeydown as Function)({ key: 'Enter', target: gap, stopPropagation() {}, preventDefault() {} })
+  await nextTick()
+  expect(frame.itemSpacing).toBe(-3.5)
+  expect(Object.keys(frame.boundVariables)).toEqual(['paddingTop'])
+  editor.undoAction()
+  expect(frame.boundVariables).toEqual(bound)
+  expect(frame.itemSpacing).toBe(8)
+  editor.redoAction()
+  expect(frame.itemSpacing).toBe(-3.5)
+})
+
+test.each(['update', 'commit', 'unbound commit'])('a refused spacing preview %s restores the old value and reports only a fixed event', async failure => {
+  const { graph, page, editor, spacing, field, root } = designerDocks()
+  const frame = graph.createNode('FRAME', page.id, flow)
+  if (failure !== 'unbound commit') editor.bindVariable(frame.id, 'itemSpacing', graph.createVariable('Gap', 'FLOAT', graph.createCollection('Size').id, 8).id)
+  editor.select([frame.id])
+  await nextTick()
+  expect(field('Gap')).toBeTruthy()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const start = editor.beginNodePreview
+  vi.spyOn(editor, 'beginNodePreview').mockImplementationOnce(label => {
+    const preview = start(label)
+    const update = preview.update
+    const fail = () => { throw Error('private name') }
+    if (failure !== 'update') preview.commit = fail
+    else preview.update = (id, change) => { update(id, change); fail() }
+    return preview
+  })
+  const step = editor.undo.peekUndo()
+  spacing('Gap', '99')
+  await nextTick()
+  expect(frame.itemSpacing).toBe(8)
+  if (failure !== 'unbound commit') expect(frame.boundVariables).toHaveProperty('itemSpacing')
+  expect(editor.undo.peekUndo()).toBe(step)
+  expect(textContent(root)).toContain('Couldn’t change the spacing. Try again.')
+  expect(field('Gap')['aria-invalid']).toBe(true)
+  expect(field('Gap').value).toBe('99')
+  expect(log.mock.calls).toEqual([['design.designer.action_failed']])
+  spacing('Gap', '10')
+  expect(frame.itemSpacing).toBe(10)
+})
+
+test('frame controls respect parent locks, grid, mixed selection, folded Properties and phone Easy', async () => {
+  const { editor, graph, page, win, field, button, click } = designerDocks()
+  const parent = graph.createNode('FRAME', page.id, box('Parent'))
+  const frame = graph.createNode('FRAME', parent.id, flow)
+  const grid = graph.createNode('FRAME', page.id, { layoutMode: 'GRID' })
+  editor.select([frame.id])
+  await nextTick()
+  expect(button('Search')).toBeTruthy()
+  expect(field('Gap')).toBeTruthy()
+  editor.toggleNodeLock(parent.id)
+  click(button('Vertical'))
+  expect(frame.layoutMode).toBe('HORIZONTAL')
+  editor.toggleNodeLock(parent.id)
+  editor.setReadOnly(true)
+  await nextTick()
+  click(button('Vertical'))
+  expect(frame.layoutMode).toBe('HORIZONTAL')
+  editor.setReadOnly(false)
+  editor.select([frame.id, grid.id])
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  editor.select([grid.id])
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  expect(grid.layoutMode).toBe('GRID')
+  editor.select([frame.id])
+  await nextTick()
+  expect(field('Gap')).toBeTruthy()
+  win.dispatchResize(900, 900)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  expect(button('Search')).toBeTruthy()
+  click(button('Properties'))
+  await nextTick()
+  expect(field('Gap')).toBeTruthy()
+  win.dispatchResize(320, 640)
+  await nextTick()
+  expect(field('Gap')).toBeUndefined()
+  expect(button('Search')).toBeUndefined()
+  win.dispatchResize(1280, 900)
+  await nextTick()
+  expect(field('Gap')).toBeTruthy()
+  expect(button('Search')).toBeTruthy()
+})
+
+test('Layers search reads deep descendants only for active filters, reusing them while typing', async () => {
+  const { editor, graph, page, click, button, input, names } = designerDocks()
+  // A hidden parent also keeps page bounds from needing the grandchild on a render.
+  const outer = graph.createNode('FRAME', page.id, { ...box('Outside'), visible: false })
+  const group = graph.createNode('GROUP', outer.id, box('Inside'))
+  const deep = graph.createNode('TEXT', group.id, box('Deep'))
+  await nextTick()
+  const read = vi.spyOn(graph, 'getNode')
+  click(button('Search'))
+  await nextTick()
+  const reads = () => read.mock.calls.filter(([id]) => id === deep.id).length
+  const empty = reads()
+  expect(empty).toBe(0)
+  input('Layer name', 'none')
+  await nextTick()
+  expect(reads()).toBeGreaterThan(empty)
+  const first = reads()
+  input('Layer name', 'none here')
+  await nextTick()
+  expect(reads()).toBe(first)
+  input('Layer name', 'deep')
+  await nextTick()
+  expect(names()).toEqual(['Deep'])
+  click(button('Search'))
+  await nextTick()
+  const closed = reads()
+  editor.requestRender()
+  await nextTick()
+  expect(reads()).toBe(closed)
+  expect(names()).toEqual(['Outside'])
+})
+
+test('a spacing draft cannot follow selection to a different frame before blur', async () => {
+  const { editor, graph, page, field, input } = designerDocks()
+  const a = graph.createNode('FRAME', page.id, flow)
+  const b = graph.createNode('FRAME', page.id, { ...flow, itemSpacing: 20 })
+  editor.select([a.id])
+  await nextTick()
+  expect(field('Gap')).toBeTruthy()
+  const gap = input('Gap', '60')
+  editor.select([b.id])
+  ;(gap.onBlur as Function)({ target: gap })
+  await nextTick()
+  expect(b.itemSpacing).toBe(20)
+  expect(Number(field('Gap').value)).toBe(20)
 })
