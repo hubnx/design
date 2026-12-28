@@ -14,7 +14,7 @@ export { useDocumentShortcuts, useEditorKeyboard } from '@open-pencil/vue/editor
 export { shortcutGroups, type ShortcutGroup, type ShortcutRow } from './shortcuts.ts'
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'
 export { pageColour, setPageColour, type PageColour } from './page-colour.ts'
-export { downloadDimensions, exportDesign, isRaster, waitForFonts, type DesignExportOptions, type DownloadFormat } from './export.ts'
+export { downloadDimensions, exportDesign, ExportError, isRaster, waitForFonts, type DesignExportOptions, type DownloadFormat } from './export.ts'
 export { pictureLuminancePercentiles } from './luminance.ts'
 export { ALT_TEXT_MAX_LENGTH, getAltText, setAltText, auditDesign } from './accessibility-audit.ts'
 export { endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, serializeDocument, UnreadableFileError } from './document-io.ts'

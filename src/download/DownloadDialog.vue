@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, toRefs, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, toRefs, useTemplateRef, watch } from 'vue'
 import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor, waitForFonts } from '../engine/index.ts'
+import { copyExport } from './copy-export.ts'
 import {
   buildDownloadFileName, downloadChoices, formats, qualityRange, saveDownloadPrefs, sizeLimits, triggerBrowserDownload,
 } from './download.ts'
@@ -9,6 +10,7 @@ defineEmits<{ close: [result: string] }>()
 const editor = useEditor()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const cancel = useTemplateRef<HTMLButtonElement>('cancel')
+const copyButton = useTemplateRef<HTMLButtonElement>('copyButton')
 // Words measured in another font than the download's would give another size.
 const measured = ref(false)
 onMounted(async () => {
@@ -26,28 +28,64 @@ function finishPath() {
 }
 const unfinished = finishPath()
 const { prefs, scope, scale, transparent } = toRefs(reactive(downloadChoices(editor.state.selectedIds.size)))
-const busy = ref(false)
+const task = ref<'copy' | 'download' | null>(null)
+const disabled = computed(() => !!task.value || !!unfinished)
 const error = ref(unfinished)
 const warnings = ref<string[]>([])
+const copied = ref(false)
+const copying = ref(false)
+const slow = ref(false)
+const copyLabel = computed(() => {
+  if (scope.value !== 'selection' || !editor.state.selectedIds.size) return
+  if (prefs.value.format === 'png') return 'Copy as PNG'
+  if (prefs.value.format === 'svg') return 'Copy SVG code'
+})
+watch(copyLabel, label => {
+  if (!label && copyButton.value && document.activeElement === copyButton.value) cancel.value?.focus()
+})
+watch(task, (action, _, cleanup) => {
+  if (action !== 'copy') return
+  const working = setTimeout(() => { copying.value = true }, 300)
+  const progress = setTimeout(() => { slow.value = true }, 5000)
+  cleanup(() => {
+    clearTimeout(working)
+    clearTimeout(progress)
+    copying.value = slow.value = false
+  })
+})
 const hasQuality = computed(() => prefs.value.format === 'jpg' || prefs.value.format === 'webp')
 const size = computed(() => {
   void editor.state.sceneVersion
   return measured.value ? downloadDimensions(editor, scope.value, scale.value, { format: prefs.value.format, transparent: transparent.value }) : null
 })
 
-async function download() {
-  const { format, quality, limit } = prefs.value
-  const fileName = buildDownloadFileName(editor.state.documentName, format, scale.value)
-  // The submit button loses focus when disabled. Leave Cancel within reach.
-  cancel.value?.focus()
-  busy.value = true
+function clearResult() {
   error.value = ''
   warnings.value = []
+  copied.value = false
+}
+
+async function run(action: 'download' | 'copy') {
+  if (disabled.value || !dialog.value?.open) return
+  const { format, quality, limit } = prefs.value
+  const fileName = buildDownloadFileName(editor.state.documentName, format, scale.value)
+  const options = {
+    format, quality, fileName, scope: scope.value, scale: scale.value, transparent: transparent.value,
+    maxBytes: hasQuality.value && limit ? limit : undefined,
+  }
+  task.value = action
+  clearResult()
+  cancel.value?.focus()
   try {
-    const result = await exportDesign(editor, {
-      format, quality, fileName, scope: scope.value, scale: scale.value, transparent: transparent.value,
-      maxBytes: hasQuality.value && limit ? limit : undefined,
-    })
+    if (action === 'copy') {
+      const result = await copyExport(editor, options)
+      if (!dialog.value?.open) return
+      error.value = result.error
+      warnings.value = result.warnings
+      copied.value = !result.error
+      return
+    }
+    const result = await exportDesign(editor, options)
     if (!dialog.value?.open) return
     triggerBrowserDownload(result.data, result.mimeType, fileName)
     saveDownloadPrefs(prefs.value)
@@ -56,7 +94,11 @@ async function download() {
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
-    busy.value = false
+    task.value = null
+    if (action === 'copy' && dialog.value?.open) {
+      await nextTick()
+      if (dialog.value?.open && document.activeElement === cancel.value) copyButton.value?.focus()
+    }
   }
 }
 </script>
@@ -66,10 +108,10 @@ async function download() {
     @cancel.prevent="dialog?.close()" @close="$emit('close', dialog!.returnValue)">
     <div class="heading">
       <h2 id="download-title">Download</h2>
-      <button ref="cancel" type="button" @click="dialog?.close()">{{ busy ? 'Cancel' : 'Close' }}</button>
+      <button ref="cancel" type="button" @click="dialog?.close()">{{ task === 'download' ? 'Cancel' : 'Close' }}</button>
     </div>
-    <form @submit.prevent="download" @input="error = ''; warnings = []">
-      <fieldset :disabled="busy || !!unfinished">
+    <form @submit.prevent="run('download')" @input="clearResult">
+      <fieldset :disabled="disabled">
         <label>File type
           <select v-model="prefs.format" autofocus>
             <option v-for="(label, id) in formats" :key="id" :value="id">{{ label }}</option>
@@ -107,20 +149,27 @@ async function download() {
           </template>
         </template>
       </fieldset>
-      <div>
+      <div class="results">
         <div aria-live="polite">
           <slot />
+          <div v-if="copied" class="copied">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            {{ prefs.format === 'png' ? 'PNG copied.' : 'SVG code copied.' }}
+          </div>
           <div v-if="error" class="download-error">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/>
             </svg>
             {{ error }}
           </div>
-          <template v-if="warnings.length">Downloaded with changes
+          <template v-if="warnings.length">{{ copied || error ? 'Export warnings' : 'Downloaded with changes' }}
             <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
           </template>
         </div>
-        <button class="download" :disabled="busy || !!unfinished">{{ busy ? 'Downloading…' : 'Download' }}</button>
+        <progress v-if="slow" aria-label="Copying selection" />
+        <button v-if="copyLabel" ref="copyButton" class="button-secondary" type="button" :disabled="disabled"
+          aria-live="polite" @click="run('copy')">{{ copying ? 'Copying…' : copyLabel }}</button>
+        <button class="download" :disabled="disabled">{{ task === 'download' ? 'Downloading…' : 'Download' }}</button>
       </div>
     </form>
   </dialog>
@@ -141,7 +190,10 @@ label, .limit { display: grid; gap: var(--space-1); }
 select, button, .choices, .check, input[type=range] { min-height: var(--height-control); }
 select, .heading button, .choices { color: inherit; font: inherit; border: 0; background: var(--surface-2); border-radius: var(--radius); }
 select, button { padding: 0 var(--space-4); }
-button.download { width: 100%; min-height: var(--height-footer); }
+.results { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+.results button { width: 100%; min-height: var(--height-footer); }
+progress { width: 100%; height: var(--space-1); }
+.copied { color: var(--ok); }
 input { margin: 0; }
 .choices { display: flex; }
 .choices label, .check { display: flex; gap: var(--space-2); align-items: center; }
