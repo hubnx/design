@@ -117,8 +117,8 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
 .start .button-secondary:hover { box-shadow: inset 0 0 0 var(--stroke-width) var(--muted); }
 .start .button-secondary:active { box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink); }
 
-.start :is(.open-section, .recent, .more-apps) { margin-top: var(--space-12); }
-.start :is(.open-section, .recent) h2 { margin-bottom: var(--space-4); }
+.start :is(.open-section, #recent-designs, .more-apps) { margin-top: var(--space-12); }
+.start :is(.open-section, #recent-designs) h2 { margin-bottom: var(--space-4); }
 .start .drop-zone {
   display: flex;
   flex-direction: column;
@@ -150,4 +150,22 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
 }
 @media (width < 900px), (any-pointer: coarse) {
   .start input, .start button { min-height: var(--touch-min); }
+}
+
+#recent-designs .open-row { align-items: end; }
+#recent-designs label { flex: 1 1 var(--width-size-field); min-width: 0; }
+#recent-designs :is(input, button) { min-height: var(--touch-min); }
+#recent-designs input { padding-right: var(--space-3); }
+#recent-designs progress { height: var(--space-1); max-width: 100%; accent-color: var(--accent); }
+#recent-designs .design-card { padding: var(--space-3); }
+#recent-designs p { font-variant-numeric: var(--font-numeric); }
+#recent-designs [role="alert"]:not(:empty) { margin-bottom: var(--space-2); }
+.start .preview-well {
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  background: var(--surface-2);
+  text-align: center;
+  font-weight: var(--weight-regular);
 }

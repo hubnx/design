@@ -4,20 +4,46 @@ import { parseEditorLaunch } from './editor/route.ts'
 import { CANNOT_OPEN_FILE, MAX_IMPORT_BYTES, OPEN_FILE_ACCEPT } from './open-formats.ts'
 import { createPendingFileStore } from './pending-file.ts'
 import { createBrowserStore } from './storage/browser-store.ts'
-import { createStubIndexedDB } from './storage/stub-idb.ts'
+import { createStubIndexedDB, stubKeyRange } from './storage/stub-idb.ts'
 
 const html = readFileSync('index.html', 'utf8')
-type FakeElement = { tag: string; className: string; href: string; innerHTML: string; textContent: string; children: FakeElement[] }
-function createElement(tag: string) {
-  const children: FakeElement[] = []
-  return {
-    tag, className: '', href: '', innerHTML: '', textContent: '', children, remove() {},
-    append(...items: ReturnType<typeof createElement>[]) {
-      children.push(...items)
-      for (const item of items) item.remove = () => { children.splice(children.indexOf(item), 1) }
-    },
+class FakeElement extends EventTarget {
+  children: FakeElement[] = []
+  className = ''
+  href = ''
+  value = ''
+  src = ''
+  hidden = false
+  innerHTML = ''
+  textContent = ''
+  constructor(readonly tag: string) { super() }
+  querySelector(tag: string) { return this.children.find(child => child.tag === tag) }
+  focus() { Object.assign(document, { activeElement: this }) }
+  contains(node: FakeElement): boolean { return node === this || this.children.some(child => child.contains(node)) }
+  remove() {}
+  append = (...items: FakeElement[]) => {
+    for (const item of items) {
+      this.children.push(item)
+      item.remove = () => { this.children = this.children.filter(child => child !== item) }
+    }
+  }
+  prepend(item: FakeElement) { this.children.unshift(item) }
+  replaceChildren(...items: FakeElement[]) { this.children = []; this.append(...items) }
+  click() { if (this.dispatchEvent(new Event('click', { cancelable: true })) && this.href) assign(this.href) }
+  press(key: string) {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key })
+    if (this.dispatchEvent(event) && key === 'Enter' && this.tag === 'a') this.click()
   }
 }
+const createElement = (tag: string) => new FakeElement(tag)
+const visible = new Map<FakeElement, () => void>()
+vi.stubGlobal('IntersectionObserver', class {
+  constructor(private callback: (events: object[]) => void) {}
+  observe(target: FakeElement) { visible.set(target, () => this.callback([{ target, isIntersecting: true }])) }
+  unobserve(target: FakeElement) { visible.delete(target) }
+  disconnect() { visible.clear() }
+})
+vi.stubGlobal('IDBKeyRange', stubKeyRange)
 const errors = { 'width-error': { innerHTML: '' }, 'height-error': { innerHTML: '' }, 'open-error': { innerHTML: '' } }
 function numberField(error: keyof typeof errors) {
   return Object.assign(new EventTarget(), {
@@ -290,12 +316,12 @@ test('a file that storage doesn’t take in 30 seconds says so, and “Opening�
 test('“Opening…” goes after ten seconds, and never for a file that came later', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout'] })
   pick(new File(['1'], 'first.png'))
-  await vi.waitUntil(() => assign.mock.calls.length)
+  await vi.waitUntil(() => assign.mock.calls.length, { timeout: 10_000 })
   comeBack()
   expect(status.textContent).toBe('')
   vi.advanceTimersByTime(6_000)
   pick(new File(['2'], 'second.png'))
-  await vi.waitUntil(() => assign.mock.calls.length > 1)
+  await vi.waitUntil(() => assign.mock.calls.length > 1, { timeout: 10_000 })
   vi.advanceTimersByTime(6_000)
   expect(status.textContent).toBe('Opening…')
   vi.advanceTimersByTime(4_000)
@@ -326,17 +352,19 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   const lists = () => main.children.filter(child => child.className === 'recent')
   const designs = createBrowserStore(stub.idb)
   const design = { bytes: new Uint8Array([1]), expectedRevision: 0 }
+  expect(element('No saved designs yet.')).toBeDefined()
   expect(lists()).toHaveLength(0)
   await designs.save({ ...design, id: 'old 1', name: 'Older', job: 'flyer', updatedAt: 1_000 })
   comeBack()
   await vi.waitFor(() => expect(lists()).toHaveLength(1), { timeout: 10_000 })
   await designs.save({ ...design, id: 'new', name: '<b>Newer</b>', job: null, updatedAt: 90_000_000 })
   comeBack()
-  await vi.waitFor(() => expect(lists()[0]?.children[1]?.children).toHaveLength(2), { timeout: 10_000 })
+  await vi.waitFor(() => expect(lists()[0]?.children.find(child => child.tag === 'nav')?.children).toHaveLength(2), { timeout: 10_000 })
   expect(lists()).toHaveLength(1)
-  const [heading, list] = lists()[0]!.children
+  const [heading] = lists()[0]!.children
+  const list = lists()[0]!.children.find(child => child.tag === 'nav')
   expect(heading!.textContent).toBe('Recent')
-  expect(list!.children.map(card => [card.href, ...card.children.map(line => line.textContent)])).toEqual([
+  expect(list!.children.map(card => [card.href, ...card.children.slice(1).map(line => line.textContent)])).toEqual([
     ['/editor/?doc=new', '<b>Newer</b>', expect.not.stringContaining('·')],
     ['/editor/?doc=old%201', 'Older', expect.stringMatching(/^Flyer · /)],
   ])
@@ -345,6 +373,10 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   comeBack()
   await vi.waitFor(() => expect(lists()).toHaveLength(0), { timeout: 10_000 })
 
+  expect(nodes().some(node => node.innerHTML.includes('Couldn’t read saved designs. Check storage and try again.'))).toBe(true)
+  element('Retry')!.click()
+  await vi.waitFor(() => expect(lists()).toHaveLength(1), { timeout: 10_000 })
+
   // Storage that never answers leaves no list of what may be gone by now either.
   comeBack()
   await vi.waitFor(() => expect(lists()).toHaveLength(1), { timeout: 10_000 })
@@ -352,7 +384,12 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   stub.silentStore = 'meta'
   onTestFinished(() => { stub.silentStore = undefined })
   comeBack()
-  await vi.advanceTimersByTimeAsync(29_000)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(element('Loading designs…')).toBeDefined()
+  expect(element('Cancel')).toBeDefined()
+  await vi.advanceTimersByTimeAsync(4_700)
+  expect(nodes().find(node => node.tag === 'progress')).toMatchObject({ ariaLabel: 'Loading designs…' })
+  await vi.advanceTimersByTimeAsync(24_000)
   expect(lists()).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(1_000)
   expect(lists()).toHaveLength(0)
@@ -375,4 +412,140 @@ test('a file that storage would hand over too late is still there for Retry', as
   await taken
   vi.useRealTimers()
   expect((await files.take('key'))?.name).toBe('Poster.fig')
+})
+
+function nodes(root = main): FakeElement[] {
+  return root.hidden ? [] : [root, ...root.children.flatMap(nodes)]
+}
+const element = (text: string) => nodes().find(node => node.textContent === text)
+const cards = () => nodes().filter(node => node.tag === 'a')
+const search = () => nodes().find(node => node.tag === 'input')!
+function type(text: string) {
+  search().focus()
+  search().value = text
+  search().dispatchEvent(new Event('input'))
+}
+const shown = (count: number) => vi.waitFor(() => expect(cards()).toHaveLength(count), { timeout: 10_000 })
+
+test('Recent pages, searches by literal title, clears with Escape and opens the focused match with Enter', async () => {
+  const designs = createBrowserStore(stub.idb)
+  for (let i = 0; i < 16; i++) await designs.save({
+    id: 'page ' + i, job: null, name: i === 14 ? 'Plan [A]' : 'Plan A', updatedAt: 100_000_000 + i,
+    expectedRevision: 0, bytes: new Uint8Array([i]),
+  })
+  type('plan')
+  await shown(12)
+  expect(element('1–12')).toMatchObject({ ariaLive: 'polite' })
+  element('Next')!.click()
+  await shown(4)
+  expect(cards()[0]?.href).toBe('/editor/?doc=page%203')
+  element('Previous')!.click()
+  await shown(12)
+  element('Next')!.click()
+  await shown(4)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  stub.failNextRead = new Error('Storage off')
+  type('  [a] ')
+  await shown(0)
+  element('Retry')!.click()
+  await shown(1)
+  expect(document.activeElement).toBe(search())
+  cards()[0]!.focus()
+  cards()[0]!.press('Enter')
+  expect(assign).toHaveBeenCalledWith('/editor/?doc=page%2014')
+  type('missing')
+  await shown(0)
+  expect(element('No matching designs. Clear search.')).toBeDefined()
+  element('Clear search')!.click()
+  await shown(12)
+  expect(document.activeElement).toBe(search())
+  type('Plan [A]')
+  await shown(1)
+  search().press('Escape')
+  await shown(12)
+  expect(search().value).toBe('')
+})
+
+test('Back supersedes an in-flight search, Retry keeps text and Cancel only stops pending work', async () => {
+  await createBrowserStore(stub.idb).save({ id: 'back', name: 'Older design', job: null, expectedRevision: 0, bytes: new Uint8Array([1]) })
+  comeBack()
+  await vi.waitFor(() => expect(element('Older design')).toBeDefined(), { timeout: 10_000 })
+  vi.useFakeTimers()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const before = stub.aborted
+  stub.silentStore = 'meta'
+  onTestFinished(() => { stub.silentStore = undefined })
+  type('Older d')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(element('Cancel')).toBeDefined()
+  stub.silentStore = undefined
+  comeBack()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(stub.aborted).toBeGreaterThan(before)
+  expect(cards().map(card => card.href)).toEqual(['/editor/?doc=back'])
+  expect(search().value).toBe('Older d')
+  expect(document.activeElement).toBe(search())
+  stub.failNextRead = new Error('private')
+  comeBack()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(log.mock.calls).toEqual([['design.start.recent_failed']])
+  expect(cards()).toHaveLength(0)
+  element('Retry')!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(cards()).toHaveLength(1)
+  expect(search().value).toBe('Older d')
+  stub.silentStore = 'meta'
+  comeBack()
+  await vi.advanceTimersByTimeAsync(300)
+  element('Cancel')!.focus()
+  element('Cancel')!.click()
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(element('Cancel')).toBeUndefined()
+  expect(document.activeElement).toBe(element('Retry'))
+  expect(log).toHaveBeenCalledTimes(1)
+  stub.silentStore = undefined
+  type('')
+  await vi.advanceTimersByTimeAsync(0)
+})
+
+test('only visible cards read art, and failed, replaced and hidden pictures release their URLs', async () => {
+  const store = createBrowserStore(stub.idb)
+  await store.save({ id: 'image', job: null, name: 'Picture', expectedRevision: 0, bytes: new Uint8Array([1]) })
+  await store.save({ id: 'missing', job: null, name: 'Picture two', expectedRevision: 0, bytes: new Uint8Array([2]), updatedAt: 0 })
+  await store.savePreview('image', 1, new Uint8Array([1]))
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  stub.reads.length = 0
+  comeBack()
+  await vi.waitFor(() => expect(element('Picture')).toBeDefined(), { timeout: 10_000 })
+  expect(stub.reads.filter(([name]) => name === 'previews')).toEqual([])
+  const reveal = async () => {
+    await vi.waitFor(() => expect(visible.size).toBeGreaterThan(0), { timeout: 10_000 })
+    for (const show of [...visible.values()]) show()
+    return vi.waitUntil(() => nodes().find(node => node.tag === 'img' && node.src), { timeout: 10_000 })
+  }
+  const image = await reveal()
+  expect(image).toMatchObject({ loading: 'lazy', alt: '' })
+  expect(stub.reads.filter(([name]) => name === 'previews')).toHaveLength(cards().length)
+  expect(element('No preview. Open and edit to refresh.')).toBeDefined()
+  image.dispatchEvent(new Event('error'))
+  expect(revoke).toHaveBeenCalledWith(image.src)
+  expect(cards()[0]!.children[0]!.textContent).toBe('No preview. Open and edit to refresh.')
+  comeBack()
+  const again = await reveal()
+  type('Picture')
+  await shown(2)
+  expect(revoke).toHaveBeenCalledWith(again.src)
+  const last = await reveal()
+  fire('pagehide')
+  expect(revoke).toHaveBeenCalledWith(last.src)
+  expect(nodes().includes(last)).toBe(false)
+  comeBack()
+  await vi.waitFor(() => expect(visible.size).toBe(2), { timeout: 10_000 })
+  stub.failNextRead = new Error('private')
+  onTestFinished(() => { stub.failNextRead = undefined })
+  visible.get(cards()[0]!.children[0]!)!()
+  await vi.waitFor(() => expect(log).toHaveBeenCalledWith('design.preview.read_failed'), { timeout: 10_000 })
+  expect(cards()[0]!.children[0]!.textContent).toBe('No preview. Open and edit to refresh.')
+  type('')
 })
