@@ -11,9 +11,10 @@ import { type Editor, createDesignEditor, downloadDimensions, exportDesign, hasO
 import * as easy from '../engine/easy.ts'
 import { computerFontFamilies, userFontFamilies } from '../engine/user-fonts.ts'
 import { fontFile } from '../../tests/helpers/font-file.ts'
+import { appearanceBrowser } from '../../tests/helpers/appearance.ts'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import EditorApp from './EditorApp.vue'
-import { PANEL_STORAGE_KEY } from './view.ts'
+import { FOLDS_STORAGE_KEY, PANEL_STORAGE_KEY } from './view.ts'
 
 type HistoryListener = () => void
 
@@ -595,6 +596,230 @@ async function mountWithText(search = '', design = engine.createDesignEditor()) 
   const key = (id: string) => shortcuts!.find(shortcut => shortcut.id === id)!.run({} as KeyboardEvent)
   return { editor, page, root, button, ignore: ignore!, key, error }
 }
+
+function appearanceControls(root: ReturnType<typeof mountComponent>['root']) {
+  const header = findAll(root, node => node.tag === 'header')[0]!
+  const openers = findAll(header, node => node.tag === 'button' && node['aria-label'] === 'Appearance')
+  expect(openers).toHaveLength(1)
+  const opener = openers[0]!
+  const section = findAll(root, node => node.tag === 'section' && node.id === opener['aria-controls'])[0]!
+  const close = findAll(section, node => node.tag === 'button' && textContent(node) === 'Close')[0]!
+  opener.focus = vi.fn()
+  close.focus = vi.fn(() => (section.onFocusin as () => void)())
+  const choice = (name: string, value?: string) =>
+    findAll(section, node => node.tag === 'input' && node.name === name && node.value === value)[0]!
+  return { header, opener, section, close, choice }
+}
+
+test.each([[1440, 900, 'wide'], [320, 640, 'phone']] as const)(
+  'Appearance at %i × %i guards the canvas only during panel focus and keeps the text edit and chosen zoom',
+  async (innerWidth, innerHeight, band) => {
+    vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
+    const { storage, saved } = appearanceBrowser()
+    const { root, editor, page, button } = await mountWithText()
+    Object.assign(window, { innerWidth, innerHeight })
+    window.dispatchEvent(new Event('resize'))
+    const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+    Object.assign(stage, { clientWidth: innerWidth, clientHeight: 400 })
+    const layer = editor.graph.createNode('TEXT', page.id, { name: 'Headline', text: 'Bake Sale' })
+    click(button('Text'))
+    await nextTick()
+    const field = findAll(root, node => node.tag === 'textarea' && node.value === layer.text)[0]!
+    await focusField(field)('Sunday market')
+    editor.select([layer.id])
+    click(button('Zoom in'))
+    await nextTick()
+    const { zoom } = editor.state
+    expect(zoom).toBeGreaterThan(1)
+    const step = editor.undo.peekUndo()
+    expect(step?.label).toBe('Edit text')
+    const folds = storage.getItem(FOLDS_STORAGE_KEY)
+    expect(folds).toBeTruthy()
+    const active = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.active as () => boolean
+    const canvas = () => [active(), ...['beforecut', 'beforepaste'].map(type =>
+      !window.dispatchEvent(new Event(type, { cancelable: true })))]
+    expect(canvas()).toEqual([true, true, true])
+    expect(findAll(root, node => node.class === 'editor-main')[0]!['data-band']).toBe(band)
+    const { header, opener, section, close, choice } = appearanceControls(root)
+    expect(opener).toMatchObject({ title: 'Appearance', 'aria-expanded': false })
+    const file = findAll(header, node => node['aria-label'] === 'File')[0]!
+    const line = file.parent as typeof header
+    expect(line.class).toContain('toolbar-file')
+    expect(line.children[line.children.indexOf(file) + 1]).toBe(opener)
+    expect(root.children[root.children.indexOf(header) + 1]).toBe(section)
+    expect(section.hidden).toBe(true)
+    expect(findAll(section, node => node.tag === 'input')).toHaveLength(0)
+    stage.clientHeight = 260
+    await click(opener)
+    await nextTick()
+    expect(opener['aria-expanded']).toBe(true)
+    expect(section.hidden).toBe(false)
+    expect(textContent(findAll(section, node => node.tag === 'h2' && node.id === section['aria-labelledby'])[0])).toBe('Appearance')
+    expect(close.focus).toHaveBeenCalledOnce()
+    expect(findAll(section, node => node.tag === 'legend').map(textContent)).toEqual(['Theme', 'Interface size'])
+    expect(findAll(section, node => node.tag === 'label').map(n => textContent(n).trim())).toEqual([
+      'System', 'Light', 'Dark', 'Standard 100%', 'Large 115%', 'Largest 130%', 'More contrast',
+    ])
+    expect(choice('theme', 'system').checked).toBe(true)
+    expect(choice('uiSize', 'standard').checked).toBe(true)
+    expect(choice('contrast').checked).toBe(false)
+    expect(canvas()).toEqual([false, false, false])
+    const cut = Object.assign(new Event('cut', { cancelable: true }), { clipboardData: { setData: vi.fn() } })
+    Object.defineProperty(cut, 'target', { value: close })
+    window.dispatchEvent(cut)
+    expect(cut.clipboardData.setData).not.toHaveBeenCalled()
+    ;(section.onFocusout as () => void)()
+    await nextTick()
+    expect(canvas()).toEqual([true, true, true])
+    ;(section.onFocusin as () => void)()
+    await nextTick()
+    expect(canvas()).toEqual([false, false, false])
+    const dark = choice('theme', 'dark')
+    ;(dark.change as () => void)()
+    await nextTick()
+    expect(saved().theme).toBe('dark')
+    ;(section.onKeydown as EventListener)(Object.assign(new Event('keydown'), { key: 'Escape' }))
+    await nextTick()
+    expect(opener.focus).toHaveBeenCalledOnce()
+    expect(opener['aria-expanded']).toBe(false)
+    expect(section.hidden).toBe(true)
+    expect(canvas()).toEqual([true, true, true])
+    await click(opener)
+    await nextTick()
+    expect(close.focus).toHaveBeenCalledTimes(2)
+    expect(choice('theme', 'dark')).toBe(dark)
+    expect(dark.checked).toBe(true)
+    stage.clientHeight = 400
+    await click(close)
+    await nextTick()
+    expect(opener.focus).toHaveBeenCalledTimes(2)
+    expect(section.hidden).toBe(true)
+    expect(canvas()).toEqual([true, true, true])
+    expect(storage.getItem(FOLDS_STORAGE_KEY)).toBe(folds)
+    expect(findAll(root, node => node.tag === 'textarea')).toContain(field)
+    expect(findAll(root, node => node.class === 'canvas-stage')[0]).toBe(stage)
+    expect(editor.state.currentPageId).toBe(page.id)
+    expect(editor.state.zoom).toBe(zoom)
+    expect([...editor.state.selectedIds]).toEqual([layer.id])
+    expect(editor.getSelectedNode()).toStrictEqual(layer)
+    expect(editor.graph.getNode(layer.id)).toBe(layer)
+    expect(layer.text).toBe('Sunday market')
+    expect(editor.undo.peekUndo()).toBe(step)
+    click(button('Undo Edit text'))
+    expect(layer.text).toBe('Bake Sale')
+    await nextTick()
+    click(button('Redo Edit text'))
+    expect(layer.text).toBe('Sunday market')
+  })
+
+test.each([[1440, 900, 45], [320, 640, 16], [844, 390, 16]])(
+  'Fit follows Appearance opening, changing size and closing at %i × %i', async (innerWidth, innerHeight, margin) => {
+    const { storage } = appearanceBrowser()
+    const { editor, root, page } = await mountWithText()
+    const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+    Object.assign(stage, { clientWidth: innerWidth, clientHeight: 380 })
+    Object.assign(window, { innerWidth, innerHeight })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    const frame = editor.graph.createNode('FRAME', page.id, { width: 400, height: 900 })
+    editor.zoomToFit()
+    const checkFit = () => {
+      const { panX, panY, zoom } = editor.state
+      expect(panX + frame.width * zoom / 2).toBeCloseTo(innerWidth / 2)
+      expect(panY).toBeCloseTo(margin)
+      expect(panY + frame.height * zoom).toBeCloseTo(Number(stage.clientHeight) - margin)
+    }
+    checkFit()
+    const { opener, choice, section } = appearanceControls(root)
+    stage.clientHeight = 260
+    await click(opener)
+    await nextTick()
+    checkFit()
+    stage.clientHeight = 200
+    const largest = choice('uiSize', 'largest')
+    largest.scrollIntoView = vi.fn()
+    Object.assign(document, { activeElement: largest })
+    ;(largest.change as () => void)()
+    await nextTick()
+    checkFit()
+    expect(largest.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError') })
+    stage.clientHeight = 180
+    ;(choice('theme', 'dark').change as () => void)()
+    await vi.waitFor(() => expect(textContent(section)).toContain('Allow storage'), { timeout: 10_000 })
+    checkFit()
+    stage.clientHeight = 320
+    await click(opener)
+    await nextTick()
+    expect(opener.focus).toHaveBeenCalledOnce()
+    checkFit()
+  })
+
+test('Appearance remains available after a failed load and a blocked write finishes while closed', async () => {
+  const browser = appearanceBrowser()
+  const { root, error } = await mountWithText('?template=flyer/missing')
+  expect(error()).toContain('Template not found')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(browser.storage, 'setItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError') })
+  const { opener, section, close, choice } = appearanceControls(root)
+  expect(opener.disabled).toBeFalsy()
+  await click(opener)
+  await nextTick()
+  const dark = choice('theme', 'dark')
+  await navigator.locks.request('hubnx-design:appearance', async () => {
+    ;(dark.change as () => void)()
+    await nextTick()
+    expect(browser.root()['data-theme']).toBe('dark')
+    await click(close)
+    await nextTick()
+    expect(section.hidden).toBe(true)
+  })
+  await vi.waitFor(() => expect(textContent(section)).toContain('Allow storage'), { timeout: 10_000 })
+  expect(section.hidden).toBe(true)
+  expect(close.focus).toHaveBeenCalledOnce()
+  expect(opener.focus).toHaveBeenCalledOnce()
+  await click(opener)
+  await nextTick()
+  expect(choice('theme', 'dark')).toBe(dark)
+  expect(dark.checked).toBe(true)
+  expect(textContent(section)).toContain('Allow storage')
+})
+
+test('Appearance shortcuts stop during canvas typing, other dialogs and closure', async () => {
+  const { saved } = appearanceBrowser()
+  Object.assign(document, { querySelector: () => null })
+  const { root, editor, page, button } = await mountWithText()
+  const { opener } = appearanceControls(root)
+  const shortcut = () => !window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), {
+    key: '+', code: 'Equal', ctrlKey: true, altKey: true, shiftKey: true,
+  }))
+  await click(opener)
+  await nextTick()
+  expect(shortcut()).toBe(true)
+  await nextTick()
+  expect(saved().uiSize).toBe('large')
+  const layer = editor.graph.createNode('TEXT', page.id, { text: 'Bake Sale' })
+  editor.startTextEditing(layer.id)
+  await nextTick()
+  expect(editor.state.editingTextId).toBe(layer.id)
+  expect(shortcut()).toBe(false)
+  editor.commitTextEdit()
+  await nextTick()
+  await click(button('Accessibility check'))
+  const dialog = findAll(root, node => node['aria-labelledby'] === 'audit-title')[0]!
+  expect(dialog.open).toBe(true)
+  expect(shortcut()).toBe(false)
+  ;(dialog.onClose as () => void)()
+  await nextTick()
+  expect(shortcut()).toBe(true)
+  await nextTick()
+  expect(saved().uiSize).toBe('largest')
+  await click(opener)
+  await nextTick()
+  expect(shortcut()).toBe(false)
+})
 
 async function openWithMissingFont() {
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)

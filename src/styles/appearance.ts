@@ -46,6 +46,7 @@ export async function saveAppearancePrefs(change: Partial<AppearancePrefs>, stor
   try {
     if (navigator.locks) await navigator.locks.request(settings.key, save)
     else await save()
+    return true
   } catch {
     console.warn('design.appearance.write_failed')
   }

@@ -231,6 +231,32 @@ test('a panel that takes some of the canvas leaves a design shown whole, and a v
   expect(editor.state).toMatchObject({ zoom: 4, panX, panY })
 })
 
+test('Appearance stays open across the switch to Designer and back with one canvas and one set of controls', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor()
+  const layer = graph.createNode('TEXT', page.id, { text: 'Headline' })
+  editor.select([layer.id])
+  const opener = button('Appearance')
+  expect(opener).toBeDefined()
+  click(opener)
+  await nextTick()
+  const panels = () => findAll(root, node => node.class === 'appearance-panel')
+  const [panel] = panels()
+  expect(panel).toBeDefined()
+  for (const view of ['Designer', 'Easy']) {
+    click(button(view))
+    await nextTick()
+    expect(button(view)?.['aria-pressed']).toBe(true)
+    expect(button('Appearance')).toBe(opener)
+    expect(opener!['aria-expanded']).toBe(true)
+    expect(panels()).toHaveLength(1)
+    expect(panels()[0]).toBe(panel)
+    expect(editor.getSelectedNode()).toStrictEqual(layer)
+    expect(graph.getNode(layer.id)).toBe(layer)
+    expect(harness.mounts).toBe(1)
+    expect(harness.unmounts).toBe(0)
+  }
+})
+
 test('switching to Designer and back keeps the two field visits in separate Undo steps', async () => {
   const { graph, page, root, button, click } = mountEditor()
   const title = graph.createNode('TEXT', page.id, { text: 'Headline' })

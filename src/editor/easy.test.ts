@@ -30,6 +30,23 @@ test('with 260 px above the keyboard the header scrolls away so the field gets t
   expect(typing['.easy-panel:focus-within > .panel-body']).toMatchObject({ flex: 'none', overflow: 'visible' })
 })
 
+test('Appearance scrolls as one section, replacing phone settings only while shown', () => {
+  const styles: Record<string, Record<string, string>> = {}
+  sheet.walkRules(rule => {
+    if (!rule.selector.includes('#editor-appearance')) return
+    const values: Record<string, string> = {}
+    rule.walkDecls(({ prop, value }) => { values[prop] = value })
+    styles[rule.selector] = values
+  })
+  expect(styles['#editor-appearance']).toMatchObject({
+    'max-height': 'calc(var(--visible-height, 100dvh) / 3)', 'overflow-y': 'auto',
+  })
+  expect(styles['#editor-appearance .panel-body']).toMatchObject({ overflow: 'visible' })
+  expect(styles['#editor-appearance label']).toMatchObject({ 'min-height': 'var(--touch-min)' })
+  expect(styles['#editor-appearance:not([hidden]) ~ .editor-main[data-band="phone"] :is(.easy-selection-bar, .easy-panel)'])
+    .toMatchObject({ display: 'none' })
+})
+
 test('on a phone the way home stays, and the file has a line of its own that no message can make taller', () => {
   const phone = css.slice(css.indexOf('@media (max-width: 899px)'))
   expect(phone).not.toContain('.topbar-start { display: none; }')
