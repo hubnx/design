@@ -16,7 +16,7 @@ import { isPhoneViewport } from './viewport.ts'
 
 // `layout` names the arrangement round the canvas, so its size is looked at again with each new one.
 const props = defineProps<{
-  dialogOpen: boolean; editable: boolean; view: EditorView; layout: string
+  dialogOpen: boolean; editable: boolean; view: EditorView; layout: string; pendingUndo: boolean
   editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
 }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
@@ -50,6 +50,8 @@ useEditorKeyboard({
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
+    // The engine disables its shortcut until the first step is recorded.
+    { id: 'undo-draft', keys: 'Mod+Z', history: true, run: () => props.pendingUndo ? editor.undoAction() : false },
     // A Pencil stroke whose mouse is down is no step yet, and without one the engine's Undo and Redo keys do nothing.
     { id: 'drop-stroke', keys: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'], run: () => editor.state.pencilState ? editor.undoAction() : false },
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },

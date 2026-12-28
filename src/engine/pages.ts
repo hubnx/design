@@ -31,13 +31,14 @@ export function rememberNodePage(editor: Editor, id: string, previous: object | 
  * Undo and Redo show the page their step was made on before the engine takes it: it would change another page out of sight,
  * where what is open here goes on, and leaving a page after a path is reopened on it loses Redo.
  */
-export function showHistoryPages(editor: Editor) {
+export function showHistoryPages(editor: Editor, finishDrafts: (action: 'undo' | 'redo') => boolean) {
   const stop = editor.onEditorEvent('history:changed', (change, step) => {
     if (change === 'record' && step) madeOn.set(step, editor.state.currentPageId)
   })
   const { undoAction, redoAction } = editor
 
-  const showingItsPage = (act: () => void, next: () => object | undefined) => () => {
+  const showingItsPage = (action: 'undo' | 'redo') => () => {
+    const act = action === 'undo' ? undoAction : redoAction
     if (editor.state.hostRestrictions.readOnly) return act()
     // A stroke still being drawn is all that is taken back.
     if (editor.state.pencilState) {
@@ -50,8 +51,10 @@ export function showHistoryPages(editor: Editor) {
     editor.runTextEditStep(() => {})
     editor.flushNudge()
     ;(editor.undo as unknown as { settle(): void }).settle()
+    // A folded field can add a step on another page, or fail and leave the previous step alone.
+    if (!finishDrafts(action)) return
     const elsewhere = () => {
-      const step = next()
+      const step = action === 'undo' ? editor.undo.peekUndo() : editor.undo.peekRedo()
       const id = step && madeOn.get(step)
       return id && id !== editor.state.currentPageId && editor.graph.getNode(id) ? id : undefined
     }
@@ -66,8 +69,8 @@ export function showHistoryPages(editor: Editor) {
     // A path opened again takes the keys and the pointer from here, so a text being typed in is left as it stands.
     if (editor.state.editingTextId && (editor.state.penState || editor.state.nodeEditState)) editor.commitTextEdit()
   }
-  editor.undoAction = showingItsPage(undoAction, () => editor.undo.peekUndo())
-  editor.redoAction = showingItsPage(redoAction, () => editor.undo.peekRedo())
+  editor.undoAction = showingItsPage('undo')
+  editor.redoAction = showingItsPage('redo')
   return () => {
     stop()
     Object.assign(editor, { undoAction, redoAction })

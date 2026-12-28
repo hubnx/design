@@ -116,9 +116,10 @@ const pendingText = computed(() => {
   void editor.state.sceneVersion
   return editedText() !== history.value.text
 })
-const canUndo = computed(() => pendingText.value || history.value.canUndo)
-const canRedo = computed(() => !pendingText.value && history.value.canRedo)
-const undoStep = computed(() => pendingText.value ? 'Edit text' : history.value.undo)
+const pendingStep = computed(() => spacing.hiddenStep.value ?? (pendingText.value ? 'Edit text' : undefined))
+const canUndo = computed(() => !!pendingStep.value || history.value.canUndo)
+const canRedo = computed(() => !pendingStep.value && history.value.canRedo)
+const undoStep = computed(() => pendingStep.value ?? history.value.undo)
 
 const missedPage = ref('')
 async function showPage(id: string) {
@@ -133,7 +134,11 @@ const cannotAdd = ref('')
 
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
-  showHistoryPages(editor),
+  showHistoryPages(editor, action => {
+    const error = spacing.commitAll('hidden')
+    if (error) historyError.value = { action, ...liveMessage(error) }
+    return !error
+  }),
   guardEdits(editor),
   editor.onEditorEvent('history:changed', onHistoryEvent),
   editor.onEditorEvent('edit:discarded', syncHistory),
@@ -298,7 +303,8 @@ async function openTemplate(id: string) {
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout"
+        :pending-undo="!!pendingStep" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>
@@ -313,7 +319,7 @@ async function openTemplate(id: string) {
     <span>{{ activeFailure?.message }}</span>
   </div>
   <div id="dialogs">
-    <DownloadDialog v-if="downloadOpen" @close="closeDownload">
+    <DownloadDialog v-if="downloadOpen" :commit-drafts="() => spacing.commitAll('all')" @close="closeDownload">
       <!-- Autosave can finish while the rest of the editor is inert. -->
       <span :key="announcement.key" class="visually-hidden">{{ announcement.message }}</span>
     </DownloadDialog>

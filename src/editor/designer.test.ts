@@ -1,6 +1,7 @@
 // @vitest-environment vue-client
 import { createRenderer, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import * as downloads from '../download/download.ts'
 import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
 import * as engine from '../engine/index.ts'
 import { readFileSync } from 'node:fs'
@@ -141,6 +142,7 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
     createElement(tag) {
       const node: Node = {
         tag, tagName: tag.toUpperCase(), children: [], focus: vi.fn(() => focus(node)), scrollIntoView: () => {}, scrollTop: 0,
+        showModal() { node.open = true }, close() { node.open = false }, options: [],
         closest(selector: string) {
           for (let parent: Node | undefined = node; parent; parent = parent.parent) {
             if (selector.includes('[data-layer-search]') && parent['data-layer-search'] != null) return parent
@@ -1843,6 +1845,85 @@ function captureFile() {
   return write
 }
 
+test('Undo takes the folded Gap before finished text and autosave leaves the Gap available to Redo', async () => {
+  const { editor, graph, page, frame, button, click, foldGap, saved } = spacingDesign()
+  const text = graph.createNode('TEXT', page.id, { ...box('Title'), text: 'Hi' })
+  editor.select([text.id])
+  editor.startTextEditing(text.id)
+  type(editor, text, 'Hello')
+  editor.commitTextEdit()
+  expect(text.text).toBe('Hello')
+  editor.select([frame.id])
+  await foldGap()
+  click(button('Undo'))
+  expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
+  await saved()
+  expect(text.text).toBe('Hello')
+  expect(frame.itemSpacing).toBe(8)
+  expect(button('Redo')?.title).toBe('Redo Gap 27 px')
+  click(button('Redo'))
+  expect(frame.itemSpacing).toBe(27)
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const stored = await store.load(design!.id)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(text.id)?.text).toBe('Hello')
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(8)
+})
+
+test('the Undo button and shortcut work when the folded Gap is the only edit', async () => {
+  const { editor, frame, button, foldGap } = spacingDesign()
+  await foldGap()
+  expect(editor.undo.canUndo).toBe(false)
+  expect(button('Undo')).toMatchObject({ disabled: false, title: 'Undo Gap 27 px' })
+  expect(harness.keys!.shortcuts.find(({ id }) => id === 'undo-draft')).toMatchObject({ keys: 'Mod+Z' })
+  expect(key('undo-draft')).not.toBe(false)
+  expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
+  editor.redoAction()
+  expect(frame.itemSpacing).toBe(27)
+})
+
+test('Download includes the folded Gap in the editable file before autosave', async () => {
+  const { editor, frame, button, click, foldGap, root } = spacingDesign()
+  const download = vi.spyOn(downloads, 'triggerBrowserDownload').mockImplementation(() => {})
+  const { prefs } = downloads.downloadChoices(1)
+  const previous = prefs.format
+  onTestFinished(() => { prefs.format = previous })
+  prefs.format = 'fig'
+  await foldGap()
+  click(button('Download'))
+  await nextTick()
+  const form = findAll(root, n => n.tag === 'form' && n.parent?.open === true)[0]!
+  expect(textContent(form)).toContain('Whole editable file')
+  await (form.onSubmit as Function)({ preventDefault() {} })
+  expect(download).toHaveBeenCalledOnce()
+  expect(await openFigBytes(editor, download.mock.calls[0]![0] as Uint8Array)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
+test.each(['cancelled', 'still focused'])('Ctrl+S during export saves the requested Gap when the next draft is %s', async next => {
+  const { editor, frame, button, click, input, win, field, save, saved } = spacingDesign()
+  const hold = Promise.withResolvers<void>()
+  onTestFinished(() => hold.resolve())
+  const write = captureFile().mockReturnValueOnce(hold.promise)
+  await nextTick()
+  click(button('Save as file'))
+  await vi.waitFor(() => expect(write).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  input('Gap', '27').focus()
+  expect(save().defaultPrevented).toBe(true)
+  const gap = input('Gap', '35')
+  if (next === 'cancelled') win.keydown(gap, 'Escape')
+  hold.resolve()
+  await saved()
+  expect(frame.itemSpacing).toBe(27)
+  expect(Number(field('Gap').value)).toBe(next === 'cancelled' ? 27 : 35)
+  const store = createBrowserStore()
+  const [design] = await store.list()
+  const stored = await store.load(design!.id)
+  expect(await openFigBytes(editor, stored!.bytes)).toBe(true)
+  expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
+})
+
 test('renaming a design autosaves the folded Gap with the title', async () => {
   const { editor, frame, input, foldGap, saved } = spacingDesign()
   await foldGap()
@@ -1942,15 +2023,21 @@ test.each(['storage warning', 'export Retry'])('the %s saves the folded Gap in t
   expect(editor.graph.getNode(frame.id)?.itemSpacing).toBe(27)
 })
 
-test('Undo and Redo show the frame’s page after saving its folded Gap from another page', async () => {
+test.each(['before', 'after'])('Undo and Redo show the frame’s page %s saving its folded Gap from another page', async when => {
+  if (when === 'before') {
+    vi.useFakeTimers() // Keep autosave behind the page switch.
+    onTestFinished(() => vi.useRealTimers())
+  }
   const { editor, graph, page, frame, foldGap, save, saved } = spacingDesign()
   const second = graph.addPage('Page 2')
   await foldGap()
   key('page-after')
   await shows(editor, second.id)
-  save()
-  await saved()
-  expect(frame.itemSpacing).toBe(27)
+  if (when === 'after') {
+    save()
+    await saved()
+    expect(frame.itemSpacing).toBe(27)
+  } else expect(frame.itemSpacing).toBe(8)
   expect(editor.state.currentPageId).toBe(second.id)
   editor.undoAction()
   expect(frame.itemSpacing).toBe(8)
@@ -1962,10 +2049,7 @@ test('Undo and Redo show the frame’s page after saving its folded Gap from ano
   expect(editor.state.currentPageId).toBe(page.id)
 })
 
-test.each(['browser', 'file'])('a refused folded Gap stops the %s save and offers Retry in the toolbar', async target => {
-  const { editor, frame, button, root, click, foldGap, save, saved } = spacingDesign()
-  const write = captureFile()
-  await foldGap()
+function refuseSpacingOnce(editor: Editor) {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   const start = editor.beginNodePreview
   vi.spyOn(editor, 'beginNodePreview').mockImplementationOnce(label => {
@@ -1973,6 +2057,39 @@ test.each(['browser', 'file'])('a refused folded Gap stops the %s save and offer
     preview.commit = () => { throw Error('private name') }
     return preview
   })
+  return log
+}
+
+test('a refused folded Gap leaves the earlier Undo step alone and Retry undoes just the Gap', async () => {
+  const { editor, frame, button, root, click, foldGap } = spacingDesign()
+  editor.updateNodeWithUndo(frame.id, { x: 50 }, 'Move')
+  await foldGap()
+  refuseSpacingOnce(editor)
+  click(button('Undo'))
+  await nextTick()
+  expect(frame).toMatchObject({ x: 50, itemSpacing: 8 })
+  expect(textContent(root)).toContain('Couldn’t change the spacing.')
+  click(button('Retry'))
+  expect(editor.undo.peekUndo()?.label).toBe('Move')
+  expect(editor.undo.peekRedo()?.label).toBe('Gap 27 px')
+})
+
+test('a refused folded Gap stops Download and shows why', async () => {
+  const { editor, frame, button, root, click, foldGap } = spacingDesign()
+  await foldGap()
+  refuseSpacingOnce(editor)
+  click(button('Download'))
+  await nextTick()
+  expect(textContent(root)).toContain('Couldn’t change the spacing.')
+  expect(findAll(root, n => n.class === 'download')[0]?.disabled).toBe(true)
+  expect(frame.itemSpacing).toBe(8)
+})
+
+test.each(['browser', 'file'])('a refused folded Gap stops the %s save and offers Retry in the toolbar', async target => {
+  const { editor, frame, button, root, click, foldGap, save, saved } = spacingDesign()
+  const write = captureFile()
+  await foldGap()
+  const log = refuseSpacingOnce(editor)
   if (target === 'browser') save()
   else click(button('Save as file'))
   const toolbar = findAll(root, n => n.class === 'file-controls')[0]!

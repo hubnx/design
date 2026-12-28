@@ -1,4 +1,4 @@
-import { onUnmounted, reactive } from 'vue'
+import { computed, onUnmounted, reactive } from 'vue'
 import { leaveVariables } from '../engine/designer.ts'
 import { isLocked } from '../engine/easy.ts'
 import type { Editor } from '../engine/index.ts'
@@ -44,7 +44,7 @@ export function useSpacingDrafts(editor: Editor, view: ViewController) {
     delete drafts[path]
     if (!Object.keys(drafts).length) clear(id)
   }
-  function readDraft(id: string, path: Spacing) {
+  function readDraft(id: string, path: Spacing, label: string) {
     const draft = forFrame(id)[path]
     if (!draft) return
     const value = Number(draft.raw)
@@ -55,18 +55,17 @@ export function useSpacingDrafts(editor: Editor, view: ViewController) {
     if (node?.type !== 'FRAME' || (node.layoutMode !== 'HORIZONTAL' && node.layoutMode !== 'VERTICAL') ||
         editor.state.hostRestrictions.readOnly || isLocked(editor, id) ||
         (path === 'itemSpacing' && node.primaryAxisAlign === 'SPACE_BETWEEN')) return
-    return { draft, value, changed: node[path] !== value }
+    return { draft, value, step: node[path] !== value ? `${label} ${value} px` : undefined }
   }
   function commit(id: string, path: Spacing, label: string) {
-    const edit = readDraft(id, path)
+    const edit = readDraft(id, path, label)
     if (!edit) return
     if (edit.error) {
       edit.draft.error = edit.error
       return
     }
-    if (!edit.changed) return discard(id, path)
-    const { draft, value } = edit
-    const step = `${label} ${value} px`
+    const { draft, value, step } = edit
+    if (!step) return discard(id, path)
     try {
       const previous = editor.undo.peekUndo()
       changeFrame(editor, step, () => {
@@ -90,21 +89,29 @@ export function useSpacingDrafts(editor: Editor, view: ViewController) {
     const { selectedIds } = editor.state
     return view.showProperties && selectedIds.size === 1 && selectedIds.has(id)
   }
-  function hasHiddenChanges() {
-    for (const id of byFrame.keys()) {
-      if (!visible(id) && spacingFields.some(([path]) => readDraft(id, path)?.changed)) return true
-    }
-    return false
-  }
-  function commitAll(scope: DraftScope) {
+  function* fields(scope: DraftScope) {
     for (const id of byFrame.keys()) {
       if (scope === 'hidden' && visible(id)) continue
-      for (const [path, label] of spacingFields) {
-        if (commit(id, path, label) === false) return spacingError
-      }
+      for (const [path, label] of spacingFields) yield { id, path, label }
     }
   }
-  return { forFrame, input, discard, clear, commit, commitAll, hasHiddenChanges }
+  // Undo takes the last step that committing the hidden fields will record.
+  const hiddenStep = computed(() => {
+    if (!byFrame.size) return
+    void editor.state.sceneVersion // A frame may have been locked or changed since the field disappeared.
+    let step: string | undefined
+    for (const { id, path, label } of fields('hidden')) {
+      step = readDraft(id, path, label)?.step ?? step
+    }
+    return step
+  })
+  const hasHiddenChanges = () => !!hiddenStep.value
+  function commitAll(scope: DraftScope) {
+    for (const { id, path, label } of fields(scope)) {
+      if (commit(id, path, label) === false) return spacingError
+    }
+  }
+  return { forFrame, input, discard, clear, commit, commitAll, hasHiddenChanges, hiddenStep }
 }
 
 export type SpacingDrafts = ReturnType<typeof useSpacingDrafts>

@@ -235,7 +235,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     queuedSave = enqueue(async () => {
       queuedSave = null
       const forced = forceNextSave; forceNextSave = false
-      if (!canSave() || !keepDrafts(forced ? 'all' : 'hidden')) return
+      if (!canSave() || !keepDrafts('hidden')) return
       if (forced || isDirty()) await saveDesign()
     })
     return queuedSave
@@ -441,7 +441,14 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     onEdit()
   }
   const commitTitle = () => { state.title = cleanTitle(state.title) }
-  const saveNow = () => (!canSave() ? queue : (keepPath(), clearTimers(), enqueueSave(true)))
+  function saveNow() {
+    if (!canSave()) return queue
+    keepPath()
+    // By the time a slow export finishes, the focused field may hold a different draft.
+    if (!keepDrafts('all')) return queue
+    clearTimers()
+    return enqueueSave(true)
+  }
   const flush = () => (!canSave() || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
   const dismissNotice = () => { notices.design = null; notices.fonts = undefined }
   const settled = () => state.status === 'idle' || state.status === 'saved'
