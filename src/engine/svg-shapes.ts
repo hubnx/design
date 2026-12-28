@@ -8,6 +8,7 @@ import type { Fill, GeometryPath, SceneGraph, SceneNode, VectorNetwork, VectorRe
 import { GeometryCommand } from '@open-pencil/scene-graph/geometry'
 import { gradientTransformInBox } from '@open-pencil/scene-graph/gradient'
 import { asMaskShape } from '@open-pencil/scene-graph/masks'
+import { paintShows } from '@open-pencil/scene-graph/paints'
 import { hasRegionFills, looseSegments, regionSVGPaths, vectorNetworkToSVGPaths } from '@open-pencil/scene-graph/vector-network'
 
 type Renderer = Parameters<typeof flattenNodesToVectorProps>[0]
@@ -216,6 +217,9 @@ export async function drawAlikeEverywhere(graph: SceneGraph, nodeIds: string[]) 
     for (const { id, name, type, isMask, visible, text } of graph.getAllNodes()) {
       // An outline mask hides nothing by being see-through itself. Its shapes' own paints have to say so.
       const layer = () => isMask && !nodeIds.includes(id) ? asMaskShape(graph.getNode(id)!) : graph.getNode(id)!
+      if (visible && layer().fills.some(fill => fill.type === 'IMAGE' && paintShows(fill) && Object.values(fill.filters ?? {}).some(Boolean))) {
+        warnings.push(`SVG leaves out picture adjustments on “${name}”. Download a PNG to keep them.`)
+      }
       if (type === 'TEXT' && visible && text) {
         // A shape cut from others, or added to them, is cut or added by its letters alone.
         const isPart = graph.closest(id, node => node.type === 'BOOLEAN_OPERATION')

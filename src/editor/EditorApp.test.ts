@@ -1,7 +1,9 @@
 // @vitest-environment vue-client
 import '../engine/test-assets.ts'
+import { readFile } from 'node:fs/promises'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { getTemplate } from '../templates/catalogue.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
@@ -728,6 +730,37 @@ test('a fitted slide stays centred and fully visible when Layers opens and close
   click(button('Close Layers panel'))
   await nextTick()
   expect(right()).toBeCloseTo(1155)
+})
+
+test('Adjust picture keeps the fitted Etsy banner in view with the dock closed at 900 × 900', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  const closed = 900 - 81 // rail with its border
+  const opened = closed - 281 // dock with its border
+  Object.assign(stage, { clientWidth: closed, clientHeight: 780 })
+  Object.assign(window, { innerWidth: 900, innerHeight: 900 })
+  window.dispatchEvent(new Event('resize'))
+  const template = getTemplate('banner/etsy-shop-banner')!
+  vi.stubGlobal('fetch', async (url: string) => new Response(await readFile('public' + decodeURIComponent(url))))
+  const [rootFrame] = await engine.loadTemplateIntoGraph(editor.graph, page.id, await template.loadTree(), { pictures: template.pictures })
+  const banner = editor.graph.getNode(rootFrame!.id)!
+  editor.zoomToFit()
+  const vase = editor.graph.getAllNodes().find(node => node.name === 'Vase photo')!
+  editor.select([vase.id])
+  selectedNode.value = vase
+  selectedCount.value = 1
+  await nextTick()
+  const right = () => editor.state.panX + (banner.x + banner.width) * editor.state.zoom
+  expect(right()).toBeCloseTo(closed - 45)
+  stage.clientWidth = opened
+  click(button('Adjust picture'))
+  await nextTick()
+  expect(button('Close Adjust picture panel')).toBeDefined()
+  expect(right()).toBeCloseTo(opened - 45)
+  stage.clientWidth = closed
+  click(button('Close Adjust picture panel'))
+  await nextTick()
+  expect(right()).toBeCloseTo(closed - 45)
 })
 
 test('keyboard Add text starts typing at the centre of the panned and zoomed view', async () => {

@@ -514,7 +514,7 @@ export function easySelection(editor: Editor, id: string) {
   return {
     isText: node.type === 'TEXT', fontFamily, fontSize,
     colour: solid && colorToSRGBHex(solid.color, space),
-    canReplace: Boolean(picture),
+    canReplace: Boolean(picture), picture,
     setSize(size: number) {
       if (size <= 0 || size === fontSize) return
       commit(`Font size ${size} px`, () => editor.layerChanges(id, { fontSize: size }), field => field === 'fontSize')

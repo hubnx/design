@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { OPEN_FILE_ACCEPT } from '../open-formats.ts'
+import { isSaveShortcut } from '../editor/focus.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
@@ -48,7 +49,7 @@ async function saveAsFile(id?: number) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+  if (isSaveShortcut(event)) {
     event.preventDefault()
     if ((event.target as Element | null)?.closest('dialog')) return
     if (!disabled.value) void props.storage.saveNow()

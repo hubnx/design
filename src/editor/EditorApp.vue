@@ -41,7 +41,7 @@ const designerToolbar = useTemplateRef<HTMLElement>('designerToolbar')
 const designerRight = useTemplateRef<HTMLElement>('designerRight')
 const editText = (id: string) => easyControls.value?.editText(id)
 const addText = (point: { x: number; y: number }) => easyControls.value?.addText('place', point)
-const layout = computed(() => [view.width, view.height, view.panel, view.isFolded('left'), view.isFolded('right')].join())
+const layout = computed(() => [view.width, view.height, easyControls.value?.openPanel, view.isFolded('left'), view.isFolded('right')].join())
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
