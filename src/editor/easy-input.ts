@@ -47,6 +47,8 @@ export function installEasyInput(
   const enabled = options.enabled ?? (() => true)
   const isPhone = options.isPhone ?? (() => isPhoneViewport())
   const getCanvas = options.getCanvas ?? (() => stage.querySelector?.('canvas') ?? (stage.getBoundingClientRect ? stage as Element : null))
+  // Capture runs before a control can stop the event. Let it keep focus and the tap that generates its click.
+  const onControl = ({ target }: Event) => target && target !== stage && target !== getCanvas()
   let pending: Pending | null = null
   const cancel = () => { pending = null }
   const picksPlace = () => enabled() && editor.state.activeTool === 'TEXT'
@@ -98,6 +100,7 @@ export function installEasyInput(
   // Capture runs before overlay buttons. Cancelling touchstart here would suppress their click.
   const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button')
   const onMouseDown = (event: Event) => {
+    if (onControl(event)) return
     const e = event as MouseEvent
     if (pending?.kind === 'mouse') pending = null
     // The middle button pans. Every other button can start a transform.
@@ -120,6 +123,7 @@ export function installEasyInput(
     else if (e.button === 0 && !modified(e) && !isDrag(g.x, g.y, e.clientX, e.clientY)) complete(e.clientX, e.clientY, g)
   }
   const onTouchStart = (event: Event) => {
+    if (onControl(event)) return
     const e = event as TouchEvent
     pending = null
     if (onButton(e) || e.touches.length !== 1 || guardSelection(e)) return

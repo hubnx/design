@@ -10,6 +10,7 @@ import { renderJSX } from './templates.ts'
 
 export { provideEditor, useEditor } from '@open-pencil/vue'
 export { CanvasRoot, CanvasSurface, useCanvasInput } from '@open-pencil/vue/canvas'
+export { safeZoneChoices, safeZoneShape, type SafeZoneChoice, type SafeZoneShape } from './safe-zones.ts'
 export { useDocumentShortcuts, useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 export { shortcutGroups, type ShortcutGroup, type ShortcutRow } from './shortcuts.ts'
 export { useSelectionState } from '@open-pencil/vue/editor/selection-state'

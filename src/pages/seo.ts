@@ -1,6 +1,7 @@
 import { escapeHtml } from '@hubnx/web-parts/html'
-import { platformSizes, type PlatformId, type PlatformSize } from '@hubnx/web-parts/platform-sizes'
+import { platformSizes, type PlatformSize } from '@hubnx/web-parts/platform-sizes'
 import type { Job } from '../jobs.ts'
+import { platformNames } from '../platform-names.ts'
 import { sharePictureUrl } from '../templates/paths.ts'
 
 // vite.config.ts names the same address for the licences page.
@@ -22,11 +23,6 @@ export function pageHead(path: string, title: string, description: string): stri
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">`
-}
-
-const platformNames: Record<PlatformId, string> = {
-  instagram: 'Instagram', youtube: 'YouTube', x: 'X', linkedin: 'LinkedIn',
-  facebook: 'Facebook', tiktok: 'TikTok', pinterest: 'Pinterest',
 }
 
 type SizeTable = { heading: string, includes: (size: PlatformSize) => boolean }

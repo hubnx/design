@@ -57,6 +57,30 @@ describe('installEasyInput', () => {
     stop()
   })
 
+  test('the Text tool lets presses on stage controls through even during capture', () => {
+    const { editor } = createNestedFixture()
+    editor.state.activeTool = 'TEXT'
+    const canvas = new EventTarget()
+    const button = new EventTarget()
+    const stage = {
+      addEventListener(type: string, listener: EventListener) {
+        for (const target of [canvas, button]) target.addEventListener(type, listener)
+      },
+      removeEventListener(type: string, listener: EventListener) {
+        for (const target of [canvas, button]) target.removeEventListener(type, listener)
+      },
+      dispatchEvent: () => true,
+      querySelector: () => canvas as Element,
+    }
+    const stop = installEasyInput(stage, editor, { editText: vi.fn() })
+    for (const type of ['mousedown', 'touchstart']) {
+      const press = () => Object.assign(new Event(type, { cancelable: true }), { button: 0, touches: [touchPoint(1, 80, 45)] })
+      expect(canvas.dispatchEvent(press())).toBe(false)
+      expect(button.dispatchEvent(press())).toBe(true)
+    }
+    stop()
+  })
+
   test('desktop click resolves zoomed, offset nested text and starts editing immediately', () => {
     const { editor, frame, title, hitSpy, selectSpy, editSpy } = createNestedFixture()
     editor.state.zoom = 2
