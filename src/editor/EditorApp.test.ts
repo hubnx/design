@@ -746,7 +746,7 @@ test.each([[1440, 900, 'wide'], [320, 640, 'phone']] as const)(
 async function phoneHeadline(innerWidth: number, innerHeight: number) {
   const browser = appearanceBrowser()
   const input = new EventTarget()
-  Object.assign(document, { querySelector: () => input })
+  Object.assign(document, { querySelector: (selector: string) => selector === '.feedback-popup[open]' ? null : input })
   const { editor, page, root, button } = await mountWithText()
   Object.assign(window, { innerWidth, innerHeight })
   window.dispatchEvent(new Event('resize'))
