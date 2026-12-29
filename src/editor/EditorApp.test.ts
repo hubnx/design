@@ -1,5 +1,6 @@
 // @vitest-environment vue-client
 import '../engine/test-assets.ts'
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
@@ -1179,6 +1180,39 @@ test('Easy reports the tablet layout to CSS when typing shortens 1024 × 768 to 
   expect(band()).toBe('medium')
   await resize(390, 768)
   expect(band()).toBe('phone')
+})
+
+test('a phone has the zoom buttons at the end of the settings, off the design', async () => {
+  const { root, editor } = await mountWithText()
+  const zoomIn = () => {
+    const bar = findAll(root, node => node.class === 'easy-selection-bar')[0]!
+    return findAll(bar, node => node['aria-label'] === 'Zoom in')
+  }
+  expect(zoomIn()).toHaveLength(0)
+  Object.assign(window, { innerWidth: 390, innerHeight: 664 })
+  window.dispatchEvent(new Event('resize'))
+  await nextTick()
+  expect(zoomIn()).toHaveLength(1)
+  const { zoom } = editor.state
+  click(zoomIn()[0]!)
+  expect(editor.state.zoom).toBeGreaterThan(zoom)
+  const styles = readFileSync('src/editor/ZoomControl.vue', 'utf8')
+  expect(styles).toContain('.editor-main[data-band="phone"] .canvas-stage > .zoom-control { display: none; }')
+  expect(styles).toContain('#editor-appearance:not([hidden]) ~ .editor-main .canvas-stage > .zoom-control { display: flex; }')
+  // Adjust picture takes the place of the other settings only.
+  const panel = readFileSync('src/editor/PictureAdjustments.vue', 'utf8')
+  expect(panel).toContain(':global(.editor-main:has(#adjust-picture) .easy-selection-bar > :not(.zoom-control)),')
+})
+
+test('nobody reads "Empty page" while their design is still opening', async () => {
+  resetFixture()
+  vi.mocked(downloadDimensions).mockReturnValue(null)
+  const { app, ready, root } = mount('?template=flyer/bake-sale-flyer')
+  onTestFinished(() => { app.unmount(); vi.mocked(downloadDimensions).mockReturnValue({ width: 1080, height: 1080 }); vi.unstubAllGlobals() })
+  const empty = () => findAll(root, node => node.class === 'selection-hint' && textContent(node) === 'Empty page')
+  expect(empty()).toHaveLength(0)
+  ready()
+  await vi.waitFor(() => expect(empty()).toHaveLength(1), { timeout: 10_000 })
 })
 
 test('on a phone, Text and Layers replace each other in the left panel', async () => {

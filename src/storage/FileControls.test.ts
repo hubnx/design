@@ -169,6 +169,26 @@ test('FileControls edits the title, shows status and errors with Retry, opens/sa
   expect(keydownCount()).toBe(0)
 })
 
+test('the words on saving have their place before the first change, and it stays one and the same', async () => {
+  const state = reactive<AutosaveState>({
+    phase: 'ready', loadError: null, saveError: null, id: null, title: 'Flyer', job: 'flyer', status: 'idle', notice: null, openError: null, exportErrors: [], persistent: null, filesSaved: 0,
+  })
+  const { app, root } = mountControls({ state } as AutosaveController)
+  const place = () => findAll(root, (n) => n.tag === 'span' && String(n.class).split(' ').includes('save-status'))
+  const [first] = place()
+  expect([textContent(first), first!.title]).toEqual(['', undefined])
+  for (const [status, whole, second] of [
+    ['unsaved', 'Unsaved changes', ' changes'], ['saving', 'Saving…', ''], ['saved', 'Saved in this browser', ' in this browser'], ['error', '', ''],
+  ] as const) {
+    state.status = status
+    await nextTick()
+    expect(place()).toEqual([first])
+    expect([textContent(first), first!.title]).toEqual([whole, whole || undefined])
+    expect(textContent(findAll(first!, (n) => n.class === 'where')[0])).toBe(second)
+  }
+  app.unmount()
+})
+
 test.each([
   { phase: 'loading', canvasReady: true, enabled: [] },
   { phase: 'failed', canvasReady: true, enabled: ['file', 'Open'] },

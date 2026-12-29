@@ -28,8 +28,13 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .choice-segment:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
 .choice-segment:active { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--focus-ring-width) var(--ink); }
 .choice-segment.selected { color: var(--accent); background: var(--selected); box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
-.save-status { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
+/* Its place, after Save as file, is kept from the start, so the first change never makes the bar taller. What that place has no room for is only read aloud. */
+.save-status { order: 1; container-type: inline-size; display: inline-flex; flex: none; align-items: center; gap: var(--space-1); width: var(--width-save-mark); color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
 .save-status.saved .icon-row { color: var(--ok); }
+@media (min-width: 1400px) { .save-status { width: var(--width-save-words); } }
+@container (width < 9.4rem) { .save-status .where { position: absolute; width: var(--stroke-width); height: var(--stroke-width); overflow: hidden; clip-path: inset(50%); } }
+@container (width < 3.2rem) { .save-status > span { position: absolute; width: var(--stroke-width); height: var(--stroke-width); overflow: hidden; clip-path: inset(50%); } }
+@container (width < 1rem) { .save-status .icon-row { display: none; } }
 .save-notice { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius); background: var(--warn-ground); color: var(--warn); font-size: var(--text-caption); }
 
 /* Controls (§3, §5). Keep button.download styled for DownloadDialog.vue too. */
@@ -44,9 +49,11 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .button-main:enabled:active, button.download:enabled:active { background: var(--accent-pressed); }
 .button-secondary { min-height: var(--height-control); padding: var(--space-0) var(--space-4); background: var(--surface-2); }
 .button-quiet { min-height: var(--height-compact); padding: var(--space-0) var(--space-2); }
-.toolbar-actions .button-quiet { min-height: var(--touch-min); padding-inline: var(--space-4); }
+.toolbar-actions .button-quiet { min-height: var(--touch-min); }
 /* The phone app asks no server for anything, so it has no report form. */
 [data-phone] .on-site { display: none; }
+/* Where Feedback would cost the bar one more line, the start page has it. */
+@media (width < 600px), (899px < width < 1270px), (max-height: 499px) and (orientation: landscape) { .on-site { display: none; } }
 .icon-button { width: var(--height-control); height: var(--height-control); padding: var(--space-0); }
 .icon-button.compact { width: var(--height-compact); height: var(--height-compact); }
 .button-secondary:enabled:hover, .button-quiet:enabled:hover, .icon-button:enabled:hover, .rail-tool:enabled:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
@@ -145,7 +152,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .brand { justify-content: center; width: var(--touch-min); height: var(--touch-min); }
   .brand span { position: absolute; width: var(--stroke-width); height: var(--stroke-width); clip-path: inset(50%); }
   .toolbar-history { order: 1; gap: var(--space-0); }
-  .save-status { order: 2; flex: 1 1 0; justify-content: flex-end; min-width: var(--space-0); padding-inline: var(--space-1); line-height: var(--line-height-heading); white-space: normal; }
+  .save-status { order: 2; flex: 1 1 0; justify-content: flex-end; min-width: var(--space-0); padding-inline: var(--space-1); }
   .toolbar-actions { order: 3; margin-left: auto; }
   .topbar::after { content: ""; order: 4; flex-basis: 100%; margin-bottom: calc(-1 * var(--space-1)); }
   .title-field { order: 5; flex: 1 1 0; min-width: var(--space-0); }
@@ -168,11 +175,11 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .icon-rail { width: var(--icon-bar); height: var(--icon-bar); }
 }
 
-/* On narrow phones keep Download with history and put Feedback at the end of the file row. */
-@media (max-width: 480px) and (orientation: portrait) {
+/* On narrow phones the accessibility check joins the file's line, so how the work is kept has room beside Download. */
+@media (max-width: 480px) {
   .toolbar-actions { display: contents; }
-  .toolbar-actions > button { order: 3; margin-left: auto; }
-  .toolbar-actions .button-quiet { order: 5; }
+  .toolbar-actions > button { order: 3; }
+  .toolbar-actions > .audit { order: 5; }
 }
 
 /* Sideways phone (height <500 and landscape): rail and settings sit left of the canvas (§6). */
@@ -181,7 +188,15 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
     /* One line, in the wide order: the height is what is short. */
     .topbar::after { content: none; }
     .topbar :is(.toolbar-history, .save-status, .toolbar-actions, .title-field, .file-controls > button, .appearance-button) { order: 0; }
-    .save-status { flex: 0 1 auto; }
+    .save-status { flex: none; width: calc(var(--width-save-mark) - var(--space-2)); padding-inline: var(--space-0); }
+    .save-status .icon-row { display: none; }
+    /* So are the large phones, wider than 899: the title gives way. */
+    .topbar { gap: var(--space-1); padding-inline: var(--space-2); }
+    #toolbar, .toolbar-file, .file-controls { display: contents; }
+    .brand span { position: absolute; width: var(--stroke-width); height: var(--stroke-width); clip-path: inset(50%); }
+    .title-field { flex: 1 1 0; }
+    .toolbar-actions { margin-left: auto; }
+    .file-controls > :is(.inline-error, .notice-group) { order: 6; flex-basis: 100%; }
     .editor-main { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "left canvas" "left bar"; }
     #right-panel { display: none; }
     #left-panel { flex-direction: row; }
@@ -199,6 +214,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .appearance-button:not(:focus), #editor-appearance:not(:focus-within),
   .file-controls:not(:focus-within) > :is(.title-field, button),
   &[data-keyboard="tight"] .topbar:not(:focus-within) { display: none; }
+  @media (max-width: 480px) { .audit:not(:focus) { display: none; } } /* it stands in the file's line there */
 
   /* A fixed header can leave less than one field in the panel. Scroll both together while typing. */
   .easy-panel:focus-within { overflow-y: auto; }

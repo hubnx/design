@@ -153,7 +153,9 @@ input::-moz-range-thumb {
 .button-secondary { min-height: var(--height-footer); }
 @media (max-width: 899px), (max-height: 499px) and (orientation: landscape) {
   input[type="number"] { font-size: var(--text-phone-input); }
-  :global(.editor-main:has(#adjust-picture) .easy-selection-bar) { display: none; }
+  /* Of the settings' row only the zoom buttons stay, for a closer look at what changes. */
+  :global(.editor-main:has(#adjust-picture) .easy-selection-bar > :not(.zoom-control)),
+  :global(.editor-main:has(#adjust-picture) .easy-selection-bar:not(:has(.zoom-control))) { display: none; }
 }
 /* Make room for at least one field when the lower third is shorter than the controls. */
 @media (max-height: 599px) and (orientation: portrait) {
