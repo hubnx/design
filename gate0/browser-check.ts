@@ -1,4 +1,4 @@
-// Gate 0, checks 2, 3 and 7 (plans/2026-11-20 hubnx Design.md › The engine), in a headless browser that
+// Gate 0, checks 2, 3 and 7, in a headless browser that
 // never takes the screen: the first load on a throttled connection, touch editing and typing on a phone, and
 // every network call the page makes (any call off our own origin fails check 7).
 // Run: pnpm exec node gate0/browser-check.ts <origin> <output folder>
