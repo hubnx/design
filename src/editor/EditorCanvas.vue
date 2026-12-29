@@ -35,6 +35,15 @@ const recordNudge = (event: Event) => { if (!/^(Arrow|Shift)/.test((event as Key
 for (const press of presses) window.addEventListener(press, recordNudge, true)
 onUnmounted(() => { for (const press of presses) window.removeEventListener(press, recordNudge, true) })
 
+// The engine asks the browser for what was copied and waits, often for the person's leave. Text left in the meantime, by
+// Escape or a lost canvas, got no words at all in place of its own. The browser's own paste comes at once and asks nobody.
+const pasteAtOnce = (event: KeyboardEvent) => {
+  const typing = (event.target as Element | null)?.matches?.('[data-canvas-text-input]')
+  if (typing && event.code === 'KeyV' && (event.metaKey || event.ctrlKey)) event.stopPropagation()
+}
+window.addEventListener('keydown', pasteAtOnce, true)
+onUnmounted(() => window.removeEventListener('keydown', pasteAtOnce, true))
+
 const dialogOpen = () => props.dialogOpen || feedbackOpen()
 
 useEditorKeyboard({
@@ -104,14 +113,16 @@ function openLayer() {
 }
 
 // A browser can take the graphics away from the canvas: a phone short of memory, often while the app is out of sight, or a
-// computer whose graphics driver starts again. That canvas draws nothing from then on, so a new one takes its place, where
-// only the first one opened the design. The fourth within half a minute waits for the person.
+// computer whose graphics driver starts again. That canvas draws nothing from then on, so a new one takes its place, and
+// only the first that draws opens the design. The fourth loss within half a minute waits for the person.
 const canvasKey = ref(0)
 let opened = false
 let lost = false
 let refocus = false
 let losses: number[] = []
 function newCanvas() {
+  // What is typed or drawn on the old one ends with it, as a step of its own, also when it began after the loss.
+  try { endEdits(editor) } catch (error) { console.error('design.canvas.edit_left_open', error) }
   emit('blank', null)
   canvasKey.value++
 }
@@ -123,16 +134,14 @@ function tryAgain() {
 function replaceLost() {
   if (!lost || globalThis.document?.visibilityState === 'hidden') return
   lost = false
-  const now = Date.now()
-  losses = [...losses.filter(at => now - at < 30_000), now]
   if (losses.length > 3) emit('blank', tryAgain)
   else newCanvas()
 }
 function onLost() {
   const focused = globalThis.document?.activeElement
   refocus = Boolean(focused?.matches?.('.canvas-stage canvas, [data-canvas-text-input]'))
-  // What is typed or drawn on the canvas ends with it, as a step of its own.
-  try { endEdits(editor) } catch (error) { console.error('design.canvas.edit_left_open', error) }
+  const now = Date.now()
+  losses = [...losses.filter(at => now - at < 30_000), now]
   lost = true
   replaceLost()
 }
@@ -145,7 +154,7 @@ function onCanvasReady() {
   refocus = false
 }
 function onCanvasFailed(error: unknown) {
-  if (!opened) return emit('failed', error)
+  if (!canvasKey.value) return emit('failed', error)
   console.error('design.canvas.lost', error)
   emit('blank', tryAgain)
 }

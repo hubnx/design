@@ -728,6 +728,32 @@ test('a path still being drawn keeps the design unsaved, and saving, exporting o
   controller.dispose()
 })
 
+test('a new canvas, which has the page laid out again, leaves an untouched design untouched, and the next edit counts', async () => {
+  const { editor, controller, store } = readyDesign()
+  const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>
+  const edit = () => editor.createShape('RECTANGLE', 0, 0, 10, 10)
+  for (const edits of [() => {}, edit]) {
+    edits()
+    await controller.flush()
+    const { sceneVersion } = editor.state
+    const { status } = controller.state
+    const saves = vi.spyOn(store, 'save')
+    editor.setCanvasKit(kit, renderer)
+    editor.removeCanvasRenderer(renderer)
+    expect(editor.state.sceneVersion).toBeGreaterThan(sceneVersion)
+    expect(controller.state.status).toBe(status)
+    await controller.flush()
+    expect(saves).not.toHaveBeenCalled()
+    saves.mockRestore()
+  }
+  edit()
+  expect(controller.state.status).toBe('unsaved')
+  // What waits to be saved still does.
+  editor.setCanvasKit(kit, renderer)
+  expect(controller.state.status).toBe('unsaved')
+  controller.dispose()
+})
+
 test('words being typed into text that shows a variable are in the save, though Done isn’t pressed', async () => {
   const { editor, controller, store } = readyDesign()
   const [kit, renderer] = [{}, {}] as Parameters<typeof editor.setCanvasKit>

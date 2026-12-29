@@ -284,14 +284,21 @@ test.each([
   expect(titleOf(root).disabled).toBe(false)
 })
 
-test('a canvas lost before its design is open leaves the opening to the new one', async () => {
+test('a canvas lost before its design is open leaves the opening to the next that draws, by Try again when one can’t start', async () => {
   resetFixture()
-  const { app, ready, root } = mount('?template=flyer/bake-sale-flyer')
+  const { app, ready, root, error } = mount('?template=flyer/bake-sale-flyer')
   onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
   await loseCanvas(root)
+  ;(canvasOf(root).onFailed as (error: Error) => void)(new Error('No graphics'))
+  await nextTick()
+  expect(error()).not.toContain('couldn’t start')
   expect(load).not.toHaveBeenCalled()
+  click(findAll(root, node => node.tag === 'button' && textContent(node) === 'Try again')[0]!)
+  await nextTick()
   ready()
-  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  await vi.waitFor(() => expect(titleOf(root).disabled).toBe(false), { timeout: 10_000 })
+  expect(load).toHaveBeenCalledOnce()
 })
 
 test('a canvas lost out of sight is replaced once, when the page is seen again', async () => {
@@ -352,21 +359,49 @@ test('the fourth canvas lost within half a minute, or one that can’t start, sa
   expect(alert()).toBe('')
 })
 
-test('what was being typed on a lost canvas stays in the design, as a step of its own', async () => {
-  const { root, editor, page } = await mountWithText()
+test('what is typed on a lost canvas stays in the design, as a step of its own, also while the next one waits for the person', async () => {
+  const { root, editor, page, button } = await mountWithText()
   const layer = editor.graph.createNode('TEXT', page.id, { text: 'Bake Sale' })
-  editor.select([layer.id])
-  editor.startTextEditing(layer.id)
-  editor.textEditor!.selectAll()
-  editor.textEditor!.insert('Sunday market', layer)
-  editor.updateTextEditNode(layer.id, { text: editor.textEditor!.state!.text })
+  const type = (words: string) => {
+    editor.select([layer.id])
+    editor.startTextEditing(layer.id)
+    editor.textEditor!.selectAll()
+    editor.textEditor!.insert(words, layer)
+    editor.updateTextEditNode(layer.id, { text: editor.textEditor!.state!.text })
+  }
+  const kept = (words: string, before: string) => {
+    expect(editor.state.editingTextId).toBeNull()
+    expect(layer.text).toBe(words)
+    expect([...editor.state.selectedIds]).toEqual([layer.id])
+    expect(editor.undo.peekUndo()?.label).toBe('Edit text')
+    editor.undoAction()
+    expect(editor.graph.getNode(layer.id)?.text).toBe(before)
+    editor.redoAction()
+  }
+  type('Sunday market')
   await loseCanvas(root)
-  expect(editor.state.editingTextId).toBeNull()
-  expect(layer.text).toBe('Sunday market')
-  expect([...editor.state.selectedIds]).toEqual([layer.id])
-  expect(editor.undo.peekUndo()?.label).toBe('Edit text')
-  editor.undoAction()
-  expect(editor.graph.getNode(layer.id)?.text).toBe('Bake Sale')
+  kept('Sunday market', 'Bake Sale')
+  for (let time = 0; time < 3; time++) await loseCanvas(root)
+  type('Sunday cakes')
+  click(button('Try again'))
+  await nextTick()
+  kept('Sunday cakes', 'Sunday market')
+})
+
+test('a paste into text on the canvas is the browser’s own, so no answer comes once that text is left', async () => {
+  await mountWithText()
+  const press = (typing: boolean, keys: object) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: 'v', code: 'KeyV', ...keys })
+    Object.defineProperty(event, 'target', { value: { matches: (selector: string) => typing && selector === '[data-canvas-text-input]' } })
+    const kept = vi.spyOn(event, 'stopPropagation')
+    window.dispatchEvent(event)
+    return [kept.mock.calls.length > 0, event.defaultPrevented]
+  }
+  // Kept from the engine, which would ask for the clipboard, and left to the browser.
+  for (const keys of [{ metaKey: true }, { ctrlKey: true }]) expect(press(true, keys)).toEqual([true, false])
+  expect(press(true, {})).toEqual([false, false])
+  expect(press(true, { metaKey: true, code: 'KeyC' })).toEqual([false, false])
+  expect(press(false, { metaKey: true })).toEqual([false, false])
 })
 
 test('opening a file after a template failed puts its alert away', async () => {
