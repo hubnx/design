@@ -1,4 +1,4 @@
-// Rule: every Banner template (part 11, 2 of 2) parses as JSX, uses auto layout and allowed OFL fonts,
+// Rule: every Banner template below parses as JSX, uses auto layout and allowed OFL fonts,
 // keeps real copy, uses gradient picture slots, includes reflow/optional marks, and meets contrast.
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'

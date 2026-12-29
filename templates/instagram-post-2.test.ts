@@ -123,7 +123,7 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Instagram post templates (part 7, 2 of 2)', () => {
+describe('Instagram post templates', () => {
   test('docs/templates.md lists the allowed OFL font families', () => {
     expect(allowedFonts.size).toBeGreaterThanOrEqual(10)
     expect(allowedFonts.has('Inter')).toBe(true)

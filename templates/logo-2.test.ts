@@ -1,4 +1,4 @@
-// Rule: Logo templates (part 13, 2 of 2) parse as 1000×1000 Design JSX with auto layout,
+// Rule: Logo templates below parse as 1000×1000 Design JSX with auto layout,
 // allowed OFL fonts from docs/templates.md, resize marks, real copy and WCAG AA contrast.
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'

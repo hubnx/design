@@ -1,4 +1,5 @@
 // Rule: a design shown whole stays whole and in the middle as the canvas changes size, a view the person chose stays, and what is typed on a phone is in sight above the keyboard.
+import { readFileSync } from 'node:fs'
 import { createEditor, type Editor } from '@open-pencil/core'
 import { getAxisAlignedWorldBounds } from '@open-pencil/scene-graph/coordinate'
 import { expect, test, vi } from 'vitest'
@@ -51,6 +52,14 @@ test('on a phone a design shown whole leaves room at the top for its name', () =
   expect(room.height - bottom).toBeCloseTo(16)
   expect(left).toBeCloseTo(room.width - right)
   expect(left).toBeGreaterThanOrEqual(16)
+})
+
+test("the phone app's check in the simulators reckons the same size for a design shown whole", () => {
+  const [, sides, ends] = readFileSync('phone.check.js', 'utf8').match(/clientWidth - (\d+)\) \/ 816, \(stage\.clientHeight - (\d+)\) \/ 1056/)!
+  for (const room of [phone, { ...phone, height: 420 }]) {
+    const fit = Math.min((room.width - Number(sides)) / 816, (room.height - Number(ends)) / 1056)
+    expect(flyer(room).editor.state.zoom).toBeCloseTo(fit, 4)
+  }
 })
 
 test('a design shown whole stays whole as a panel opens and closes, with a strip that came between', () => {

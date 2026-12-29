@@ -1,4 +1,4 @@
-// Rule: Invitation templates (part 12, set 3) parse as 480x672 auto-layout Design JSX using allowed OFL
+// Rule: Invitation templates below parse as 480x672 auto-layout Design JSX using allowed OFL
 // fonts, gradient picture slots, real copy, AA contrast, and never drop layers holding actionable facts.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'

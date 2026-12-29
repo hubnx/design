@@ -1,4 +1,4 @@
-// Rule: Poster templates (part 10, set 4) parse as 1056×1632 Design JSX with auto layout, OFL fonts from
+// Rule: Poster templates below parse as 1056×1632 Design JSX with auto layout, OFL fonts from
 // docs/templates.md, resize marks, gradient picture slots, real copy, AA contrast, and non-optional facts.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
