@@ -4,12 +4,14 @@ import { endEdits, guardEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
+import type { UiSizeChoice } from '../styles/appearance.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
 import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
 import AccessibilityCheck from './AccessibilityCheck.vue'
+import AppearancePanel from './AppearancePanel.vue'
 import DesignerControls from './DesignerControls.vue'
 import EasyControls from './EasyControls.vue'
 import EditorCanvas from './EditorCanvas.vue'
@@ -43,13 +45,46 @@ const designerToolbar = useTemplateRef<HTMLElement>('designerToolbar')
 const designerRight = useTemplateRef<HTMLElement>('designerRight')
 const editText = (id: string) => easyControls.value?.editText(id)
 const addText = (point: { x: number; y: number }) => easyControls.value?.addText('place', point)
-const layout = computed(() => [view.width, view.height, easyControls.value?.openPanel, view.isFolded('left'), view.isFolded('right')].join())
+const appearanceButton = useTemplateRef<HTMLButtonElement>('appearanceButton')
+const appearanceClose = useTemplateRef<HTMLButtonElement>('appearanceClose')
+const appearanceMounted = ref(false)
+const appearanceOpen = ref(false)
+const appearanceFocused = ref(false)
+const uiSize = ref<UiSizeChoice>()
+const feedbackVersion = ref(0)
+const layout = computed(() => [
+  view.width, view.height, easyControls.value?.openPanel, view.isFolded('left'), view.isFolded('right'),
+  appearanceOpen.value, uiSize.value, feedbackVersion.value,
+].join())
+
+// On phones Appearance takes the place of Done. Give it back without moving focus off the typing field.
+function showDone() {
+  if (view.band !== 'phone') return
+  appearanceOpen.value = false
+  appearanceFocused.value = false
+}
+
+// Enlarging the controls can wrap the focused choice onto a row below the scroll area.
+watch(uiSize, () => {
+  if (appearanceFocused.value) document.activeElement?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
+
+async function toggleAppearance() {
+  // Keep the live choices even if this device wouldn't store them.
+  appearanceMounted.value = true
+  appearanceOpen.value = !appearanceOpen.value
+  if (!appearanceOpen.value) appearanceFocused.value = false
+  await nextTick()
+  const target = appearanceOpen.value ? appearanceClose : appearanceButton
+  target.value?.focus()
+}
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
 const auditOpen = ref(false)
 const downloadOpen = ref(false)
 const fontsOpen = ref(false)
+const dialogOpen = computed(() => downloadOpen.value || fontsOpen.value || auditOpen.value)
 const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
 // Vue batches a synchronous clear and retry. Replace just the message so the
 // existing live region sees a new child even when its text hasn't changed.
@@ -234,7 +269,8 @@ async function openTemplate(id: string) {
 </script>
 
 <template>
-  <header class="topbar">
+  <!-- Guide deletion listens on window independently of the canvas shortcuts. Keep native field editing. -->
+  <header class="topbar" @keydown.delete.stop>
     <div class="topbar-start">
       <a class="brand" href="/" @click="goToStart"><img src="/favicon.svg" alt="" width="28" height="28"><span>hubnx Design</span></a>
       <KeyboardShortcuts />
@@ -242,6 +278,10 @@ async function openTemplate(id: string) {
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
         <FileControls :storage="storage" :canvas-ready="canvasReady" @announce="announce" />
+        <button ref="appearanceButton" type="button" class="icon-button appearance-button" title="Appearance" aria-label="Appearance"
+          aria-controls="editor-appearance" :aria-expanded="appearanceOpen" @click="toggleAppearance">
+          <svg class="icon-toolbar" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12Z"/></svg>
+        </button>
         <div v-if="view.canChoose" class="view-choice" role="group" aria-label="Editor view">
           <button v-for="option in (['easy', 'designer'] as const)" :key="option" type="button"
             class="choice-segment" :class="{ selected: view.effective === option }"
@@ -276,6 +316,18 @@ async function openTemplate(id: string) {
       </div>
     </div>
   </header>
+  <section id="editor-appearance" :hidden="!appearanceOpen" aria-labelledby="appearance-title"
+    @focusin="appearanceFocused = true" @focusout="appearanceFocused = false"
+    @keydown.delete.stop @keydown.esc.stop="toggleAppearance">
+    <div class="panel-header">
+      <h2 id="appearance-title">Appearance</h2>
+      <button ref="appearanceClose" type="button" class="button-quiet" @click="toggleAppearance">Close</button>
+    </div>
+    <div class="panel-body">
+      <AppearancePanel v-if="appearanceMounted" :shortcuts-disabled="!appearanceOpen || dialogOpen || !!editor.state.editingTextId"
+        @size-change="uiSize = $event" @feedback-change="feedbackVersion++" />
+    </div>
+  </section>
   <div v-if="activeFailure" class="shell-alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
     <span>{{ activeFailure.message }}</span>
@@ -301,10 +353,10 @@ async function openTemplate(id: string) {
   <MemoryMeter />
   <main class="editor-main" :data-view="view.effective" :data-band="view.band">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view"
-      :commit-hidden-drafts="storage.commitHiddenDrafts" @announce="announce" />
+      :commit-hidden-drafts="storage.commitHiddenDrafts" @typing="showDone" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout"
+      <EditorCanvas :dialog-open="dialogOpen || appearanceFocused" :editable="editable" :view="view.effective" :layout="layout"
         :commit-hidden-drafts="storage.commitHiddenDrafts"
         :pending-undo="!!pendingStep" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>

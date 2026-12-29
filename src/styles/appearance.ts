@@ -35,6 +35,18 @@ export function loadAppearancePrefs(storage?: Pick<Storage, 'getItem'>) {
   return readPrefs(settings, storage)
 }
 
+// The head script already applied this tab's choices. Another tab may have changed storage since then.
+export function appliedAppearancePrefs(): AppearancePrefs {
+  const root = globalThis.document?.documentElement
+  const uiSize = root?.getAttribute('data-ui-size')
+  if (!uiSize) return loadAppearancePrefs()
+  return {
+    theme: root.getAttribute('data-theme') ?? 'system',
+    contrast: root.getAttribute('data-contrast') ?? 'system',
+    uiSize,
+  } as AppearancePrefs
+}
+
 export async function saveAppearancePrefs(change: Partial<AppearancePrefs>, storage?: Pick<Storage, 'getItem' | 'setItem'>) {
   // Tabs share one key. Read inside the lock so changes to different settings can't undo each other.
   // Reject on storage errors. A synchronous throw leaves a Web Lock held in Node 24.
@@ -46,6 +58,7 @@ export async function saveAppearancePrefs(change: Partial<AppearancePrefs>, stor
   try {
     if (navigator.locks) await navigator.locks.request(settings.key, save)
     else await save()
+    return true
   } catch {
     console.warn('design.appearance.write_failed')
   }

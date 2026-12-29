@@ -90,6 +90,28 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .rail-tool:focus-visible { outline-offset: calc(-1 * (var(--focus-ring-width) + var(--focus-ring-offset))); }
 .panel-hint { margin: var(--space-0); color: var(--muted); font-size: var(--text-caption); }
 
+/* Appearance shares the page controls. Scroll the heading with them, even above a short canvas. */
+.appearance-button, #editor-appearance .button-quiet { min-width: var(--touch-min); min-height: var(--touch-min); }
+#editor-appearance {
+  box-sizing: border-box;
+  max-height: calc(var(--visible-height, 100dvh) / 3);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  scroll-padding: var(--space-1);
+  border-bottom: var(--stroke-width) solid var(--line);
+}
+#editor-appearance .panel-header { gap: var(--space-2); padding-block: var(--space-1); }
+#editor-appearance .panel-body { overflow: visible; padding-block: var(--space-2); }
+#editor-appearance .appearance-panel { display: flex; flex-wrap: wrap; align-items: flex-start; }
+#editor-appearance fieldset { flex: 1 1 calc(3 * var(--width-card-min)); }
+#editor-appearance fieldset:first-child { flex-basis: calc(3 * var(--width-rail)); }
+#editor-appearance fieldset:first-child label { flex-basis: var(--width-rail); }
+#editor-appearance .appearance-panel > div { flex: 0 1 var(--width-size-field); align-self: flex-end; }
+#editor-appearance label { position: relative; min-height: var(--touch-min); }
+#editor-appearance input[type=radio] { inset: 0; width: 100%; height: 100%; }
+#editor-appearance [role=status]:not(:empty) { display: block; margin-top: var(--space-2); }
+#editor-appearance:not([hidden]) ~ .editor-main[data-band="phone"] :is(.easy-selection-bar, .easy-panel, .easy-rail) { display: none; }
+
 .easy-selection-bar { grid-area: bar; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); min-height: var(--height-topbar); padding: var(--space-1) var(--space-4); background: var(--surface); border-bottom: var(--stroke-width) solid var(--line); overflow-x: auto; white-space: nowrap; }
 .selection-label { font-weight: var(--weight-medium); }
 .selection-hint { color: var(--muted); }
@@ -119,7 +141,13 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .toolbar-actions { order: 3; margin-left: auto; }
   .topbar::after { content: ""; order: 4; flex-basis: 100%; margin-bottom: calc(-1 * var(--space-1)); }
   .title-field { order: 5; flex: 1 1 0; min-width: var(--space-0); }
-  .file-controls > button { order: 5; }
+  .file-controls > button, .appearance-button { order: 5; }
+  /* Leave a touch target each for the title and Appearance. Let long file actions wrap between them. */
+  .toolbar-file .file-controls > button {
+    min-width: var(--touch-min);
+    max-width: calc((100% - 2 * var(--touch-min) - 3 * var(--space-1)) / 2);
+    overflow-wrap: anywhere;
+  }
   .file-controls > :is(.inline-error, .notice-group) { order: 6; flex-basis: 100%; }
   .editor-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "canvas" "bar" "left"; }
   #right-panel { display: none; }
@@ -137,7 +165,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   :where(:root:not([data-keyboard-took])) {
     /* One line, in the wide order: the height is what is short. */
     .topbar::after { content: none; }
-    .topbar :is(.toolbar-history, .save-status, .toolbar-actions, .title-field, .file-controls > button) { order: 0; }
+    .topbar :is(.toolbar-history, .save-status, .toolbar-actions, .title-field, .file-controls > button, .appearance-button) { order: 0; }
     .save-status { flex: 0 1 auto; }
     .editor-main { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "left canvas" "left bar"; }
     #right-panel { display: none; }
@@ -153,6 +181,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 /* Use the editor's layout before the keyboard opened. A shortened tablet can match the sideways phone query. */
 :is([data-keyboard], [data-keyboard-took]):has(.editor-main[data-band="phone"]) {
   .easy-rail, .easy-panel:not(:focus-within), .shell-notice,
+  .appearance-button:not(:focus), #editor-appearance:not(:focus-within),
   .file-controls:not(:focus-within) > :is(.title-field, button),
   &[data-keyboard="tight"] .topbar:not(:focus-within) { display: none; }
 

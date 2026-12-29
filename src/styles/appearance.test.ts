@@ -14,7 +14,7 @@ const chosenAttributes = { 'data-theme': 'dark', 'data-contrast': 'more', 'data-
 test('appearance round-trips under its own key and System removes both overrides', async () => {
   const { storage, saved, root } = appearanceBrowser()
   expect(loadAppearancePrefs(storage)).toEqual(defaults)
-  await saveAppearancePrefs(chosen, storage)
+  expect(await saveAppearancePrefs(chosen, storage)).toBe(true)
   expect(saved()).toEqual(chosen)
   expect(loadAppearancePrefs(storage)).toEqual(chosen)
   applyAppearancePrefs(chosen)
@@ -45,12 +45,14 @@ test('invalid JSON, invalid choices and blocked browser storage leave the defaul
 test('a change queued behind another tab saves against the settings that tab just wrote', async () => {
   const { storage, saved } = appearanceBrowser()
   const key = 'hubnx-design:appearance'
-  const { pending } = await navigator.locks.request(key, () => {
-    const pending = saveAppearancePrefs({ uiSize: 'largest' }, storage)
+  const { pending } = await navigator.locks.request(key, async () => {
+    const pending = saveAppearancePrefs({ uiSize: 'largest' }, storage).then(success => ({ success, stored: saved() }))
+    expect((await navigator.locks.query()).pending).toContainEqual(expect.objectContaining({ name: key }))
+    expect(saved()).toBeNull()
     storage.setItem(key, JSON.stringify({ ...defaults, theme: 'dark' }))
     return { pending }
   })
-  await pending
+  expect(await pending).toEqual({ success: true, stored: { ...defaults, theme: 'dark', uiSize: 'largest' } })
   expect(saved()).toEqual({ ...defaults, theme: 'dark', uiSize: 'largest' })
 })
 

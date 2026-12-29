@@ -1,4 +1,5 @@
 // @vitest-environment vue-client
+import '../engine/test-assets.ts'
 import { createRenderer, defineComponent, effectScope, h, markRaw, nextTick, onMounted, onUnmounted, shallowRef } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { clipboard, type Clipboard } from '../../tests/helpers/clipboard.ts'
@@ -13,6 +14,9 @@ import { LayerThumbnails } from '../engine/designer.ts'
 import { openFigBytes, serializeDocument } from '../engine/document-io.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
+
+// Canvas input decides whether to listen on window when the engine loads.
+vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
 
 const harness = vi.hoisted(() => ({
   mounts: 0,
@@ -129,7 +133,10 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
       Object.defineProperty(event, 'target', { value: target })
       const handlers = listeners.get('keydown')!
       for (const fn of handlers) if (capture.has(fn)) fn(event)
-      for (const node of path) if (!event.cancelBubble && typeof node.onKeydown === 'function') node.onKeydown(event)
+      for (const node of path) {
+        if (event.cancelBubble) break
+        for (const handler of [node.onKeydown].flat()) if (typeof handler === 'function') handler(event)
+      }
       if (!event.cancelBubble) for (const fn of handlers) if (!capture.has(fn)) fn(event)
       return event
     },
@@ -152,6 +159,7 @@ function mountEditor(width = 1280, height = 900, initialStorage?: Record<string,
         showModal() { node.open = true }, close() { node.open = false }, options: [],
         closest(selector: string) {
           for (let parent: Node | undefined = node; parent; parent = parent.parent) {
+            if (parent.id && selector.includes('#' + parent.id)) return parent
             if (selector.includes('[data-layer-search]') && parent['data-layer-search'] != null) return parent
           }
           return null
@@ -229,6 +237,83 @@ test('a panel that takes some of the canvas leaves a design shown whole, and a v
   click(button('Colours'))
   await nextTick()
   expect(editor.state).toMatchObject({ zoom: 4, panX, panY })
+})
+
+test('Appearance stays open across the switch to Designer and back with one canvas and one set of controls', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor()
+  const layer = graph.createNode('TEXT', page.id, { text: 'Headline' })
+  editor.select([layer.id])
+  const opener = button('Appearance')
+  expect(opener).toBeDefined()
+  click(opener)
+  await nextTick()
+  const panels = () => findAll(root, node => node.class === 'appearance-panel')
+  const [panel] = panels()
+  expect(panel).toBeDefined()
+  for (const view of ['Designer', 'Easy']) {
+    click(button(view))
+    await nextTick()
+    expect(button(view)?.['aria-pressed']).toBe(true)
+    expect(button('Appearance')).toBe(opener)
+    expect(opener!['aria-expanded']).toBe(true)
+    expect(panels()).toHaveLength(1)
+    expect(panels()[0]).toBe(panel)
+    expect(editor.getSelectedNode()).toStrictEqual(layer)
+    expect(graph.getNode(layer.id)).toBe(layer)
+    expect(harness.mounts).toBe(1)
+    expect(harness.unmounts).toBe(0)
+  }
+})
+
+test('Escape in Appearance closes it and returns focus without dismissing Find', async () => {
+  const { root, button, click, win, activeElement } = mountEditor()
+  await nextTick()
+  const find = findAll(root, node => node['aria-labelledby'] === 'find-title')[0]!
+  find.show = () => { find.open = true }
+  findAll(find, node => node.tag === 'input')[0]!.select = vi.fn()
+  click(button('Find and replace'))
+  const opener = button('Appearance')!
+  click(opener)
+  await nextTick()
+  expect(find.open).toBe(true)
+  expect(opener['aria-expanded']).toBe(true)
+  expect(textContent(activeElement())).toBe('Close')
+  win.keydown(activeElement()!, 'Escape')
+  await nextTick()
+  expect(find.open).toBe(true)
+  expect(opener['aria-expanded']).toBe(false)
+  expect(activeElement()).toBe(opener)
+  win.keydown(opener, 'Escape')
+  expect(find.open).toBe(false)
+  expect(activeElement()).toBe(button('Find and replace'))
+})
+
+test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the canvas, never from Appearance or the title', async key => {
+  const { editor, page, root, win, button, click, activeElement } = mountEditor()
+  const frame = editor.graph.createNode('FRAME', page.id, { width: 300, height: 240 })
+  editor.addGuide(frame.id, 'x', 80)
+  expect(frame.guides).toHaveLength(1)
+  expect(await openFigBytes(editor, await serializeDocument(editor))).toBe(true)
+  const owner = editor.graph.getChildren(editor.state.currentPageId)[0]!
+  expect(owner.guides).toHaveLength(1)
+  const selected = { ownerId: owner.id, guideId: owner.guides[0]!.id }
+  editor.setSelectedGuide(selected)
+  canvasInput(editor, root)
+  click(button('Appearance'))
+  await nextTick()
+  const theme = findAll(root, node => node.name === 'theme')[0]!
+  const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
+  for (const control of [activeElement()!, theme, title]) {
+    control.focus()
+    const event = win.keydown(control, key)
+    expect(owner.guides, String(control['aria-label'] ?? control.name ?? textContent(control))).toHaveLength(1)
+    expect(event.defaultPrevented).toBe(false)
+    expect(editor.state.guides.selected).toEqual(selected)
+  }
+  const canvas = findAll(root, node => node.tag === 'canvas-surface')[0]!
+  canvas.focus()
+  expect(win.keydown(canvas, key).defaultPrevented).toBe(true)
+  expect(owner.guides).toHaveLength(0)
 })
 
 test('switching to Designer and back keeps the two field visits in separate Undo steps', async () => {

@@ -15,7 +15,7 @@ import type { ViewController } from './view.ts'
 import FontFileButton from './FontFileButton.vue'
 
 const props = defineProps<{ canvasReady: boolean; view: ViewController; commitHiddenDrafts?: () => boolean }>()
-const emit = defineEmits<{ announce: [message: string] }>()
+const emit = defineEmits<{ announce: [message: string]; typing: [] }>()
 const editor = useEditor()
 const { selectedNode, selectedCount } = useSelectionState()
 const tools = ['Elements', 'Text', 'Uploads', 'Colours'] as const
@@ -59,6 +59,10 @@ watch(() => editor.state.editingTextId, id => {
   if (!id || typeof document === 'undefined') return
   const input = document.querySelector<HTMLTextAreaElement>('[data-canvas-text-input]')
   if (!input) return
+  // The engine focuses the new field synchronously. Later focus returns to the same edit.
+  const typing = () => emit('typing')
+  typing()
+  input.addEventListener('focus', typing)
   input.addEventListener('keydown', event => {
     if (event.isComposing || (event.key !== 'Tab' && event.key !== 'Escape')) return
     event.preventDefault()

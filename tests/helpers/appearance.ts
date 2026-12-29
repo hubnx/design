@@ -4,6 +4,7 @@ import { onTestFinished, vi } from 'vitest'
 export function appearanceBrowser() {
   const attributes = new Map<string, string>()
   const documentElement = {
+    getAttribute: (name: string) => attributes.get(name) ?? null,
     setAttribute: (name: string, value: string) => attributes.set(name, value),
     removeAttribute: (name: string) => attributes.delete(name),
   }
