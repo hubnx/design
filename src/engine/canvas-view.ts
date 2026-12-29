@@ -10,6 +10,8 @@ interface View { panX: number; panY: number; zoom: number }
 
 // The engine leaves this much itself, more on the left and at the top for Figma's rulers.
 const RULERS = { left: 45, right: 25, top: 45, bottom: 35 }
+// It writes a design's name above it, which a phone's margin would cut in half.
+const NAME = 28
 // In px on the screen: clear round what is typed, and a line tall enough to read.
 const CLEAR = 16
 const READABLE = 20
@@ -21,7 +23,7 @@ const alike = (a: View, b: View) =>
 
 function takeRoom(editor: Editor, { width, height, margin }: Room) {
   if (width && height) editor.setViewportSize(width, height)
-  editor.setViewportChrome({ left: margin - RULERS.left, right: margin - RULERS.right, top: margin - RULERS.top, bottom: margin - RULERS.bottom })
+  editor.setViewportChrome({ left: margin - RULERS.left, right: margin - RULERS.right, top: Math.max(margin, NAME) - RULERS.top, bottom: margin - RULERS.bottom })
 }
 
 /** Moves the view no further than it takes to have the text in sight, its caret too, or that alone where all is too much. */

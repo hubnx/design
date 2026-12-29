@@ -1,17 +1,18 @@
 <script setup lang="ts">
 // The editor's keys and Easy canvas taps need the editor injected, so they live one component below provideEditor.
-import { onMounted, onUnmounted, useTemplateRef, watch, watchEffect } from 'vue'
+import { onMounted, onUnmounted, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { createCanvasView } from '../engine/canvas-view.ts'
 import { CanvasRoot, CanvasSurface, useEditor, useEditorKeyboard } from '../engine/index.ts'
 import SafeZones from './SafeZones.vue'
 import { combineAsVariants } from '../engine/designer.ts'
+import { endEdits } from '../engine/document-io.ts'
 import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
 import { feedbackOpen } from '../pages/feedback.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import ZoomControl from './ZoomControl.vue'
-import { focusSettings, leaveField, switchFocus } from './focus.ts'
+import { focusCanvas, focusSettings, leaveField, switchFocus } from './focus.ts'
 import { followKeyboard } from './keyboard.ts'
 import type { EditorView } from './view.ts'
 import { isPhoneViewport } from './viewport.ts'
@@ -22,7 +23,7 @@ const props = defineProps<{
   commitHiddenDrafts: () => boolean
   editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
 }>()
-const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
+const emit = defineEmits<{ ready: []; failed: [error: unknown]; blank: [tryAgain: (() => void) | null]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
 const editor = useEditor()
 const stage = useTemplateRef<HTMLElement>('stage')
 
@@ -33,6 +34,15 @@ const presses = ['keydown', 'pointerdown']
 const recordNudge = (event: Event) => { if (!/^(Arrow|Shift)/.test((event as KeyboardEvent).key ?? '')) editor.flushNudge() }
 for (const press of presses) window.addEventListener(press, recordNudge, true)
 onUnmounted(() => { for (const press of presses) window.removeEventListener(press, recordNudge, true) })
+
+// The engine asks the browser for what was copied and waits, often for the person's leave. Text left in the meantime, by
+// Escape or a lost canvas, got no words at all in place of its own. The browser's own paste comes at once and asks nobody.
+const pasteAtOnce = (event: KeyboardEvent) => {
+  const typing = (event.target as Element | null)?.matches?.('[data-canvas-text-input]')
+  if (typing && event.code === 'KeyV' && (event.metaKey || event.ctrlKey)) event.stopPropagation()
+}
+window.addEventListener('keydown', pasteAtOnce, true)
+onUnmounted(() => window.removeEventListener('keydown', pasteAtOnce, true))
 
 const dialogOpen = () => props.dialogOpen || feedbackOpen()
 
@@ -102,6 +112,53 @@ function openLayer() {
   if (top) editor.select([top.id])
 }
 
+// A browser can take the graphics away from the canvas: a phone short of memory, often while the app is out of sight, or a
+// computer whose graphics driver starts again. That canvas draws nothing from then on, so a new one takes its place, and
+// only the first that draws opens the design. The fourth loss within half a minute waits for the person.
+const canvasKey = ref(0)
+let opened = false
+let lost = false
+let refocus = false
+let losses: number[] = []
+function newCanvas() {
+  // What is typed or drawn on the old one ends with it, as a step of its own, also when it began after the loss.
+  try { endEdits(editor) } catch (error) { console.error('design.canvas.edit_left_open', error) }
+  emit('blank', null)
+  canvasKey.value++
+}
+function tryAgain() {
+  losses = []
+  refocus = true // the button goes as it is pressed
+  newCanvas()
+}
+function replaceLost() {
+  if (!lost || globalThis.document?.visibilityState === 'hidden') return
+  lost = false
+  if (losses.length > 3) emit('blank', tryAgain)
+  else newCanvas()
+}
+function onLost() {
+  const focused = globalThis.document?.activeElement
+  refocus = Boolean(focused?.matches?.('.canvas-stage canvas, [data-canvas-text-input]'))
+  const now = Date.now()
+  losses = [...losses.filter(at => now - at < 30_000), now]
+  lost = true
+  replaceLost()
+}
+function onCanvasReady() {
+  if (!opened) {
+    opened = true
+    return emit('ready')
+  }
+  if (refocus && document.activeElement === document.body) focusCanvas(editor)
+  refocus = false
+}
+function onCanvasFailed(error: unknown) {
+  if (!canvasKey.value) return emit('failed', error)
+  console.error('design.canvas.lost', error)
+  emit('blank', tryAgain)
+}
+
 const room = () => ({ width: stage.value!.clientWidth, height: stage.value!.clientHeight, margin: isPhoneViewport() ? 16 : 45 })
 let canvasView: ReturnType<typeof createCanvasView> | undefined
 let keyboardOpen = false
@@ -116,6 +173,11 @@ const stops: (() => void)[] = []
 onMounted(() => {
   if (!stage.value) return
   const enabled = () => props.editable && !dialogOpen()
+  const page = globalThis.document
+  if (typeof page?.addEventListener === 'function') {
+    page.addEventListener('visibilitychange', replaceLost)
+    stops.push(() => page.removeEventListener('visibilitychange', replaceLost))
+  }
   canvasView = createCanvasView(editor, room())
   if (import.meta.env.PHONE) {
     // The shell can supply the edges after mount, without resizing the window.
@@ -140,9 +202,9 @@ onUnmounted(() => { for (const stop of stops) stop() })
 </script>
 
 <template>
-  <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField">
+  <div ref="stage" class="canvas-stage" @pointerdown.capture="leaveField" @webglcontextlost.capture="onLost">
     <SafeZones />
-    <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
+    <CanvasRoot :key="canvasKey" @ready="onCanvasReady" @failed="onCanvasFailed">
       <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
     <ZoomControl />

@@ -94,6 +94,16 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
   const hasHiddenChanges = () => options.drafts?.hasHiddenChanges() ?? false
   const isDirty = () => editor.state.sceneVersion !== savedSceneVersion || titleVersion !== savedTitleVersion || hasHiddenChanges()
+  // A canvas in the place of a lost one has the page laid out again, which the engine counts as a change of the design.
+  let attachedClean = false
+  const { setCanvasKit } = editor
+  editor.setCanvasKit = (...canvas) => {
+    attachedClean = !isDirty()
+    try { setCanvasKit(...canvas) } finally {
+      if (attachedClean) savedSceneVersion = editor.state.sceneVersion
+      attachedClean = false
+    }
+  }
   // Autosave leaves an open path alone, so the design counts as unsaved until the path is kept.
   function keepPath() {
     try { keepOpenPath(editor) } catch (error) { console.error('design.path.keep_failed', error) }
@@ -148,7 +158,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   }
 
   function onEdit() {
-    if (disposed || state.phase !== 'ready' || !isDirty()) return
+    if (disposed || attachedClean || state.phase !== 'ready' || !isDirty()) return
     if (state.status !== 'saving') state.status = 'unsaved'
     if (debounceTimer !== null) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => { clearTimers(); void enqueueSave() }, AUTOSAVE_DEBOUNCE_MS)
@@ -465,6 +475,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const settled = () => state.status === 'idle' || state.status === 'saved'
 
   const cleanups = [
+    () => { editor.setCanvasKit = setCanvasKit },
     // An edit made before a design is ready is lost when the design arrives, or is never saved.
     watch(() => state.phase, phase => editor.setReadOnly(phase !== 'ready'), { immediate: true, flush: 'sync' }),
     // Whatever the phase: an Open is saving this design's last edits while the next one loads.
