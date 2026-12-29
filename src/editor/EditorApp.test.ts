@@ -251,6 +251,107 @@ test.each(['createShape', 'zoomToFit'] as const)('a new design whose first frame
   expect(findAll(root, node => node.tag === 'button' && textContent(node) === 'Open')[0]).toMatchObject({ disabled: false })
 })
 
+// A browser takes the graphics away: a phone short of memory, or a computer whose graphics driver starts again.
+type Tree = ReturnType<typeof mountComponent>['root']
+const canvasOf = (root: Tree) => findAll(root, node => node.tag === 'canvas-root')[0]!
+const titleOf = (root: Tree) => findAll(root, node => node['aria-label'] === 'Design title')[0]!
+async function loseCanvas(root: Tree) {
+  ;(findAll(root, node => node.class === 'canvas-stage')[0]!.onWebglcontextlostCapture as () => void)()
+  await nextTick()
+}
+
+test.each([
+  ['?template=flyer/bake-sale-flyer', load], ['?doc=draft', openFigBytes], ['?job=flyer', editor.createShape],
+] as const)('a lost canvas gives way to a new one, which opens %s no second time', async (search, opens) => {
+  resetFixture()
+  const { idb } = createStubIndexedDB()
+  await createBrowserStore(idb).save({ id: 'draft', name: 'Draft', job: null, bytes: new Uint8Array([1]), expectedRevision: 0 })
+  vi.stubGlobal('indexedDB', idb)
+  const { app, ready, root, url } = mount(search)
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  await vi.waitFor(() => expect(titleOf(root).disabled).toBe(false), { timeout: 10_000 })
+  const before = [titleOf(root).value, url(), editor.zoomToFit.mock.calls.length]
+  const first = canvasOf(root)
+  expect(opens).toHaveBeenCalledOnce()
+  await loseCanvas(root)
+  expect(canvasOf(root)).toBeDefined()
+  expect(canvasOf(root)).not.toBe(first)
+  ready()
+  await nextTick()
+  expect(opens).toHaveBeenCalledOnce()
+  expect([titleOf(root).value, url(), editor.zoomToFit.mock.calls.length]).toEqual(before)
+  expect(titleOf(root).disabled).toBe(false)
+})
+
+test('a canvas lost before its design is open leaves the opening to the new one', async () => {
+  resetFixture()
+  const { app, ready, root } = mount('?template=flyer/bake-sale-flyer')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  await loseCanvas(root)
+  expect(load).not.toHaveBeenCalled()
+  ready()
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce(), { timeout: 10_000 })
+})
+
+test('a canvas lost out of sight is replaced once, when the page is seen again', async () => {
+  resetFixture()
+  const page = Object.assign(new EventTarget(), { visibilityState: 'hidden', querySelector: () => null, querySelectorAll: () => [] })
+  vi.stubGlobal('document', page)
+  const { app, ready, root } = mount('?job=flyer')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  ready()
+  await nextTick()
+  const first = canvasOf(root)
+  await loseCanvas(root)
+  await loseCanvas(root)
+  expect(canvasOf(root)).toBe(first)
+  page.visibilityState = 'visible'
+  page.dispatchEvent(new Event('visibilitychange'))
+  await nextTick()
+  const second = canvasOf(root)
+  expect(second).not.toBe(first)
+  page.dispatchEvent(new Event('visibilitychange'))
+  await nextTick()
+  expect(canvasOf(root)).toBe(second)
+})
+
+test('the fourth canvas lost within half a minute, or one that can’t start, says so with the design still open, and Try again brings one', async () => {
+  resetFixture()
+  const now = vi.spyOn(Date, 'now')
+  const { app, ready, root, error } = mount('?job=flyer')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const alert = () => findAll(root, node => node.role === 'alert').map(textContent).join()
+  const tryAgain = () => findAll(root, node => node.tag === 'button' && textContent(node) === 'Try again')[0]!
+  ready()
+  await nextTick()
+  now.mockReturnValue(1_000_000)
+  await loseCanvas(root)
+  now.mockReturnValue(1_040_000)
+  for (let time = 0; time < 3; time++) await loseCanvas(root)
+  expect(alert()).toBe('')
+  const last = canvasOf(root)
+  await loseCanvas(root)
+  expect(canvasOf(root)).toBe(last)
+  expect(alert()).toContain('The canvas can’t draw right now. Your design is safe.')
+  expect(titleOf(root).disabled).toBe(false)
+  click(tryAgain())
+  await nextTick()
+  expect(alert()).toBe('')
+  expect(canvasOf(root)).not.toBe(last)
+  const failure = new Error('No graphics')
+  ;(canvasOf(root).onFailed as (error: Error) => void)(failure)
+  await nextTick()
+  expect(log).toHaveBeenCalledExactlyOnceWith('design.canvas.lost', failure)
+  expect(alert()).toContain('Your design is safe.')
+  expect(error()).not.toContain('couldn’t start')
+  expect(titleOf(root).disabled).toBe(false)
+  click(tryAgain())
+  await nextTick()
+  expect(alert()).toBe('')
+})
+
 test('opening a file after a template failed puts its alert away', async () => {
   resetFixture()
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
@@ -840,7 +941,7 @@ test.each([[1440, 900, 45], [320, 640, 16], [844, 390, 16]])(
     const checkFit = () => {
       const { panX, panY, zoom } = editor.state
       expect(panX + frame.width * zoom / 2).toBeCloseTo(innerWidth / 2)
-      expect(panY).toBeCloseTo(margin)
+      expect(panY).toBeCloseTo(Math.max(margin, 28)) // the design's name stands above it
       expect(panY + frame.height * zoom).toBeCloseTo(Number(stage.clientHeight) - margin)
     }
     checkFit()
@@ -1026,6 +1127,23 @@ test('Easy reports the tablet layout to CSS when typing shortens 1024 × 768 to 
   expect(band()).toBe('medium')
   await resize(390, 768)
   expect(band()).toBe('phone')
+})
+
+test('what was being typed on a lost canvas stays in the design, as a step of its own', async () => {
+  const { root, editor, page } = await mountWithText()
+  const layer = editor.graph.createNode('TEXT', page.id, { text: 'Bake Sale' })
+  editor.select([layer.id])
+  editor.startTextEditing(layer.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('Sunday market', layer)
+  editor.updateTextEditNode(layer.id, { text: editor.textEditor!.state!.text })
+  await loseCanvas(root)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(layer.text).toBe('Sunday market')
+  expect([...editor.state.selectedIds]).toEqual([layer.id])
+  expect(editor.undo.peekUndo()?.label).toBe('Edit text')
+  editor.undoAction()
+  expect(editor.graph.getNode(layer.id)?.text).toBe('Bake Sale')
 })
 
 test('on a phone, Text and Layers replace each other in the left panel', async () => {
