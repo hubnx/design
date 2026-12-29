@@ -1,4 +1,4 @@
-// Rule: only src/engine/ imports the engine, so an OpenPencil upgrade touches one folder (docs/gate0.md › Check 4).
+// Rule: only src/engine/ imports the engine, so an OpenPencil upgrade touches one folder.
 import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'

@@ -1,5 +1,5 @@
 // The one door to the engine: only this folder imports @open-pencil/*, so an upgrade touches one folder
-// (docs/gate0.md › Check 4; engine-boundary.test.ts enforces it).
+// (engine-boundary.test.ts enforces it).
 import { reactive } from 'vue'
 import { createDefaultEditorState, createEditor, type Editor } from '@open-pencil/core'
 import { SceneGraph } from '@open-pencil/scene-graph'
