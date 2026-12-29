@@ -61,7 +61,7 @@ test('a photo lies over its layer\'s gradient, and one that can\'t be had leaves
 })
 
 test('a template places without turning text into code, as the site\'s content policy requires', async () => {
-  // script-src 'self' 'wasm-unsafe-eval' (infra/site.yaml) makes `new Function` and `eval` throw in the browser.
+  // script-src 'self' 'wasm-unsafe-eval' makes `new Function` and `eval` throw in the browser.
   const source = readFileSync('templates/bake-sale-flyer.jsx', 'utf8')
   const tree = templateTree(source)
   const graph = new SceneGraph()

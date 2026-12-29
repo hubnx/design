@@ -35,6 +35,6 @@ if (import.meta.main) {
   const themes = await exportSlideThemes(process.cwd(), outDir)
   for (const { folder } of themes) console.log(folder)
   const missing = new Set(themes.flatMap(theme => theme.missingFiles))
-  console.error(`Not ready for Write: ${missing.size} font files (woff2) are missing from every theme; see part 32-write-slide-themes-2.`)
+  console.error(`Not ready for Write: ${missing.size} font files (woff2) are missing from every theme:`)
   for (const path of missing) console.error(path)
 }

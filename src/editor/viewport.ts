@@ -1,4 +1,4 @@
-// Shared phone layout predicate (docs/research/ui.md §6), reused by Easy, Designer and phone layout.
+// Shared phone layout predicate, reused by Easy, Designer and phone layout.
 export const PHONE_BREAKPOINT = 900
 export const SIDEWAYS_PHONE_MAX_HEIGHT = 500
 

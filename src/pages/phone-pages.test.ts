@@ -1,11 +1,11 @@
-import { globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { problemsIn } from '@hubnx/phone/settings'
 import { build } from 'vite'
 import { beforeAll, expect, test } from 'vitest'
 import app from '../../phone.config.ts'
 import site from '../../vite.config.ts'
-import { phonePage } from './phone-pages.ts'
+import { phonePage, policy } from './phone-pages.ts'
 
 const read = (file: string) => readFileSync(file, 'utf8')
 const pages: Record<string, string> = {}
@@ -30,16 +30,20 @@ test('the shell accepts the settings, and the icon is a 1024 px RGB square', () 
   expect(app.background).toEqual({ light: backgrounds[0][1], dark: backgrounds[1][1] })
 })
 
-test('every site page except feedback starts with the site policy limited to local files', () => {
+test('every site page except feedback starts with the app’s policy and names no other server', () => {
   const inputs = Object.entries(site.build!.rolldownOptions!.input as Record<string, string>)
   expect(Object.keys(pages).sort()).toEqual(inputs.filter(([key]) => key !== 'feedback').map(([, file]) => relative('.', file)).sort())
-  const sources = read('infra/site.yaml').match(/Sources: "([^"]+)"/)![1]
-  expect(sources).toContain("connect-src 'self' data: blob: https://www.hubnx.com")
-  const policy = sources.replace(' https://www.hubnx.com', '').replace("; frame-ancestors 'none'", '')
   for (const [file, html] of Object.entries(pages)) {
     expect(html.split('<head>')[1]?.trimStart().split('>')[0], file).toBe(`<meta http-equiv="Content-Security-Policy" content="${policy}"`)
     expect(html, file).not.toMatch(/(?:src|href)="(?:https?:)?\/\/|href="\/feedback\/|rel="canonical"|"(?:og|twitter):|application\/ld\+json/)
   }
+})
+
+// The public copy of this code comes without infra/.
+test.runIf(existsSync('infra'))('the app’s policy is the site’s, limited to local files', () => {
+  const sources = read('infra/site.yaml').match(/Sources: "([^"]+)"/)![1]
+  expect(sources).toContain("connect-src 'self' data: blob: https://www.hubnx.com")
+  expect(policy).toBe(sources.replace(' https://www.hubnx.com', '').replace("; frame-ancestors 'none'", ''))
 })
 
 test('only device wording is visible, including every gallery', () => {

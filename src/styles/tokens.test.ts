@@ -1,5 +1,5 @@
-// Rule: design tokens in src/styles/tokens.css match docs/research/ui.md §2–§4, expose all nine shared/web-parts names
-// in every theme, and meet every WCAG contrast ratio specified in ui.md §3.
+// Rule: the design tokens in src/styles/tokens.css keep the values the design system settled on, name all nine of
+// @hubnx/web-parts' tokens in every theme, and meet WCAG's contrast ratios.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
@@ -54,8 +54,8 @@ describe('shared/web-parts token names', () => {
   })
 })
 
-describe('ui.md §3 colour values', () => {
-  test('accent, text, muted and danger match ui.md §3 in light and dark', () => {
+describe('colour values', () => {
+  test('accent, text, muted and danger are the settled ones in light and dark', () => {
     expect(light['--accent']).toBe('#b4470a')
     expect(light['--ink']).toBe('#0a0a0a')
     expect(light['--muted']).toBe('#6c6c6c')
@@ -82,7 +82,7 @@ describe('ui.md §3 colour values', () => {
   })
 })
 
-describe('ui.md §3 WCAG contrast ratios', () => {
+describe('WCAG contrast ratios', () => {
   const pairs: Array<[string, Record<string, string>, string, string, number]> = [
     ['light text on page', light, '--ink', '--page', 19.8],
     ['light text on surface', light, '--ink', '--surface', 18.16],
@@ -144,7 +144,7 @@ describe('ui.md §3 WCAG contrast ratios', () => {
 })
 
 describe('theme, contrast and interface size selectors', () => {
-  test('switches interface sizes on root font-size per ui.md §2', () => {
+  test('switches interface sizes on root font-size', () => {
     expect(css).toMatch(/\[data-ui-size="standard"\]\s*\{\s*font-size:\s*100%;\s*\}/)
     expect(css).toMatch(/\[data-ui-size="large"\]\s*\{\s*font-size:\s*115%;\s*\}/)
     expect(css).toMatch(/\[data-ui-size="largest"\]\s*\{\s*font-size:\s*130%;\s*\}/)
@@ -172,7 +172,7 @@ describe('theme, contrast and interface size selectors', () => {
     expect({ ...darkMedia, ...lightColours, ...moreContrastLight }).toEqual(highContrastLight)
   })
 
-  test('encodes ui.md §2 and §4 dimensions in rem (px / 16) and exact overlay shadow', () => {
+  test('keeps the settled dimensions in rem (px / 16) and the exact overlay shadow', () => {
     expect(light['--font-ui']).toBe('system-ui, sans-serif')
     expect(light['--space-1']).toBe('0.25rem')
     expect(light['--space-4']).toBe('1rem')

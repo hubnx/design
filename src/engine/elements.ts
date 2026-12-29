@@ -23,7 +23,7 @@ export type FrameKind = 'phone' | 'browser' | 'photo-print'
 export type ElementRequest = { kind: 'shape'; id: ShapeKind } | { kind: 'frame'; id: FrameKind } | { kind: 'icon'; id: string }
 export interface CanvasPoint { x: number; y: number }
 
-/** Design's light accent (#b4470a, ui.md §3), used when no selection supplies a colour. */
+/** Design's light accent (#b4470a), used when no selection supplies a colour. */
 export const ELEMENT_ACCENT: Color = { r: 0xb4 / 255, g: 0x47 / 255, b: 0x0a / 255, a: 1 }
 export const ELEMENT_ICON_SIZE = 64
 

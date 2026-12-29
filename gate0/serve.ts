@@ -3,7 +3,7 @@
 // its first request took longer than the page waits (a false hang, 2026-11-29).
 // Run: pnpm exec node gate0/serve.ts <port> [isolated]. With `isolated`, pages are cross-origin isolated (the headers
 // hubnx Photo's picture models need for threads), to check the engine still loads under them. It is `require-corp`,
-// not `credentialless`, because Safari supports only require-corp (Photo's finding, 2026-11-30; docs/gate0.md).
+// not `credentialless`, because Safari supports only require-corp (seen 2026-11-30).
 // Safari asks for brotli only over HTTPS, so on this plain-HTTP server it downloads every file uncompressed.
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs'

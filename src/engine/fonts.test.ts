@@ -1,4 +1,4 @@
-// Rule: a Figma style name picks the face that draws it (docs/gate0.md › Check 7, our own fonts).
+// Rule: a Figma style name picks the face that draws it, from our own fonts.
 import { readFileSync } from 'node:fs'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 vi.mock('@open-pencil/core/text', () => ({ DEFAULT_WEB_FONT_PROVIDER_SETTINGS: {}, fontManager: {}, standardFace: (weight: number, italic: boolean) => ({ weight, italic, style: `${weight}${italic ? 'i' : ''}` }) }))

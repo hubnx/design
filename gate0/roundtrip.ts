@@ -1,4 +1,4 @@
-// Gate 0, check 6 (plans/2026-11-20 hubnx Design.md › The engine): does a `.fig` survive OpenPencil's
+// Gate 0, check 6: does a `.fig` survive OpenPencil's
 // read → write → read? For each file: render page 1, write it back as `.fig`, render that, and compare
 // the two renders pixel by pixel. Also times SVG and PDF export and keeps them for a look by eye.
 // The files are outside test files kept in local/ (never committed: their licences are unknown).

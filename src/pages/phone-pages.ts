@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { NewTabNote } from '@hubnx/web-parts/external-links'
 
 const privacy = readFileSync(new URL('../../phone/privacy.html', import.meta.url), 'utf8').trim()
-const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+export const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
 
 const changes: Record<string, [string, string][]> = {
   '/index.html': [

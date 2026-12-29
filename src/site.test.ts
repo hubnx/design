@@ -56,6 +56,11 @@ test('the privacy page says what a report carries, and where its address in the 
     'keeps each report for 90 days', '<h2 id="delete-a-report">Delete a report</h2>', 'Write to <a href="mailto:design@hubnx.com"']) expect(html).toContain(words)
 })
 
+test('the privacy page speaks of the app for phones too, since both stores send people here', () => {
+  const html = pages.privacy!.replace(/\s+/g, ' ')
+  for (const words of ['<h2>The app for phones and tablets</h2>', 'It asks no server for anything, ours included.', 'If you test the app through Apple’s TestFlight']) expect(html).toContain(words)
+})
+
 test('start Tab order runs from home through the jobs and blank size to the footer', () => {
   const order: string[] = []
   compileTemplate({
@@ -106,7 +111,7 @@ test('About asks what is missing and shows the complete shared list once, exclud
   expect(html).toContain(`<p>We want hubnx Design to be the best free design app. What's missing? <a href="/feedback/">Tell us</a>.</p>`)
   expect(html).toMatch(/Canva.*Figma/)
   expect(html).toContain('<h2>More from Hub Nexus</h2>')
-  expect(html).toContain('the next-generation productivity suite, free, with AI built in. Design is next.')
+  expect(html).toContain('the next-generation productivity suite, free, with AI built in. hubnx Design is its design app.')
   const siblings = otherApps('design')
   for (const page of [html, pages.start!.slice(pages.start!.indexOf('<main'))]) {
     const links = [...page.matchAll(/href="(https:[^"]+)" target="_blank" rel="noopener">/g)].map(match => match[1])

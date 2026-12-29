@@ -51,7 +51,7 @@ test('the command lists the themes on stdout and each missing font once on stder
   expect(result.status).toBe(0)
   expect(result.stdout.trim().split('\n').sort()).toEqual(readdirSync(out).sort())
   const [warning, ...paths] = result.stderr.trim().split('\n')
-  expect(warning).toBe('Not ready for Write: 9 font files (woff2) are missing from every theme; see part 32-write-slide-themes-2.')
+  expect(warning).toBe('Not ready for Write: 9 font files (woff2) are missing from every theme:')
   expect(paths).toHaveLength(9)
   expect(new Set(paths).size).toBe(9)
   for (const path of paths) expect(path).toMatch(/^fonts\/\w+\.woff2$/)

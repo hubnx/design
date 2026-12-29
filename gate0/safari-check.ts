@@ -1,7 +1,7 @@
 // Gate 0 in Safari's engine: Playwright's WebKit build, headless, never taking the screen. It measures the first
 // load, whether the page is cross-origin isolated (Photo's picture models need it), any call off our site, and on
 // an iPhone-sized screen a tap and typing. Playwright drives WebKit with one finger only, so drag and pinch stay
-// with the Chromium check; a real iPhone's keyboard is left to users (docs/gate0.md › Typing on a phone).
+// with the Chromium check; a real iPhone's keyboard is left to users.
 // Run: pnpm exec node gate0/safari-check.ts <origin> <output folder>
 import { webkit, devices, type Page } from 'playwright-core'
 import { writeFileSync, mkdirSync } from 'node:fs'
