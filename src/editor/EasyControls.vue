@@ -10,6 +10,7 @@ import ElementsPanel from './ElementsPanel.vue'
 import FontPairingsSection from './FontPairingsSection.vue'
 import SelectionActions from './SelectionActions.vue'
 import LayersButton from './LayersButton.vue'
+import ZoomControl from './ZoomControl.vue'
 import { focusCanvas } from './focus.ts'
 import type { ViewController } from './view.ts'
 import FontFileButton from './FontFileButton.vue'
@@ -267,7 +268,7 @@ function runBarAction(request: BarAction) {
     <template v-else>
       <PageColour />
       <span v-if="pageSize" class="selection-dimensions">{{ pageSize.width }} × {{ pageSize.height }} px</span>
-      <span v-else class="selection-hint">Empty page</span>
+      <span v-else-if="canvasReady" class="selection-hint">Empty page</span>
     </template>
     <span v-if="selectedLocked" class="selection-hint">Locked</span>
     <EasySettings v-if="settings" :key="`${design} ${selectedNode?.id}`" mode="Selection" :settings="settings" :canvas-ready="canvasReady" />
@@ -285,5 +286,6 @@ function runBarAction(request: BarAction) {
       <span>{{ barError.message }}</span>
       <button type="button" class="button-quiet" :disabled="!canvasReady" @click="runBarAction(barError.request)">Retry</button>
     </div>
+    <ZoomControl v-if="view.band === 'phone'" docked />
   </div>
 </template>

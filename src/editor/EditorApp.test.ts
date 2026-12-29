@@ -1028,6 +1028,34 @@ test('Easy reports the tablet layout to CSS when typing shortens 1024 × 768 to 
   expect(band()).toBe('phone')
 })
 
+test('a phone has the zoom buttons at the end of the settings, off the design', async () => {
+  const { root, editor } = await mountWithText()
+  const zoomIn = () => {
+    const bar = findAll(root, node => node.class === 'easy-selection-bar')[0]!
+    return findAll(bar, node => node['aria-label'] === 'Zoom in')
+  }
+  expect(zoomIn()).toHaveLength(0)
+  Object.assign(window, { innerWidth: 390, innerHeight: 664 })
+  window.dispatchEvent(new Event('resize'))
+  await nextTick()
+  expect(zoomIn()).toHaveLength(1)
+  const { zoom } = editor.state
+  click(zoomIn()[0]!)
+  expect(editor.state.zoom).toBeGreaterThan(zoom)
+  const styles = readFileSync(new URL('./ZoomControl.vue', import.meta.url), 'utf8')
+  expect(styles).toContain('.editor-main[data-band="phone"] .canvas-stage > .zoom-control { display: none; }')
+})
+
+test('nobody reads "Empty page" while their design is still opening', async () => {
+  resetFixture()
+  const { app, ready, root } = mount('?template=flyer/bake-sale-flyer')
+  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const empty = () => findAll(root, node => node.class === 'selection-hint' && textContent(node) === 'Empty page')
+  expect(empty()).toHaveLength(0)
+  ready()
+  await vi.waitFor(() => expect(empty()).toHaveLength(1), { timeout: 10_000 })
+})
+
 test('on a phone, Text and Layers replace each other in the left panel', async () => {
   const { root, button } = await mountWithText()
   Object.assign(window, { innerWidth: 320, innerHeight: 640 })
