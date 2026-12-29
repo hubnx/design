@@ -68,6 +68,8 @@ function zoom(action: () => void) {
 .canvas-stage { position: relative; }
 /* Keep the canvas keyboard hint clear of the buttons while the canvas has focus. */
 .zoom-control ~ .canvas-keys { top: var(--space-3); bottom: auto; }
-/* A phone's canvas is small, so the zoom control over it hid a corner of the design. It stands in the settings under it there. */
+/* A phone's canvas is small, so the zoom control over it hid a corner of the design. It stands in the settings under it there,
+  and on the canvas only while Appearance has their place. */
 .editor-main[data-band="phone"] .canvas-stage > .zoom-control { display: none; }
+#editor-appearance:not([hidden]) ~ .editor-main .canvas-stage > .zoom-control { display: flex; }
 </style>
