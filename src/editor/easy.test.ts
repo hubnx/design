@@ -60,16 +60,17 @@ test('the canvas keyboard hint uses the top edge when Safe zones occupies the bo
   expect(css).toContain('.safe-zones ~ .canvas-keys { top: var(--space-3); bottom: auto; }')
 })
 
-test('the words on saving keep one width from 900 px and on a sideways phone, so they never push a button to a new line', () => {
-  const widths: Record<string, string[]> = {}
-  sheet.walkRules(/\.save-status$/, rule => {
-    const values = new Map<string, string>()
-    rule.walkDecls(({ prop, value }) => { values.set(prop, value) })
-    if (values.has('width')) widths[rule.selector] = [...widths[rule.selector] ?? [], values.get('width')!]
-    if (/\b(1 auto|0 auto)\b/.test(values.get('flex') ?? '')) throw Error(`${rule.selector} takes the width of its words`)
+test('the words on saving never decide how wide their place is, so they can’t push a button to a new line', () => {
+  const places: Record<string, string>[] = []
+  sheet.walkRules('.save-status', rule => {
+    const values: Record<string, string> = {}
+    rule.walkDecls(({ prop, value }) => { values[prop] = value })
+    places.push(values)
   })
-  expect(widths['.file-controls > .save-status']).toEqual(['var(--width-save-mark)', 'var(--width-save-words)'])
-  expect(widths['.save-status']).toEqual(['calc(var(--width-save-mark) - var(--space-2))'])
+  expect(places[0]).toMatchObject({ 'container-type': 'inline-size', flex: 'none', width: 'var(--width-save-mark)' })
+  expect(places.map(({ flex }) => flex).filter(Boolean)).toEqual(['none', '1 1 0', 'none'])
+  expect(places.map(({ width }) => width).filter(Boolean))
+    .toEqual(['var(--width-save-mark)', 'var(--width-save-words)', 'calc(var(--width-save-mark) - var(--space-2))'])
 })
 
 test('on a phone the way home stays, and the file has a line of its own that no message can make taller', () => {

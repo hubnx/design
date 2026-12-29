@@ -84,7 +84,7 @@ onUnmounted(() => {
     <input class="title-field" data-private type="text" aria-label="Design title" :disabled="disabled" :value="storage.state.title"
       @input="storage.setTitle(($event.target as HTMLInputElement).value)" @blur="storage.commitTitle()"
       @keydown.enter="($event.target as HTMLInputElement).blur()">
-    <span v-if="storage.state.phase === 'loading'" class="save-status" role="status">Opening…</span>
+    <span v-if="storage.state.phase === 'loading'" class="save-status" role="status"><span>Opening…</span></span>
     <span v-else class="save-status" :class="{ saved: storage.state.status === 'saved' }" :title="saveWords.join('') || undefined">
       <svg v-if="storage.state.status === 'saved'" class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
       <span>{{ saveWords[0] }}<span class="where">{{ saveWords[1] }}</span></span>
