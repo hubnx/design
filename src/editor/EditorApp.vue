@@ -190,6 +190,8 @@ const canUndo = computed(() => !!pendingStep.value || history.value.canUndo)
 const canRedo = computed(() => !pendingStep.value && history.value.canRedo)
 const undoStep = computed(() => pendingStep.value ?? history.value.undo)
 
+/** Set while the canvas can't draw, though the design is safe: brings a new one. */
+const tryCanvasAgain = ref<(() => void) | null>(null)
 const missedPage = ref('')
 async function showPage(id: string) {
   missedPage.value = ''
@@ -391,6 +393,11 @@ async function openTemplate(id: string) {
     <button v-if="activeFailure.retry" type="button" class="button-secondary" @click="activeFailure.retry()">Retry</button>
     <a v-if="activeFailure.choose" class="button-secondary" href="/">Choose a template</a>
   </div>
+  <div v-if="tryCanvasAgain" class="shell-alert" role="alert">
+    <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
+    <span>The canvas can’t draw right now. Your design is safe.</span>
+    <button type="button" class="button-secondary" @click="tryCanvasAgain()">Try again</button>
+  </div>
   <div v-if="missedPage" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
     <span>Couldn’t show that page.</span>
@@ -417,7 +424,7 @@ async function openTemplate(id: string) {
     <div id="canvas">
       <EditorCanvas :dialog-open="dialogOpen || appearanceFocused" :editable="editable" :view="view.effective" :layout="layout"
         :commit-hidden-drafts="storage.commitHiddenDrafts"
-        :pending-undo="!!pendingStep" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
+        :pending-undo="!!pendingStep" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" @blank="tryCanvasAgain = $event" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>

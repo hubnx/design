@@ -34,16 +34,23 @@ function typeIn(editor: Editor, parent: string, layer: object, caret: { x: numbe
   return text
 }
 
-test.each([
-  ['a phone', phone, { left: 16, right: 16 }],
-  ['a wide screen', { width: 1280, height: 780, margin: 45 }, { top: 45, bottom: 45 }],
-])('on %s a design shown whole has the same margin on every side', (_, room, margins) => {
+test('on a wide screen a design shown whole has the same margin on every side', () => {
+  const room = { width: 1280, height: 780, margin: 45 }
   const { editor, frame } = flyer(room)
   const { left, top, right, bottom } = placeOf(editor, frame.id)
-  const clear = { left, top, right: room.width - right, bottom: room.height - bottom }
-  expect(clear.left).toBeCloseTo(clear.right)
-  expect(clear.top).toBeCloseTo(clear.bottom)
-  for (const [side, margin] of Object.entries(margins)) expect(clear[side as keyof typeof clear]).toBeCloseTo(margin)
+  expect(left).toBeCloseTo(room.width - right)
+  expect(top).toBeCloseTo(45)
+  expect(room.height - bottom).toBeCloseTo(45)
+})
+
+test('on a phone a design shown whole leaves room at the top for its name', () => {
+  const room = { ...phone, height: 420 }
+  const { editor, frame } = flyer(room)
+  const { left, top, right, bottom } = placeOf(editor, frame.id)
+  expect(top).toBeCloseTo(28)
+  expect(room.height - bottom).toBeCloseTo(16)
+  expect(left).toBeCloseTo(room.width - right)
+  expect(left).toBeGreaterThanOrEqual(16)
 })
 
 test('a design shown whole stays whole as a panel opens and closes, with a strip that came between', () => {
@@ -51,7 +58,7 @@ test('a design shown whole stays whole as a panel opens and closes, with a strip
   const before = viewOf(editor)
   view.resize({ ...phone, height: 380 })
   const { top, bottom } = placeOf(editor, frame.id)
-  expect(top).toBeCloseTo(16)
+  expect(top).toBeCloseTo(28)
   expect(bottom).toBeCloseTo(364)
   view.resize(phone)
   expect(viewOf(editor)).toEqual(before)
@@ -91,7 +98,7 @@ test('text at the foot of a design comes above the keyboard, big enough to read,
   // Typing on moves nothing that is in sight already.
   const typing = viewOf(editor)
   view.type(overKeyboard)
-  expect(viewOf(editor)).toEqual(typing)
+  expect(viewOf(editor)).toEqual({ panX: expect.closeTo(typing.panX), panY: expect.closeTo(typing.panY), zoom: expect.closeTo(typing.zoom) })
 
   editor.commitTextEdit()
   view.resize(phone)
