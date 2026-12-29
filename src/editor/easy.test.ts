@@ -25,6 +25,11 @@ test('only the retained phone layout hides the rail, unfocused dock and file con
   expect(typing['.file-controls:not(:focus-within) > :is(.title-field, button)']).toMatchObject({ display: 'none' })
 })
 
+test('the accessibility check leaves with the file line it stands in on narrow phones', () => {
+  expect(css).toContain('.toolbar-actions > .audit { order: 5; }')
+  expect(typing['.audit:not(:focus)']).toMatchObject({ display: 'none' })
+})
+
 test('with 260 px above the keyboard the header scrolls away so the field gets the whole panel', () => {
   expect(typing['.easy-panel:focus-within']).toMatchObject({ 'overflow-y': 'auto' })
   expect(typing['.easy-panel:focus-within > .panel-body']).toMatchObject({ flex: 'none', overflow: 'visible' })
@@ -53,6 +58,18 @@ test('canvas controls stack inside the stage so Safe zones cannot cover Find and
 
 test('the canvas keyboard hint uses the top edge when Safe zones occupies the bottom', () => {
   expect(css).toContain('.safe-zones ~ .canvas-keys { top: var(--space-3); bottom: auto; }')
+})
+
+test('the words on saving keep one width from 900 px and on a sideways phone, so they never push a button to a new line', () => {
+  const widths: Record<string, string[]> = {}
+  sheet.walkRules(/\.save-status$/, rule => {
+    const values = new Map<string, string>()
+    rule.walkDecls(({ prop, value }) => { values.set(prop, value) })
+    if (values.has('width')) widths[rule.selector] = [...widths[rule.selector] ?? [], values.get('width')!]
+    if (/\b(1 auto|0 auto)\b/.test(values.get('flex') ?? '')) throw Error(`${rule.selector} takes the width of its words`)
+  })
+  expect(widths['.file-controls > .save-status']).toEqual(['var(--width-save-mark)', 'var(--width-save-words)'])
+  expect(widths['.save-status']).toEqual(['calc(var(--width-save-mark) - var(--space-2))'])
 })
 
 test('on a phone the way home stays, and the file has a line of its own that no message can make taller', () => {
