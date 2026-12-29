@@ -19,6 +19,12 @@ const ALLOWED: Readonly<Record<string, readonly RegExp[]>> = {
   // Build-time website SEO descriptions outside the editor.
   'src/pages/job-content.ts': [/templates you can edit in your browser/],
   'src/pages/start-content.ts': [/Make posts, thumbnails, flyers, posters, banners, invitations, logos and slides in your browser\./],
+  // Build-time website-to-phone HTML replacements that strip browser wording for the phone build.
+  'src/pages/phone-pages.ts': [
+    /^A free design app in your browser\. No account, and no watermark on any download\.$/,
+    /^Your designs stay in this browser\. It can clear them \(Safari after 7 days without a visit\), so keep a copy with Save as file\.$/,
+    /^you can try Design in your browser without creating an account\.$/,
+  ],
   // Internal storage errors caught and replaced before display.
   'src/pending-file.ts': [/^Browser storage isn’t available\.$/, /^Couldn’t open browser storage\.$/],
   'src/storage/browser-store.ts': [

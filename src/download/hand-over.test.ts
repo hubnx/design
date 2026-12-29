@@ -228,35 +228,30 @@ test.each([
   expect(dispatchEvent).toHaveBeenCalledOnce()
 })
 
-test('DownloadDialog Share on Android hands over one File with the right name and type, handles cancel and errors', async () => {
+test('DownloadDialog Share on Android hands over one File with the right name and type, and handles errors', async () => {
   phoneState.phone = 'android'
   const payload = new Uint8Array([7, 8, 9])
   const { dispatchEvent, storage } = setupDialogFixture(payload, 'jpg')
   const { dialog, closed, footerButtons, root } = mountDialog()
   const shareButton = footerButtons()[1]!
 
-  // Closed sheet: stays open, announces nothing, no prefs saved.
-  phoneState.share.mockResolvedValueOnce(false)
-  await (shareButton.onClick as () => Promise<void>)()
-  expect(dialog.open).toBe(true)
-  expect(closed).not.toHaveBeenCalled()
-  expect(storage.size).toBe(0)
-  expect(dispatchEvent).not.toHaveBeenCalled()
-
-  // Failure: shows error in dialog and stays open.
+  // Failure: shows error in dialog, stays open, saves no prefs and fires no event.
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   phoneState.share.mockRejectedValueOnce(new Error('no target'))
   await (shareButton.onClick as () => Promise<void>)()
   await nextTick()
   expect(dialog.open).toBe(true)
+  expect(closed).not.toHaveBeenCalled()
+  expect(storage.size).toBe(0)
+  expect(dispatchEvent).not.toHaveBeenCalled()
   expect(textOf(root)).toContain('Couldn’t share the file. Try again.')
   expect(log).toHaveBeenCalledWith('design.share.failed', expect.any(Error))
 
-  // Success: hands over one File with matching name, type and bytes.
+  // Success: the Android bridge resolves true when the chooser opens and hands over one File with matching name, type and bytes.
   phoneState.share.mockResolvedValueOnce(true)
   await (shareButton.onClick as () => Promise<void>)()
-  expect(phoneState.share).toHaveBeenCalledTimes(3)
-  const { files } = phoneState.share.mock.calls[2]![0]!
+  expect(phoneState.share).toHaveBeenCalledTimes(2)
+  const { files } = phoneState.share.mock.calls[1]![0]!
   expect(files).toHaveLength(1)
   expect(files![0]!.name).toBe('Flyer.jpg')
   expect(files![0]!.type).toBe('image/jpeg')
@@ -265,6 +260,66 @@ test('DownloadDialog Share on Android hands over one File with the right name an
   expect((dispatchEvent.mock.calls[0]![0] as CustomEvent).detail).toEqual({ format: 'jpg' })
   expect(dialog.open).toBe(false)
   expect(closed).toHaveBeenCalledExactlyOnceWith('')
+})
+
+test('DownloadDialog on Android announces Downloads when a saved export has warnings', async () => {
+  phoneState.phone = 'android'
+  phoneState.save.mockResolvedValueOnce(true)
+  setupDialogFixture(new Uint8Array([1, 2, 3]), 'jpg')
+  vi.mocked(engine.exportDesign).mockResolvedValueOnce({
+    data: new Uint8Array([1, 2, 3]),
+    mimeType: 'image/jpeg',
+    extension: 'jpg',
+    warnings: ['Quality was lowered to fit the size limit.'],
+  })
+  const { dialog, closed, root, submit } = mountDialog()
+
+  await submit()
+  await nextTick()
+  expect(dialog.open).toBe(true)
+  expect(closed).not.toHaveBeenCalled()
+  expect(textOf(root)).toContain('Saved to Downloads with changes')
+  expect(textOf(root)).toContain('Quality was lowered to fit the size limit.')
+})
+
+test('Android Back cannot close DownloadDialog during a slow native handover, so confirmation is not lost', async () => {
+  phoneState.phone = 'android'
+  const doc = new EventTarget()
+  vi.stubGlobal('document', doc)
+  setupDialogFixture()
+  const exported = Promise.withResolvers<Awaited<ReturnType<typeof engine.exportDesign>>>()
+  vi.mocked(engine.exportDesign).mockReturnValueOnce(exported.promise)
+  const saveOpened = Promise.withResolvers<void>()
+  const nativeSave = Promise.withResolvers<boolean>()
+  phoneState.save.mockImplementationOnce(() => {
+    saveOpened.resolve()
+    return nativeSave.promise
+  })
+
+  const { dialog, closed, submit } = mountDialog()
+  // Mirrors Android PageActivity CLOSE_TOPMOST: dispatch phone-back, and close the open dialog if not prevented.
+  const androidBack = () => {
+    const event = new Event('phone-back', { cancelable: true })
+    if (doc.dispatchEvent(event) && dialog.open) dialog.close()
+    return event.defaultPrevented
+  }
+
+  const running = submit()
+  await nextTick()
+  exported.resolve({ data: new Uint8Array([1, 2]), mimeType: 'image/png', extension: 'png', warnings: [] })
+  await saveOpened.promise
+  await nextTick()
+
+  // During native handover, phone-back is prevented so the shell cannot call dialog.close() directly.
+  expect(androidBack()).toBe(true)
+  expect(dialog.open).toBe(true)
+  expect(closed).not.toHaveBeenCalled()
+
+  // When the slow save finishes, DownloadDialog delivers the Android destination announcement.
+  nativeSave.resolve(true)
+  await running
+  expect(dialog.open).toBe(false)
+  expect(closed).toHaveBeenCalledExactlyOnceWith('Saved to Downloads.')
 })
 
 test.each([

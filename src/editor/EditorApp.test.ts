@@ -1963,17 +1963,18 @@ test('canvas shortcuts stay off throughout the accessibility dialog', async () =
   expect(active()).toBe(true)
 })
 
-test('phone-back closes an open panel on a phone layout, leaves open dialogs to the shell, and saves before going back', async () => {
+test('phone-back closes an open panel on a phone layout, leaves open dialogs to the shell, skips saving an untouched design, and waits to save an edit before leaving', async () => {
   resetFixture()
-  const { idb } = createStubIndexedDB()
-  vi.stubGlobal('indexedDB', idb)
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
   const doc = Object.assign(new EventTarget(), { querySelectorAll: () => [] })
   vi.stubGlobal('document', doc)
   let url = '/editor/?job=flyer'
+  const assign = vi.fn()
   const history = { replaceState: (_: unknown, __: string, next: string) => { url = next } }
   vi.stubGlobal('window', Object.assign(new EventTarget(), {
     innerWidth: 390, innerHeight: 844,
-    location: { search: '?job=flyer', pathname: '/editor/' }, history,
+    location: { search: '?job=flyer', pathname: '/editor/', assign }, history,
   }))
   const { app, ready, root } = mountComponent(EditorApp)
   onTestFinished(() => {
@@ -2009,15 +2010,47 @@ test('phone-back closes an open panel on a phone layout, leaves open dialogs to 
   expect(closePanelEvent.defaultPrevented).toBe(true)
   expect(findAll(root, node => node.id === 'easy-text-panel')).toHaveLength(0)
 
-  // With no panel open, phone-back starts storage.saveNow() and lets the shell go back.
+  // On an untouched design (idle), phone-back lets the shell go back without saving a blank document.
+  serializeDocument.mockClear()
+  const untouchedLeave = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(untouchedLeave)
+  expect(untouchedLeave.defaultPrevented).toBe(false)
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(serializeDocument).not.toHaveBeenCalled()
+  expect(await createBrowserStore(stub.idb).list()).toEqual([])
+  expect(assign).not.toHaveBeenCalled()
+
+  // After an edit, phone-back prevents immediate navigation, waits for serialization and IDB write, then leaves.
   editor.state.sceneVersion++
   await nextTick()
-  serializeDocument.mockClear()
-  const leaveEvent = new Event('phone-back', { cancelable: true })
-  doc.dispatchEvent(leaveEvent)
-  expect(leaveEvent.defaultPrevented).toBe(false)
-  await vi.waitFor(() => expect(serializeDocument).toHaveBeenCalledOnce(), { timeout: 10_000 })
-  await vi.waitFor(() => expect(url).toMatch(/\?doc=/), { timeout: 10_000 })
+  const slowSerialize = Promise.withResolvers<Uint8Array>()
+  serializeDocument.mockImplementationOnce(() => slowSerialize.promise)
+  const editedLeave = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(editedLeave)
+  expect(editedLeave.defaultPrevented).toBe(true)
+  expect(assign).not.toHaveBeenCalled()
+
+  slowSerialize.resolve(new Uint8Array([1, 2, 3]))
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 10_000 })
+  expect(url).toMatch(/\?doc=/)
+  expect(await createBrowserStore(stub.idb).list()).toHaveLength(1)
+
+  // When saving fails on phone-back, the person stays with a warning, and a second Back press lets the shell leave.
+  assign.mockClear()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  editor.state.sceneVersion++
+  await nextTick()
+  stub.failNextWrite = new Error('Full')
+  const failedLeave = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(failedLeave)
+  expect(failedLeave.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(textContent(root)).toContain('Press Back again to leave without it.'), { timeout: 10_000 })
+  expect(assign).not.toHaveBeenCalled()
+
+  const confirmLeave = new Event('phone-back', { cancelable: true })
+  doc.dispatchEvent(confirmLeave)
+  expect(confirmLeave.defaultPrevented).toBe(false)
 })
 
 test('Android Download and ClearingNotice Save as file show a visible “Saved to Downloads.” confirmation and announce it', async () => {

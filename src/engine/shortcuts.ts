@@ -1,4 +1,5 @@
 import { editorCommandMetadata, formatShortcutKeys, isShortcut, type EditorCommandId } from '@open-pencil/vue/editor/commands'
+import { here } from '../place.ts'
 
 export type ShortcutRow = { label: string; keys: string[][] }
 export type ShortcutGroup = { title: string; rows: ShortcutRow[] }
@@ -59,7 +60,7 @@ export function shortcutGroups(platform?: Platform): ShortcutGroup[] {
       { label: 'Move it by 10 px', keys: [[shift!, arrow]] },
     ] },
     { title: 'File', rows: [
-      { label: 'Save in this browser', keys: [formatShortcutKeys(save, platform)] },
+      { label: `Save ${here}`, keys: [formatShortcutKeys(save, platform)] },
       { label: 'Download', keys: [formatShortcutKeys(download, platform)] },
     ] },
   ]

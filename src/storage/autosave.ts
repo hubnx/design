@@ -418,14 +418,19 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
         const bytes = disposed ? null : await serializeDocument(item, true)
-        return bytes && !disposed ? { bytes, fonts: figFontNotice(item.graph) } : null
+        if (!bytes || disposed) return null
+        const fonts = figFontNotice(item.graph)
+        if (handle) {
+          const writable = await handle.createWritable()
+          try { await writable.write(bytes); await writable.close() }
+          catch (error) { await writable.abort?.().catch(() => {}); throw error }
+          return { bytes: null, fonts }
+        }
+        return { bytes, fonts }
       })
       if (!snapshot || disposed) return false
-      if (handle) {
-        const writable = await handle.createWritable()
-        try { await writable.write(snapshot.bytes); await writable.close() }
-        catch (error) { await writable.abort?.().catch(() => {}); throw error }
-      } else if (await handOver(snapshot.bytes, 'application/octet-stream', suggestedName) === null) {
+      // Native save sheets hide the page and trigger visibility-change flushes, so handOver runs outside the autosave queue.
+      if (snapshot.bytes && await handOver(snapshot.bytes, 'application/octet-stream', suggestedName) === null) {
         return false
       }
       forgetExports(({ graph }, id) => graph === item.graph && id <= known)

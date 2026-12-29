@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { phone } from '@hubnx/phone'
-import { computed, nextTick, onMounted, reactive, ref, toRefs, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRefs, useTemplateRef, watch } from 'vue'
 import { supportsTransparentBackground } from '../engine/export.ts'
 import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor, waitForFonts } from '../engine/index.ts'
 import { copyExport } from './copy-export.ts'
@@ -80,6 +80,16 @@ function dismiss() {
   dialog.value?.close()
   task.value = null
 }
+
+function onPhoneBack(event: Event) {
+  // The Android shell closes open dialogs directly unless phone-back is prevented.
+  if (handingOver.value) event.preventDefault()
+}
+
+const phoneBackDoc = globalThis.document
+const listenPhoneBack = typeof phoneBackDoc?.addEventListener === 'function'
+if (listenPhoneBack) phoneBackDoc.addEventListener('phone-back', onPhoneBack)
+onUnmounted(() => { if (listenPhoneBack) phoneBackDoc.removeEventListener('phone-back', onPhoneBack) })
 
 async function run(action: 'download' | 'share' | 'copy') {
   if (disabled.value || !dialog.value?.open) return
@@ -190,7 +200,7 @@ async function run(action: 'download' | 'share' | 'copy') {
             </svg>
             {{ error }}
           </div>
-          <template v-if="warnings.length">{{ copied || error ? 'Export warnings' : lastAction === 'share' ? 'Shared with changes' : platform ? 'Saved with changes' : 'Downloaded with changes' }}
+          <template v-if="warnings.length">{{ copied || error ? 'Export warnings' : lastAction === 'share' ? 'Shared with changes' : platform === 'android' ? 'Saved to Downloads with changes' : platform ? 'Saved with changes' : 'Downloaded with changes' }}
             <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
           </template>
         </div>

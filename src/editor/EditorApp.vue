@@ -123,20 +123,30 @@ async function closeDownload(result: string) {
 // The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
 watch(editable, ready => { if (!ready) downloadOpen.value = fontsOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void; choose?: boolean } | null>(null)
-const stayed = ref(false)
-watch(() => storage.state.status, status => { if (status === 'saved') stayed.value = false })
-/** The logo right after an edit saves first: an iPhone never asks before it leaves. What can't be saved keeps the person
- * here and says so; pressed again, the link is only a link. */
-async function goToStart(event: MouseEvent) {
+const stayed = ref<'' | 'logo' | 'back'>('')
+let leaving = false
+let unmounted = false
+watch(() => storage.state.status, status => { if (status === 'saved') stayed.value = '' })
+/** The logo and Android Back save first: neither asks before leaving. What can't be saved keeps the person
+ * here and says so; pressed again, the control leaves as usual. */
+async function goToStart(event: Event, via: 'logo' | 'back' = 'logo') {
   const is = (...statuses: string[]) => statuses.includes(storage.state.status)
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || stayed.value || is('idle', 'saved')) return
+  const keys = event as Partial<MouseEvent>
+  if (keys.metaKey || keys.ctrlKey || keys.shiftKey || keys.altKey || stayed.value || is('idle', 'saved')) return
   event.preventDefault()
-  // An edit made during one save is in the next. A path that can't be finished stays unsaved after each.
-  let saves = 0
-  do await storage.saveNow()
-  while (is('unsaved', 'saving') && ++saves < 3)
-  if (is('saved')) window.location.assign('/')
-  else stayed.value = true
+  if (leaving) return
+  leaving = true
+  try {
+    // An edit made during one save is in the next. A path that can't be finished stays unsaved after each.
+    let saves = 0
+    do await storage.saveNow()
+    while (is('unsaved', 'saving') && ++saves < 3)
+    if (unmounted) return
+    if (is('saved')) window.location.assign('/')
+    else stayed.value = via
+  } finally {
+    leaving = false
+  }
 }
 // A file opened after a failed start leaves that failure behind.
 const activeFailure = computed<typeof failure.value>(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
@@ -191,12 +201,12 @@ function hasOpenOverlay() {
 }
 
 function onPhoneBack(event: Event) {
-  if (hasOpenOverlay()) return
+  if (event.defaultPrevented || hasOpenOverlay()) return
   if (view.band === 'phone' && easyControls.value?.closeOpenPanel()) {
     event.preventDefault()
     return
   }
-  void storage.saveNow()
+  void goToStart(event, 'back')
 }
 
 const phoneBackDoc = globalThis.document
@@ -216,7 +226,7 @@ const stops = [
   editor.onEditorEvent('edit:discarded', syncHistory),
   editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; savedNotice.value = ''; onHistoryEvent() }),
 ]
-onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
+onUnmounted(() => { unmounted = true; view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
 
 const undoHint = computed(() => (canUndo.value ? (undoStep.value ? `Undo ${undoStep.value}` : 'Undo') : 'Nothing to undo'))
 const redoHint = computed(() => (canRedo.value ? (history.value.redo ? `Redo ${history.value.redo}` : 'Redo') : 'Nothing to redo'))
@@ -384,7 +394,7 @@ async function openTemplate(id: string) {
   </div>
   <div v-if="stayed" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-    <span>Your last change isn’t saved, so you’re still here. Press the logo again to leave without it.</span>
+    <span>Your last change isn’t saved, so you’re still here. Press {{ stayed === 'back' ? 'Back' : 'the logo' }} again to leave without it.</span>
   </div>
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />

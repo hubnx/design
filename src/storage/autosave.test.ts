@@ -1542,3 +1542,74 @@ test('preview errors and a held preview leave the editable save and file recover
   held.resolve()
   controller.dispose()
 })
+
+test('browser Save as file keeps writes to a handle in the queue so an older slow write cannot overwrite a newer save', async () => {
+  stubBrowserWindow()
+  const editor = makeEditor()
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const controller = createAutosaveController(editor, { store, initialTitle: 'Poster' })
+  controller.markReady({ title: 'Poster' })
+
+  const pageId = editor.state.currentPageId
+  const imageHash = 'a'.repeat(40)
+  const picture = editor.graph.createNode('RECTANGLE', pageId, {
+    name: 'Hero photo',
+    fills: [{ type: 'IMAGE', color: { r: 0, g: 0, b: 0, a: 1 }, visible: true, opacity: 1, imageHash, imageScaleMode: 'FILL' }],
+  })
+  editor.graph.images.set(imageHash, new Uint8Array(readFileSync('public/apple-touch-icon.png')))
+  editor.state.sceneVersion++
+
+  let onDisk: Uint8Array | null = null
+  const firstWriteStarted = deferred()
+  const finishFirstWrite = deferred()
+  let writes = 0
+  const handle = {
+    createWritable: vi.fn(async () => {
+      const turn = ++writes
+      let buffered: Uint8Array | null = null
+      return {
+        async write(bytes: Uint8Array) {
+          buffered = bytes
+          if (turn === 1) {
+            firstWriteStarted.resolve()
+            await finishFirstWrite.promise
+          }
+        },
+        async close() {
+          onDisk = buffered
+        },
+      }
+    }),
+  }
+  window.showSaveFilePicker = async () => handle
+
+  const firstSave = controller.saveAsFile()
+  await Promise.race([
+    firstWriteStarted.promise,
+    firstSave.then(() => { throw new Error('First save ended before writing to handle') }),
+  ])
+
+  // Remove the large picture and save again to the same file while the slow first write is still open.
+  editor.graph.deleteNode(picture.id)
+  editor.graph.images.delete(imageHash)
+  editor.graph.createNode('TEXT', pageId, { name: 'After', text: 'Smaller version' })
+  editor.state.sceneVersion++
+
+  const secondSave = controller.saveAsFile()
+  // Give an unqueued second save enough time to serialize and write while the first write is still open.
+  await Promise.race([secondSave, new Promise(resolve => setTimeout(resolve, 500))])
+  const firstBlockedSecond = handle.createWritable.mock.calls.length === 1
+  finishFirstWrite.resolve()
+  expect(await Promise.all([firstSave, secondSave])).toEqual([true, true])
+  expect(firstBlockedSecond).toBe(true)
+  expect(handle.createWritable).toHaveBeenCalledTimes(2)
+  expect(onDisk).not.toBeNull()
+
+  const reopened = makeEditor()
+  await engine.openFigBytes(reopened, onDisk!)
+  const names = [...reopened.graph.nodes.values()].map(node => node.name)
+  expect(names).not.toContain('Hero photo')
+  expect(names).toContain('After')
+  expect(reopened.graph.images.has(imageHash)).toBe(false)
+  controller.dispose()
+})

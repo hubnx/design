@@ -1,4 +1,5 @@
 import { exportDesign, ExportError, type DesignExportOptions, type Editor } from '../engine/index.ts'
+import { here } from '../place.ts'
 
 function failed(error: string, warnings: string[] = []) {
   console.error('design.copy_export.failed')
@@ -22,7 +23,7 @@ export async function copyExport(editor: Editor, options: DesignExportOptions) {
   const clipboardFailure = 'Couldn’t copy to the clipboard. Allow clipboard access and try again, or use Download.'
   try {
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-      return failed('Copying is unavailable in this browser. You can still use Download.')
+      return failed(`Copying is unavailable ${here}. You can still use Download.`)
     }
     const type = format === 'png' ? 'image/png' : 'text/plain'
     const file = exportDesign(editor, { ...options, clipboard: { selectionStillValid } })
