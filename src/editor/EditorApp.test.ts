@@ -5,6 +5,7 @@ import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { getTemplate } from '../templates/catalogue.ts'
 import { createPendingFileStore } from '../pending-file.ts'
+import { Feedback } from '../pages/feedback.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
 import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { type Editor, createDesignEditor, downloadDimensions, exportDesign, hasOpenPath, keepOpenPath, UnreadableFileError, useEditor, useEditorKeyboard, waitForFonts } from '../engine/index.ts'
@@ -17,6 +18,9 @@ import EditorApp from './EditorApp.vue'
 import { FOLDS_STORAGE_KEY, PANEL_STORAGE_KEY } from './view.ts'
 
 type HistoryListener = () => void
+
+const openFeedback = vi.hoisted(() => vi.fn())
+vi.mock('@hubnx/web-parts/feedback-dialog', () => ({ openFeedback }))
 
 // The engine checks for a browser once, when its modules load.
 vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
@@ -599,6 +603,32 @@ async function mountWithText(search = '', design = engine.createDesignEditor()) 
   return { editor, page, root, button, ignore: ignore!, key, error }
 }
 
+test('Feedback opens on the selected design and keeps the canvas from taking dialog keys and cuts', async () => {
+  const { editor, page, button } = await mountWithText()
+  const shape = editor.graph.createNode('RECTANGLE', page.id)
+  editor.select([shape.id])
+  await nextTick()
+  const version = editor.state.sceneVersion
+  const selection = new Set(editor.state.selectedIds)
+  const active = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.active as () => boolean
+  const canCut = () => !window.dispatchEvent(new Event('beforecut', { cancelable: true }))
+  let popup: EventTarget | null = null
+  vi.stubGlobal('document', { querySelector: (selector: string) => selector === '.feedback-popup[open]' ? popup : null })
+  openFeedback.mockImplementationOnce(() => { popup = new EventTarget() })
+  expect(active()).toBe(true)
+  expect(canCut()).toBe(true)
+  expect(button('Feedback')).toBeDefined()
+  await click(button('Feedback'))
+  expect(openFeedback).toHaveBeenCalledExactlyOnceWith(Feedback)
+  expect(editor.state.sceneVersion).toBe(version)
+  expect(editor.state.selectedIds).toEqual(selection)
+  expect(active()).toBe(false)
+  expect(canCut()).toBe(false)
+  popup = null
+  expect(active()).toBe(true)
+  expect(canCut()).toBe(true)
+})
+
 function appearanceControls(root: ReturnType<typeof mountComponent>['root']) {
   const header = findAll(root, node => node.tag === 'header')[0]!
   const openers = findAll(header, node => node.tag === 'button' && node['aria-label'] === 'Appearance')
@@ -718,7 +748,7 @@ test.each([[1440, 900, 'wide'], [320, 640, 'phone']] as const)(
 async function phoneHeadline(innerWidth: number, innerHeight: number) {
   const browser = appearanceBrowser()
   const input = new EventTarget()
-  Object.assign(document, { querySelector: () => input })
+  Object.assign(document, { querySelector: (selector: string) => selector === '.feedback-popup[open]' ? null : input })
   const { editor, page, root, button } = await mountWithText()
   Object.assign(window, { innerWidth, innerHeight })
   window.dispatchEvent(new Event('resize'))

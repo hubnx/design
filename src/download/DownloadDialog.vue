@@ -115,7 +115,7 @@ async function run(action: 'download' | 'copy') {
 </script>
 
 <template>
-  <dialog ref="dialog" role="dialog" aria-modal="true" aria-labelledby="download-title"
+  <dialog ref="dialog" data-private role="dialog" aria-modal="true" aria-labelledby="download-title"
     @cancel.prevent="dismiss" @close="$emit('close', dialog!.returnValue)">
     <div class="heading">
       <h2 id="download-title">Download</h2>

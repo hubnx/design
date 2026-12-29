@@ -1,6 +1,6 @@
 @import '../styles/tokens.css';
 @import '../styles/phone.css';
-@import '@hubnx/web-parts/more-from-hub-nexus.css';
+@import './feedback.css';
 
 body {
   --page-gutter: var(--space-8);
@@ -51,7 +51,7 @@ header a {
   text-decoration: none;
 }
 
-header a, footer nav a, .information > a, .information p a {
+header a, footer nav a, .information > a, .information :is(p, ol) a {
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-min);
@@ -78,7 +78,7 @@ a[target='_blank']::after { content: '\00a0↗'; font-size: 0.8em; }
   outline-offset: var(--focus-ring-offset);
 }
 
-header a, footer a, .information > a, .information p a, summary, .more-from-hub-nexus li {
+header a, footer a, .information > a, .information :is(p, ol) a, summary, .more-from-hub-nexus li {
   &:hover { box-shadow: inset 0 0 0 var(--stroke-width) var(--muted); }
   &:active { box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink); }
 }

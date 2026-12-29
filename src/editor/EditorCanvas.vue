@@ -7,6 +7,7 @@ import SafeZones from './SafeZones.vue'
 import { combineAsVariants } from '../engine/designer.ts'
 import { hiddenToolKeys, isLocked, layerKeys, layersOf, skipLocked } from '../engine/easy.ts'
 import { pageBeside } from '../engine/pages.ts'
+import { feedbackOpen } from '../pages/feedback.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
 import ZoomControl from './ZoomControl.vue'
@@ -33,8 +34,10 @@ const recordNudge = (event: Event) => { if (!/^(Arrow|Shift)/.test((event as Key
 for (const press of presses) window.addEventListener(press, recordNudge, true)
 onUnmounted(() => { for (const press of presses) window.removeEventListener(press, recordNudge, true) })
 
+const dialogOpen = () => props.dialogOpen || feedbackOpen()
+
 useEditorKeyboard({
-  active: () => !props.dialogOpen && !!editor.textEditor,
+  active: () => !dialogOpen() && !!editor.textEditor,
   ignore(event) {
     const target = event.target as Element | null
     // Arrows nudge the artwork only from the canvas or the page itself; a focused control keeps them.
@@ -112,7 +115,7 @@ watch(() => [editor.state.editingTextId, editor.state.sceneVersion, editor.state
 const stops: (() => void)[] = []
 onMounted(() => {
   if (!stage.value) return
-  const enabled = () => props.editable && !props.dialogOpen
+  const enabled = () => props.editable && !dialogOpen()
   canvasView = createCanvasView(editor, room())
   if (import.meta.env.PHONE) {
     // The shell can supply the edges after mount, without resizing the window.

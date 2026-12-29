@@ -116,7 +116,7 @@ async function replace(row?: Row) {
 
 <template>
   <template v-if="rows.length">
-    <div ref="banner" class="shell-alert warning" role="alert">
+    <div ref="banner" class="shell-alert warning" role="alert" data-private>
       <span class="message">
         <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01" /></svg>
         {{ faceNames }}. Font missing. Choose a replacement.
@@ -124,7 +124,7 @@ async function replace(row?: Row) {
       <FontFileButton compact />
       <button ref="opener" class="button-secondary" aria-haspopup="dialog" @click="show">Choose replacement</button>
     </div>
-    <dialog ref="dialog" role="dialog" aria-labelledby="fonts-title" @close="closed">
+    <dialog ref="dialog" data-private role="dialog" aria-labelledby="fonts-title" @close="closed">
       <div class="heading">
         <h2 id="fonts-title">Replace missing fonts</h2>
         <button class="button-quiet" @click="dialog?.close()">Close</button>

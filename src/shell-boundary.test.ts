@@ -6,9 +6,9 @@ import config from '../vite.config.ts'
 import { JOBS } from './jobs.ts'
 
 const jobPages = JOBS.map(({ slug }) => `${slug}/index.html`)
-const plainPages = ['index.html', ...jobPages, 'about/index.html', 'privacy/index.html', 'terms/index.html', 'licenses/index.html']
+const plainPages = ['index.html', ...jobPages, 'about/index.html', 'privacy/index.html', 'terms/index.html', 'licenses/index.html', 'feedback/index.html']
 
-test('Vite builds only the start, editor, four information pages and eight job pages', () => {
+test('Vite builds only the start, editor, five information pages and eight job pages', () => {
   const input = config.build!.rolldownOptions!.input!
   const expected = [...plainPages, 'editor/index.html'].map((file) => resolve(file))
   expect(Object.values(input).sort()).toEqual(expected.sort())

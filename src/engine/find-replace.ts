@@ -26,7 +26,8 @@ type FindOptions = { pageId?: string; matchCase?: boolean; wholeWord?: boolean }
 
 export function findTextMatches(graph: SceneGraph, query: string, options: FindOptions = {}): TextMatch[] {
   if (!query) return []
-  const literal = RegExp.escape(query)
+  // RegExp.escape came to iPhones with 18.2.
+  const literal = query.replace(/[\\^$.*+?()[\]{}|]/g, String.raw`\$&`)
   const word = String.raw`[\p{L}\p{M}\p{N}_]`
   const pattern = options.wholeWord ? `(?<!${word})${literal}(?!${word})` : literal
   const search = new RegExp(pattern, options.matchCase ? 'gu' : 'giu')

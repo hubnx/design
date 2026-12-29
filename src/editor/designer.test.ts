@@ -7,7 +7,7 @@ import { createStagePair } from '../../tests/helpers/stage-pair.ts'
 import * as downloads from '../download/download.ts'
 import { useEditorKeyboard, type Editor, type SceneGraph, type SceneNode } from '../engine/index.ts'
 import * as engine from '../engine/index.ts'
-import { readFileSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VIEW_STORAGE_KEY } from './view.ts'
 import { LayerThumbnails } from '../engine/designer.ts'
@@ -31,6 +31,7 @@ const harness = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('@hubnx/web-parts/feedback-dialog', () => ({ openFeedback: vi.fn() }))
 vi.mock('../engine/index.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../engine/index.ts')>()
   const CanvasRoot = defineComponent({
@@ -288,7 +289,7 @@ test('Escape in Appearance closes it and returns focus without dismissing Find',
   expect(activeElement()).toBe(button('Find and replace'))
 })
 
-test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the canvas, never from Appearance or the title', async key => {
+test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the canvas, never from Appearance, the title or the report form', async key => {
   const { editor, page, root, win, button, click, activeElement } = mountEditor()
   const frame = editor.graph.createNode('FRAME', page.id, { width: 300, height: 240 })
   editor.addGuide(frame.id, 'x', 80)
@@ -303,7 +304,12 @@ test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the c
   await nextTick()
   const theme = findAll(root, node => node.name === 'theme')[0]!
   const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
-  for (const control of [activeElement()!, theme, title]) {
+  const form: Node = { tag: 'dialog', children: [], focus: vi.fn(), addEventListener(type: string, fn: EventListener) { if (type === 'keydown') form.onKeydown = fn } }
+  const report: Node = { tag: 'textarea', name: 'report', children: [], parent: form, focus: vi.fn() }
+  vi.stubGlobal('document', { ...globalThis.document, querySelector: (selector: string) => selector === '.feedback-popup[open]' ? form : null })
+  click(button('Feedback'))
+  expect(form.onKeydown).toBeDefined()
+  for (const control of [activeElement()!, theme, title, report]) {
     control.focus()
     const event = win.keydown(control, key)
     expect(owner.guides, String(control['aria-label'] ?? control.name ?? textContent(control))).toHaveLength(1)
@@ -1519,6 +1525,31 @@ test('two variant properties changed one right after the other are both taken, h
   await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3), { timeout: 10_000 })
   both!.resolve(true)
   await vi.waitFor(() => expect(graph.getNode(id)!.componentId).toBe(last), { timeout: 10_000 })
+})
+
+// What is marked, a report's picture leaves out: web-parts tests that in a browser. Here: the design shows nowhere else.
+test('a report’s picture leaves out the title, the words and the names of a design, in both views', async () => {
+  const { root, editor, graph, page, button, click } = mountEditor(1280, 900, { [VIEW_STORAGE_KEY]: 'easy' })
+  graph.updateNode(page.id, { name: 'Own page' })
+  const text = graph.createNode('TEXT', page.id, { name: 'Own layer', text: 'Own words', width: 200, height: 40 })
+  editor.select([text.id])
+  const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
+  ;(title.onInput as (event: object) => void)({ target: { value: 'Own title' } })
+  const isLeftOut = (node?: Node): boolean => !!node && ('data-private' in node || isLeftOut(node.parent))
+  const own = () => findAll(root, node => /^Own /.test(String(node.value ?? node.text ?? '').trim()))
+  for (const [open, shows] of [['Text', 'Own words'], ['Layers', 'Own layer'], ['Designer', 'Own page']]) {
+    click(button(open!))
+    await nextTick()
+    await nextTick()
+    expect(own().map(node => String(node.value ?? node.text).trim()), open).toEqual(expect.arrayContaining(['Own title', shows]))
+    expect(own().filter(node => !isLeftOut(node)), open).toEqual([])
+  }
+})
+
+test('a report’s picture leaves out every window over the design', () => {
+  const windows = globSync('src/{editor,download,storage}/*.vue').flatMap(file => readFileSync(file, 'utf8').match(/<dialog[^>]*>/g) ?? [])
+  expect(windows.length).toBeGreaterThan(3)
+  expect(windows.filter(each => !each.includes(' data-private '))).toEqual([])
 })
 
 function designerDocks(width = 1280, height = 900) {

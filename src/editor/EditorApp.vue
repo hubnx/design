@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { openFeedback } from '@hubnx/web-parts/feedback-dialog'
+import { Feedback } from '../pages/feedback.ts'
+import '../pages/feedback.css'
 import { endEdits, guardEdits } from '../engine/document-io.ts'
 import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../engine/index.ts'
 import { openPage, showHistoryPages } from '../engine/pages.ts'
@@ -122,6 +125,12 @@ async function goToStart(event: MouseEvent) {
   while (is('unsaved', 'saving') && ++saves < 3)
   if (is('saved')) window.location.assign('/')
   else stayed.value = true
+}
+// The report form lies outside the editor, and the engine takes a selected guide away on any Delete or Backspace that window hears.
+const keepGuide = (event: Event) => { if (/^(Delete|Backspace)$/.test((event as KeyboardEvent).code)) event.stopPropagation() }
+function writeFeedback() {
+  openFeedback(Feedback)
+  document.querySelector('.feedback-popup[open]')?.addEventListener('keydown', keepGuide)
 }
 // A file opened after a failed start leaves that failure behind.
 const activeFailure = computed<typeof failure.value>(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
@@ -313,6 +322,7 @@ async function openTemplate(id: string) {
         <AccessibilityCheck v-model:visible="auditOpen" :disabled="!editable" />
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
+        <button type="button" class="button-quiet on-site" aria-haspopup="dialog" @click="writeFeedback">Feedback</button>
       </div>
     </div>
   </header>
@@ -342,7 +352,7 @@ async function openTemplate(id: string) {
   </div>
   <div v-if="cannotAdd" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-    <span>{{ cannotAdd }}</span>
+    <span data-private>{{ cannotAdd }}</span>
     <button type="button" class="button-quiet" @click="cannotAdd = ''">Dismiss</button>
   </div>
   <div v-if="stayed" class="shell-alert" role="alert">
@@ -351,7 +361,9 @@ async function openTemplate(id: string) {
   </div>
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
-  <main class="editor-main" :data-view="view.effective" :data-band="view.band">
+  <!-- Designs are never uploaded, so a report's picture leaves out what is marked data-private: all that shows the design,
+    its words or its names. The marks elsewhere in the editor are the few places outside this one. -->
+  <main class="editor-main" data-private :data-view="view.effective" :data-band="view.band">
     <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view"
       :commit-hidden-drafts="storage.commitHiddenDrafts" @typing="showDone" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
@@ -367,7 +379,7 @@ async function openTemplate(id: string) {
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <ClearingNotice :storage="storage" />
-  <div class="visually-hidden" :aria-live="downloadOpen ? undefined : 'polite'">
+  <div class="visually-hidden" data-private :aria-live="downloadOpen ? undefined : 'polite'">
     <span :key="announcement.key">{{ announcement.message }}</span>
     <span :key="historyError?.key">{{ historyError?.message }}</span>
     <span>{{ activeFailure?.message }}</span>

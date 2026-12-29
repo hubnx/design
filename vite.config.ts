@@ -25,16 +25,22 @@ const thumbnailScript = page('./scripts/render-template-thumbnails.ts')
 const runThumbnails = (dir: string) => new Promise<void>((resolve, reject) => {
   execFile(process.execPath, [thumbnailScript], { cwd: dir }, (error) => (error ? reject(error) : resolve()))
 })
-// The fonts in public/fonts/ are served as files, outside the bundle the licenses plugin reads, so each family's
-// OFL notice is listed by hand (src/engine/font-catalogue.ts names the commit they came from).
-const fontNotices = () => {
+// Fonts are files, not code, so the licenses plugin sees none of them. Ours are in public/fonts/ (src/engine/font-catalogue.ts
+// names the commit they came from). The engine brings some too: Caveat, which is among ours, and the three below. Its Arabic
+// font has no notice beside it; the copyright line inside the font is that of its sister, at another address.
+export const fontNotices = () => {
   const folder = page('./public/fonts/')
-  return readdirSync(folder).filter((name) => !name.includes('.')).map((family) => ({
-    name: `Font: ${family}`,
-    license: 'OFL-1.1',
-    source: `https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/${family}`,
-    text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
-  }))
+  const engine = (name: string) => readFileSync(page(`./node_modules/@open-pencil/core/assets/${name}-OFL.txt`), 'utf8')
+  return [
+    ...readdirSync(folder).filter((name) => !name.includes('.')).map((family) => ({
+      name: `Font: ${family}`,
+      source: `https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/${family}`,
+      text: readFileSync(`${folder}${family}/OFL.txt`, 'utf8'),
+    })),
+    { name: 'Font: Inter', text: engine('Inter') },
+    { name: 'Font: Noto Naskh Arabic', text: engine('NotoSansSymbols').replace('notofonts/symbols', 'notofonts/arabic') },
+    { name: 'Font: OpenPencil Emoji Metrics, derived from Noto Color Emoji', text: engine('OpenPencilEmojiMetrics') },
+  ].map((font) => ({ ...font, license: 'OFL-1.1' }))
 }
 // CC0 asks for no credit. The people who took the photos get one all the same, and anyone can check where each came from.
 const photoNotice = () => {
@@ -48,6 +54,13 @@ const photoNotice = () => {
       ...photos,
     ].join('\n\n'),
   }
+}
+// The app stores' terms don't go with the GPL, so the copies there take elkjs under its other license, which asks us to say
+// where its source code is. One sentence that is right in both places.
+const elkNotice = {
+  name: 'elkjs: which license, and its source code',
+  license: 'EPL-2.0 OR GPL-3.0-or-later',
+  text: 'hubnx Design uses elkjs under GPL-3.0-or-later on its website, and under EPL-2.0 in its app for phones and tablets.\nIts source code is available under both licenses at https://github.com/kieler/elkjs',
 }
 export const noticesAtSource = () => {
   const folder = page('./licenses/at-source/')
@@ -157,6 +170,10 @@ const appearanceUrl = '/' + appearanceFile
 
 export default defineConfig({
   appType: 'mpa',
+  resolve: { alias: {
+    // The pinned package exports feedback-link, but only imports its sibling dialog internally.
+    '@hubnx/web-parts/feedback-dialog': page('./node_modules/@hubnx/web-parts/feedback-dialog.ts'),
+  } },
   // The engine's background workers are bundles of their own, under the same policy.
   worker: { plugins: () => [textToCodePlugin()] },
   plugins: [
@@ -219,14 +236,14 @@ export default defineConfig({
       siteUrl: 'https://design.hubnx.com',
       // Notices for shipped packages that carry none: licenses/at-source/README.md says where each came from.
       atSource: noticesAtSource(),
-      extras: [...fontNotices(), photoNotice()],
+      extras: [...fontNotices(), photoNotice(), elkNotice],
       decisions: {
         // Offered as EPL-2.0 OR GPL-3.0-or-later. hubnx Design is AGPL-3.0, and takes elkjs under
         // GPL-3.0-or-later, which GPL-3.0 section 13 lets combine with AGPL-3.0 code.
         // Its package.json writes the licence as "MIT License" rather than the SPDX id; the LICENSE file it ships is MIT.
         '@figma/plugin-typings': 'MIT: its package.json spells it "MIT License"; the LICENSE file it ships is the MIT text.',
         argparse: 'PSF-2.0 permits redistribution. We ship the JavaScript port unchanged and retain the PSF copyright and license on this page.',
-        elkjs: 'Taken under GPL-3.0-or-later, which combines with hubnx Design’s AGPL-3.0 (GPL-3.0 §13).',
+        elkjs: 'On the site under GPL-3.0-or-later, which combines with hubnx Design’s AGPL-3.0 (GPL-3.0 §13); in the stores under EPL-2.0 (elkNotice).',
       },
     }),
   ],
@@ -238,6 +255,7 @@ export default defineConfig({
         start: page('./index.html'),
         editor: page('./editor/index.html'),
         about: page('./about/index.html'),
+        feedback: page('./feedback/index.html'),
         privacy: page('./privacy/index.html'),
         terms: page('./terms/index.html'),
         licenses: page('./licenses/index.html'),
