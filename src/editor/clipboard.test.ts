@@ -1,6 +1,7 @@
 // Rule: layers copy, cut and paste within a design and between designs; pictures, SVG and words from elsewhere land on top of
 // the design in one Undo step; a dropped file never makes the browser leave the design; fields keep the browser's own keys.
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
+import { clipboard, type Clipboard } from '../../tests/helpers/clipboard.ts'
 import { readyToCopy } from '../engine/clipboard.ts'
 import { createDesignEditor, type SceneNode } from '../engine/index.ts'
 import { useLocalFonts } from '../engine/node-fonts.ts'
@@ -19,13 +20,6 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const picture = new File([png], 'Cover.png', { type: 'image/png' })
 const badge = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#ff0000"/></svg>'
 const flow = { layoutMode: 'VERTICAL', primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' } as const
-
-/** What the system's clipboard holds, as a browser passes it from page to page. */
-function clipboard(files: File[] = [], held: Record<string, string> = {}) {
-  return { files, types: files.length ? ['Files'] : [], held, dropEffect: 'none',
-    setData(type: string, value: string) { held[type] = value }, getData: (type: string) => held[type] ?? '' }
-}
-type Clipboard = ReturnType<typeof clipboard>
 
 function open({ writes = true } = {}) {
   const page = new EventTarget()

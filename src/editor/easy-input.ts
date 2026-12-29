@@ -9,6 +9,7 @@ type Pending = { x: number; y: number; prior: string | null; adds: boolean } & (
 
 export interface EasyInputOptions {
   editText: (id: string) => void
+  commitHiddenDrafts?: () => boolean
   /** Adds words at a point of the page: on top of the design, where the engine's Text tool would move its layers to make room. */
   addText?: (point: { x: number; y: number }) => void
   /** Enables Easy text and picture gestures. Selection locks apply in both views. */
@@ -75,6 +76,11 @@ export function installEasyInput(
   }
 
   function guardSelection(event: MouseEvent | TouchEvent) {
+    // Scale restores its press-time snapshot before applying the factor, even after an autosave.
+    if (editor.state.activeTool === 'SCALE' && options.commitHiddenDrafts?.() === false) {
+      take(event)
+      return true
+    }
     if (!canTransform(editor)) return false
     const free = unlockedSelection(editor)
     if (free.length === editor.state.selectedIds.size) return false
@@ -89,11 +95,13 @@ export function installEasyInput(
     return false
   }
 
+  // Capture runs before overlay buttons. Cancelling touchstart here would suppress their click.
+  const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button')
   const onMouseDown = (event: Event) => {
     const e = event as MouseEvent
     if (pending?.kind === 'mouse') pending = null
     // The middle button pans. Every other button can start a transform.
-    if (e.button === 1 || guardSelection(e) || pending) return
+    if (onButton(e) || e.button === 1 || guardSelection(e) || pending) return
     const adds = picksPlace()
     if (adds) take(e)
     if (e.button !== 0 || !adds && (!canInspect() || modified(e))) return
@@ -114,7 +122,7 @@ export function installEasyInput(
   const onTouchStart = (event: Event) => {
     const e = event as TouchEvent
     pending = null
-    if (e.touches.length !== 1 || guardSelection(e)) return
+    if (onButton(e) || e.touches.length !== 1 || guardSelection(e)) return
     const t = e.touches[0]!
     const adds = picksPlace()
     if (adds) take(e)

@@ -1,7 +1,9 @@
 // @vitest-environment vue-client
 import '../engine/test-assets.ts'
+import { readFile } from 'node:fs/promises'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { getTemplate } from '../templates/catalogue.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import { Feedback } from '../pages/feedback.ts'
 import { createBrowserStore } from '../storage/browser-store.ts'
@@ -38,6 +40,7 @@ const editor = vi.hoisted(() => ({
     editingTextId: string | null
     selectedIds: Set<string>
     sceneVersion: number
+    zoom: number
     documentName: string
     nodeEditState: null
     penState: null
@@ -62,6 +65,8 @@ const editor = vi.hoisted(() => ({
   }),
   createShape: vi.fn(),
   zoomToFit: vi.fn(),
+  zoomToLevel: vi.fn(),
+  zoomTo100: vi.fn(),
   setReadOnly: vi.fn(),
   setViewportChrome: vi.fn(),
   dispose: vi.fn(),
@@ -82,6 +87,7 @@ editor.state = reactive({
   editingTextId: null as string | null,
   selectedIds: new Set<string>(),
   sceneVersion: 0,
+  zoom: 1,
   documentName: 'Untitled',
   nodeEditState: null,
   penState: null,
@@ -96,6 +102,7 @@ vi.mock('../engine/index.ts', async () => ({
   useEditor: vi.fn(() => editor),
   listLayers: (editor: Editor) => engine.listLayers(editor),
   useSelectionState: () => ({ selectedNode, selectedCount }),
+  pageColour: () => null,
   downloadDimensions: vi.fn(() => ({ width: 1080, height: 1080 })),
   exportDesign: vi.fn(),
   waitForFonts: vi.fn(async () => {}),
@@ -112,6 +119,7 @@ vi.mock('../engine/index.ts', async () => ({
   serializeDocument,
   loadTemplateIntoGraph: load,
   useEditorKeyboard: vi.fn(),
+  shortcutGroups: () => [],
   useDocumentShortcuts: vi.fn(),
   auditDesign: (...args: Parameters<typeof engine.auditDesign>) => engine.auditDesign(...args),
   CanvasRoot: 'canvas-root',
@@ -688,6 +696,29 @@ test('Undo and Redo follow typing, undo, redo and new typing within one text ses
   expect(button('Undo').disabled).toBe(false)
 })
 
+test('Easy reports the tablet layout to CSS when typing shortens 1024 × 768 to 1024 × 390', async () => {
+  const { root } = await mountWithText()
+  vi.stubEnv('PHONE', 'true')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  vi.stubGlobal('navigator', { maxTouchPoints: 5 })
+  const toggleAttribute = vi.fn()
+  const documentElement = { toggleAttribute, hasAttribute: (name: string) => toggleAttribute.mock.lastCall?.[0] === name && toggleAttribute.mock.lastCall[1] }
+  vi.stubGlobal('document', { documentElement, activeElement: { closest: (selector: string) => selector.includes('textarea') } })
+  async function resize(innerWidth: number, innerHeight: number) {
+    Object.assign(window, { innerWidth, innerHeight })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+  }
+  const band = () => findAll(root, node => node.class === 'editor-main')[0]!['data-band']
+  await resize(1024, 768)
+  expect(band()).toBe('medium')
+  await resize(1024, 390)
+  expect(documentElement.hasAttribute('data-keyboard-took')).toBe(true)
+  expect(band()).toBe('medium')
+  await resize(390, 768)
+  expect(band()).toBe('phone')
+})
+
 test('on a phone, Text and Layers replace each other in the left panel', async () => {
   const { root, button } = await mountWithText()
   Object.assign(window, { innerWidth: 320, innerHeight: 640 })
@@ -729,6 +760,37 @@ test('a fitted slide stays centred and fully visible when Layers opens and close
   click(button('Close Layers panel'))
   await nextTick()
   expect(right()).toBeCloseTo(1155)
+})
+
+test('Adjust picture keeps the fitted Etsy banner in view with the dock closed at 900 × 900', async () => {
+  const { editor, page, root, button } = await mountWithText()
+  const stage = findAll(root, node => node.class === 'canvas-stage')[0]!
+  const closed = 900 - 81 // rail with its border
+  const opened = closed - 281 // dock with its border
+  Object.assign(stage, { clientWidth: closed, clientHeight: 780 })
+  Object.assign(window, { innerWidth: 900, innerHeight: 900 })
+  window.dispatchEvent(new Event('resize'))
+  const template = getTemplate('banner/etsy-shop-banner')!
+  vi.stubGlobal('fetch', async (url: string) => new Response(await readFile('public' + decodeURIComponent(url))))
+  const [rootFrame] = await engine.loadTemplateIntoGraph(editor.graph, page.id, await template.loadTree(), { pictures: template.pictures })
+  const banner = editor.graph.getNode(rootFrame!.id)!
+  editor.zoomToFit()
+  const vase = editor.graph.getAllNodes().find(node => node.name === 'Vase photo')!
+  editor.select([vase.id])
+  selectedNode.value = vase
+  selectedCount.value = 1
+  await nextTick()
+  const right = () => editor.state.panX + (banner.x + banner.width) * editor.state.zoom
+  expect(right()).toBeCloseTo(closed - 45)
+  stage.clientWidth = opened
+  click(button('Adjust picture'))
+  await nextTick()
+  expect(button('Close Adjust picture panel')).toBeDefined()
+  expect(right()).toBeCloseTo(opened - 45)
+  stage.clientWidth = closed
+  click(button('Close Adjust picture panel'))
+  await nextTick()
+  expect(right()).toBeCloseTo(closed - 45)
 })
 
 test('keyboard Add text starts typing at the centre of the panned and zoomed view', async () => {

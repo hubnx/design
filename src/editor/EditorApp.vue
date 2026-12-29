@@ -20,7 +20,9 @@ import FindReplace from './FindReplace.vue'
 import MemoryMeter from './MemoryMeter.vue'
 import MissingFonts from './MissingFonts.vue'
 import { parseEditorLaunch } from './route.ts'
+import { useSpacingDrafts } from './spacing-drafts.ts'
 import { createViewController } from './view.ts'
+import KeyboardShortcuts from './KeyboardShortcuts.vue'
 import './easy.css'
 
 const launch = parseEditorLaunch()
@@ -30,8 +32,9 @@ provideEditor(editor)
 const initialTemplate = launch.kind === 'template' ? getTemplate(launch.template) : undefined
 const initialTitle = launch.kind === 'job' ? launch.job.title : initialTemplate?.title ?? 'Untitled'
 const initialJob = launch.kind === 'job' ? launch.job.slug : initialTemplate?.job ?? null
-const storage = createAutosaveController(editor, { initialTitle, initialJob })
 const view = createViewController()
+const spacing = useSpacingDrafts(editor, view)
+const storage = createAutosaveController(editor, { initialTitle, initialJob, drafts: spacing })
 // Neither view shows the other's controls, so nothing begun in one goes on in the other.
 watch(() => view.effective, (next) => {
   try { endEdits(editor) } catch (error) { console.error('design.view.edit_left_open', error) }
@@ -43,7 +46,7 @@ const designerToolbar = useTemplateRef<HTMLElement>('designerToolbar')
 const designerRight = useTemplateRef<HTMLElement>('designerRight')
 const editText = (id: string) => easyControls.value?.editText(id)
 const addText = (point: { x: number; y: number }) => easyControls.value?.addText('place', point)
-const layout = computed(() => [view.width, view.height, view.panel, view.isFolded('left'), view.isFolded('right')].join())
+const layout = computed(() => [view.width, view.height, easyControls.value?.openPanel, view.isFolded('left'), view.isFolded('right')].join())
 
 const canvasReady = ref(false)
 const editable = computed(() => canvasReady.value && storage.state.phase === 'ready')
@@ -116,9 +119,10 @@ const pendingText = computed(() => {
   void editor.state.sceneVersion
   return editedText() !== history.value.text
 })
-const canUndo = computed(() => pendingText.value || history.value.canUndo)
-const canRedo = computed(() => !pendingText.value && history.value.canRedo)
-const undoStep = computed(() => pendingText.value ? 'Edit text' : history.value.undo)
+const pendingStep = computed(() => spacing.hiddenStep.value ?? (pendingText.value ? 'Edit text' : undefined))
+const canUndo = computed(() => !!pendingStep.value || history.value.canUndo)
+const canRedo = computed(() => !pendingStep.value && history.value.canRedo)
+const undoStep = computed(() => pendingStep.value ?? history.value.undo)
 
 const missedPage = ref('')
 async function showPage(id: string) {
@@ -133,8 +137,12 @@ const cannotAdd = ref('')
 
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
-  showHistoryPages(editor),
-  guardEdits(editor),
+  showHistoryPages(editor, action => {
+    const error = spacing.commitAll('hidden')
+    if (error) historyError.value = { action, ...liveMessage(error) }
+    return !error
+  }),
+  guardEdits(editor, storage.commitHiddenDrafts),
   editor.onEditorEvent('history:changed', onHistoryEvent),
   editor.onEditorEvent('edit:discarded', syncHistory),
   editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; onHistoryEvent() }),
@@ -232,6 +240,7 @@ async function openTemplate(id: string) {
   <header class="topbar">
     <div class="topbar-start">
       <a class="brand" href="/" @click="goToStart"><img src="/favicon.svg" alt="" width="28" height="28"><span>hubnx Design</span></a>
+      <KeyboardShortcuts />
     </div>
     <div id="toolbar">
       <div class="toolbar-group toolbar-file">
@@ -296,16 +305,19 @@ async function openTemplate(id: string) {
   <MemoryMeter />
   <!-- Designs are never uploaded, so a report's picture leaves out what is marked data-private: all that shows the design,
     its words or its names. The marks elsewhere in the editor are the few places outside this one. -->
-  <main class="editor-main" data-private :data-view="view.effective">
-    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view" @announce="announce" />
+  <main class="editor-main" data-private :data-view="view.effective" :data-band="view.band">
+    <EasyControls v-if="view.effective === 'easy'" ref="easyControls" :canvas-ready="editable" :view="view"
+      :commit-hidden-drafts="storage.commitHiddenDrafts" @announce="announce" />
     <div ref="designerLeft" id="designer-left" class="designer-host"></div>
     <div id="canvas">
-      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
+      <EditorCanvas :dialog-open="downloadOpen || fontsOpen || auditOpen" :editable="editable" :view="view.effective" :layout="layout"
+        :commit-hidden-drafts="storage.commitHiddenDrafts"
+        :pending-undo="!!pendingStep" :edit-text="editText" :add-text="addText" @ready="onReady" @download="openDownload" @page="showPage" @open="storage.openFile($event)" @tell="cannotAdd = $event" @failed="showFailure" />
     </div>
     <div ref="designerToolbar" id="designer-toolbar" class="designer-host"></div>
     <div ref="designerRight" id="right-panel"></div>
     <DesignerControls v-if="view.effective === 'designer' && designerLeft && designerToolbar && designerRight"
-      :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight"
+      :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight" :spacing="spacing"
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
   <ClearingNotice :storage="storage" />
@@ -315,7 +327,7 @@ async function openTemplate(id: string) {
     <span>{{ activeFailure?.message }}</span>
   </div>
   <div id="dialogs">
-    <DownloadDialog v-if="downloadOpen" @close="closeDownload">
+    <DownloadDialog v-if="downloadOpen" :commit-drafts="() => spacing.commitAll('all')" @close="closeDownload">
       <!-- Autosave can finish while the rest of the editor is inert. -->
       <span :key="announcement.key" class="visually-hidden">{{ announcement.message }}</span>
     </DownloadDialog>

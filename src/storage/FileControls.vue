@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { OPEN_FILE_ACCEPT } from '../open-formats.ts'
+import { isSaveShortcut } from '../editor/focus.ts'
 import type { AutosaveController } from './autosave.ts'
 
 const props = defineProps<{ storage: AutosaveController; canvasReady: boolean }>()
@@ -24,7 +25,7 @@ const cannotOpen = computed(() => !props.canvasReady || props.storage.state.phas
 const alerts = computed(() => {
   const { saveError, openError, exportErrors } = props.storage.state
   const alerts: { key: string | number; message: string; label: string; act: () => void; dismiss?: () => void }[] = []
-  if (saveError) alerts.push({ key: 'save', message: saveError, label: 'Retry', act: () => void props.storage.saveNow() })
+  if (saveError) alerts.push({ key: 'save', message: saveError, label: 'Retry', act: saveNow })
   if (openError) alerts.push({ key: 'open', message: openError, label: 'Open', act: pickFile })
   for (const { id, message } of exportErrors) {
     alerts.push({ key: id, message, label: 'Retry', act: () => saveAsFile(id), dismiss: () => props.storage.dismissExport(id) })
@@ -41,6 +42,10 @@ function onFileChange(event: Event) {
   if (file) void props.storage.openFile(file)
 }
 
+function saveNow() {
+  void props.storage.saveNow()
+}
+
 async function saveAsFile(id?: number) {
   if (await (id === undefined ? props.storage.saveAsFile() : props.storage.retryExport(id))) {
     emit('announce', window.showSaveFilePicker ? 'File saved.' : 'Download started.')
@@ -48,10 +53,10 @@ async function saveAsFile(id?: number) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+  if (isSaveShortcut(event)) {
     event.preventDefault()
     if ((event.target as Element | null)?.closest('dialog')) return
-    if (!disabled.value) void props.storage.saveNow()
+    if (!disabled.value && !event.isComposing) saveNow()
   }
 }
 

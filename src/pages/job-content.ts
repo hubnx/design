@@ -49,17 +49,29 @@ const steps: Record<Job['slug'], [string, string, string]> = {
   ],
 }
 
+// One wide row or two typical phone rows, without measuring the viewport.
+const EAGER_PREVIEW_COUNT = 4
+
+function previewHints(templateIndex?: number) {
+  if (templateIndex === 0) return ' fetchpriority="high"'
+  if (templateIndex !== undefined && templateIndex >= EAGER_PREVIEW_COUNT) return ' loading="lazy" decoding="async"'
+  return ''
+}
+
 /** A link under a template's picture: to the template itself, or to the job that opens with it. */
-export function pictureCard(href: string, picture: Template, { title, width, height }: Pick<Template, 'title' | 'width' | 'height'>, lazy = false) {
+export function pictureCard(
+  href: string, picture: Template, { title, width, height }: Pick<Template, 'title' | 'width' | 'height'>,
+  templateIndex?: number,
+) {
   return `<a class="design-card" href="${escapeHtml(href)}">
-    <img src="${escapeHtml(thumbnailUrl(picture.id))}" alt="" width="${picture.width}" height="${picture.height}"${lazy ? ' loading="lazy"' : ''} />
+    <img src="${escapeHtml(thumbnailUrl(picture.id))}" alt="" width="${picture.width}" height="${picture.height}"${previewHints(templateIndex)} />
     <span>${escapeHtml(title)}</span>
     <small>${width} × ${height} px</small>
   </a>`
 }
 
 const templateCard = (template: Template, index: number) =>
-  pictureCard(`/editor/?${new URLSearchParams({ template: template.id })}`, template, template, index >= 6)
+  pictureCard(`/editor/?${new URLSearchParams({ template: template.id })}`, template, template, index)
 
 export function jobContent(html: string, job: Job, templates: Template[]) {
   const maker = makerName(job)

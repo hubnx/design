@@ -2,7 +2,7 @@ import { getJob } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT } from '../open-formats.ts'
 import { createPendingFileStore, FileNotRead } from '../pending-file.ts'
 import { isPixelSize, MAX_PAGE_PIXELS } from '../size.ts'
-import { createBrowserStore, inTime, type DesignMeta } from '../storage/browser-store.ts'
+import { createBrowserStore, RECENT_PAGE_SIZE, UpgradeBlocked, type DesignMeta, type RecentKey } from '../storage/browser-store.ts'
 import { feedbackOpen } from './feedback.ts'
 import './shell.css'
 
@@ -115,6 +115,7 @@ async function openInEditor(file: File | undefined) {
     setComing('')
     setAlert(openError, error instanceof FileNotRead
       ? 'Couldn’t read that file. If it’s kept online, download it to this device first, then try again.'
+      : import.meta.env.PHONE ? 'Couldn’t open that file. Check the space on this device and try again.'
       : 'Couldn’t open that file in this browser. Check browser storage settings and try again.')
   }
 }
@@ -155,34 +156,168 @@ window.addEventListener('paste', event => {
 })
 
 const designs = createBrowserStore()
-let recent: HTMLElement | undefined
-async function showRecent() {
-  let saved: DesignMeta[] = []
-  try { saved = await inTime(() => designs.list()) } catch (error) { console.error('design.start.recent_failed', error) }
-  recent?.remove()
-  recent = undefined
-  if (!saved.length) return
-  const heading = document.createElement('h2')
-  heading.textContent = 'Recent'
-  const list = document.createElement('nav')
-  list.className = 'card-grid'
-  list.ariaLabel = 'Recent designs'
-  const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-  list.append(...saved.map(({ id, name, job, updatedAt }) => createCard(
-    `/editor/?doc=${encodeURIComponent(id)}`, name, [job && getJob(job)?.title, day.format(updatedAt)].filter(Boolean).join(' · '),
-  )))
-  recent = document.createElement('section')
-  recent.className = 'recent'
-  // A report's picture leaves the designs out.
-  recent.dataset.private = ''
-  recent.append(heading, list)
-  document.querySelector('main.start .open-section')!.after(recent)
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+const recent = Object.assign(document.createElement('section'), { id: 'recent-designs' })
+// A report's picture leaves the designs out.
+recent.dataset.private = ''
+const heading = document.createElement('h2')
+heading.textContent = 'Recent'
+const controls = Object.assign(document.createElement('div'), { className: 'open-row' })
+const label = Object.assign(document.createElement('label'), { textContent: 'Search recent designs' })
+const search = Object.assign(document.createElement('input'), { type: 'search', autocomplete: 'off' })
+label.append(search)
+const range = Object.assign(document.createElement('p'), { ariaLive: 'polite', className: 'muted' })
+const error = Object.assign(document.createElement('div'), { role: 'alert' })
+const list = Object.assign(document.createElement('nav'), { className: 'card-grid', ariaLabel: 'Recent designs' })
+const loading = 'Loading designs…'
+const progress = Object.assign(document.createElement('progress'), { ariaLabel: loading, hidden: true })
+function button(textContent: string, action: () => void) {
+  const control = Object.assign(document.createElement('button'), { textContent, className: 'button-secondary', hidden: true })
+  control.addEventListener('click', action)
+  return control
 }
 
+let request: AbortController
+let boundaries: RecentKey[] = []
+let requested: RecentKey[]
+let nextKey: RecentKey
+const previous = button('Previous', () => showRecent(boundaries.slice(0, -1)))
+const next = button('Next', () => showRecent(boundaries.concat([nextKey])))
+const clear = button('Clear search', clearSearch)
+const retry = button('Retry', () => showRecent(requested))
+const cancel = button('Cancel', () => {
+  if (cancel.hidden) return
+  notice('Loading cancelled.')
+  request.abort()
+})
+controls.append(label, clear, previous, next)
+recent.append(heading, controls, range, progress, error, cancel, retry, list)
+document.querySelector('main.start .open-section')!.after(recent)
+search.addEventListener('input', () => showRecent([]))
+recent.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !cancel.hidden && event.target !== search) cancel.click()
+})
+search.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); clearSearch() }
+})
+function clearSearch() {
+  search.value = ''
+  search.focus()
+  void showRecent([])
+}
+
+async function showPreview(well: HTMLElement, { id, revision }: DesignMeta, signal: AbortSignal) {
+  if (signal.aborted) return
+  const missing = () => { well.textContent = 'No preview. Open and edit to refresh.' }
+  try {
+    const png = await designs.readPreview(id, revision, signal)
+    if (signal.aborted) return
+    if (!png) return missing()
+    const image = Object.assign(document.createElement('img'), { alt: '', loading: 'lazy' })
+    const url = URL.createObjectURL(new Blob([png], { type: 'image/png' }))
+    const release = () => { URL.revokeObjectURL(url); image.remove() }
+    signal.addEventListener('abort', release, { once: true })
+    image.addEventListener('error', () => {
+      if (signal.aborted) return
+      signal.removeEventListener('abort', release)
+      release()
+      console.error('design.preview.decode_failed')
+      missing()
+    })
+    image.src = url
+    well.append(image)
+  } catch {
+    if (signal.aborted) return
+    console.error('design.preview.read_failed')
+    missing()
+  }
+}
+
+function notice(message: string) {
+  const restore = recent.contains(document.activeElement) && document.activeElement !== search && document.activeElement !== clear
+  list.replaceChildren()
+  recent.className = ''
+  previous.hidden = next.hidden = true
+  retry.hidden = false
+  range.textContent = message
+  if (restore) retry.focus()
+}
+
+async function showRecent(page: RecentKey[]) {
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
+  requested = page
+  if (document.activeElement === search) previous.hidden = next.hidden = true
+  const query = search.value
+  clear.hidden = !query
+  setAlert(error, '')
+  if (document.activeElement === retry) search.focus()
+  retry.hidden = true
+  const working = setTimeout(() => { range.textContent = loading; cancel.hidden = false }, 300)
+  const track = setTimeout(() => { progress.hidden = false }, 5_000)
+  function done() {
+    clearTimeout(working)
+    clearTimeout(track)
+    if (document.activeElement === cancel) search.focus()
+    cancel.hidden = progress.hidden = true
+  }
+  signal.addEventListener('abort', done, { once: true })
+  let saved: DesignMeta[]
+  try {
+    saved = await designs.list({ query, after: page.at(-1), signal })
+  } catch (reason) {
+    if (signal.aborted) return
+    console.error('design.start.recent_failed')
+    notice('')
+    setAlert(error, reason instanceof UpgradeBlocked ? reason.message : 'Couldn’t read saved designs. Check storage and try again.')
+    return
+  } finally { if (!signal.aborted) done() }
+  if (signal.aborted) return
+  boundaries = page
+  const start = page.length * RECENT_PAGE_SIZE
+  const rows = saved.slice(0, RECENT_PAGE_SIZE)
+  const focused = document.activeElement
+  const href = list.contains(focused) ? (focused as HTMLAnchorElement).href : null
+  list.replaceChildren()
+  recent.className = rows.length ? 'recent' : ''
+  range.textContent = rows.length ? `${start + 1}–${start + rows.length}`
+    : query.trim() ? 'No matching designs. Clear search.' : 'No saved designs yet.'
+  previous.hidden = !page.length
+  next.hidden = saved.length <= RECENT_PAGE_SIZE
+  const last = rows.at(-1)
+  if (last) nextKey = [last.updatedAt, last.id]
+  let restore: HTMLElement | null = null
+  const visible = new Map<Element, DesignMeta>()
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !visible.has(target)) continue
+      observer.unobserve(target)
+      void showPreview(target as HTMLElement, visible.get(target)!, signal)
+      visible.delete(target)
+    }
+  })
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true })
+  for (const row of rows) {
+    const { id, name, job, updatedAt } = row
+    const card = createCard(`/editor/?doc=${encodeURIComponent(id)}`, name,
+      [job && getJob(job)?.title, day.format(updatedAt)].filter(Boolean).join(' · '))
+    const well = Object.assign(document.createElement('div'), { className: 'preview-well muted' })
+    card.prepend(well)
+    list.append(card)
+    visible.set(well, row)
+    observer.observe(well)
+    if (href === card.href) restore = card
+  }
+  if (href || focused === next || focused === previous) (restore ?? list.querySelector('a') ?? search).focus()
+}
+
+window.addEventListener('pagehide', () => request.abort())
+
 function refresh() {
-  void showRecent()
+  void showRecent([])
   // A file whose editor never loaded goes after a day, also if no other file is ever opened.
-  void pendingFiles.clean().catch((error: unknown) => console.error('design.start.clean_failed', error))
+  void pendingFiles.clean().catch(() => console.error('design.start.clean_failed'))
 }
 refresh()
 

@@ -16,9 +16,25 @@
 
 .dock-section { display: flex; flex-direction: column; min-height: var(--space-0); }
 .pages-section { border-bottom: var(--stroke-width) solid var(--line); max-height: 30%; }
-.layers-section { flex: 1; }
+.layers-section { flex: 1; overflow-y: auto; }
 /* The tree's own wrapper carries the engine's utility classes, which nothing here styles. */
 .layers-section > :not(.panel-header, .inline-error) { display: flex; flex-direction: column; flex: 1; min-height: var(--space-0); overflow: hidden; }
+/* Keep a row and a filter reachable even when large type leaves too little room for both. */
+.layers-section > :has(> .layer-list) { min-height: var(--space-16); }
+.layers-section > .layer-filters { flex: 0 1 auto; min-height: var(--space-16); max-height: 50%; overflow-y: auto; padding: var(--space-2) var(--space-3); gap: var(--space-2); }
+.layer-filters .title-field { width: 100%; }
+.layer-filters .panel-hint { font-variant-numeric: var(--font-numeric); }
+.filter-row { display: flex; align-items: end; gap: var(--space-2); }
+.filter-row > * { flex: auto; min-width: var(--space-0); }
+.filter-row button[aria-disabled="true"] { color: var(--muted); box-shadow: none; cursor: default; }
+.layers-section :is(.button-quiet, .title-field, .filter-row button, .prop-select, .layer-select),
+.flex-controls :is(button, input) { min-height: var(--touch-min); }
+.layers-section .layer-row { --indent-limit: var(--height-footer); }
+.layers-section .layer-row:has([data-rove="expand"]) { --indent-limit: var(--space-6); }
+.layers-section .layer-row:has([data-rove="expand"]):has([aria-label="Mask"]) { --indent-limit: var(--space-2); }
+.layers-section .layer-select { min-width: var(--touch-min); }
+.layers-section .layer-kind { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.layers-section .icon-button.compact { width: var(--touch-min); height: var(--touch-min); flex-shrink: 0; }
 .layers-section > .layer-blend { flex: 0 0 auto; flex-direction: row; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: var(--stroke-width) solid var(--line); }
 .layer-blend .prop-select { flex: 1; min-width: var(--space-0); }
 .layer-blend .field-box { width: var(--width-rail); }
@@ -53,6 +69,15 @@
 .number-input { width: 100%; min-width: var(--space-0); border: var(--space-0); background: transparent; color: var(--ink); font: var(--weight-regular) var(--text-dense)/var(--line-height-ui) var(--font-ui); font-variant-numeric: var(--font-numeric); outline: none; }
 .field-unit { color: var(--muted); font-size: var(--text-caption); }
 .prop-select { min-height: var(--height-control); padding: var(--space-0) var(--space-3); border: var(--space-0); border-radius: var(--radius); background: var(--surface-2); color: var(--ink); font: var(--weight-regular) var(--text-control)/var(--line-height-ui) var(--font-ui); }
+
+.flex-controls { gap: var(--space-2); overflow-wrap: anywhere; }
+.flex-controls .field-label:first-child { grid-column: 1 / -1; }
+.flex-controls .field-box:has(:disabled), .flex-controls button:disabled { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
+.flex-controls input:disabled { color: var(--muted); }
+.flow-choice, .alignment-grid { background: var(--surface-2); border-radius: var(--radius); }
+.flow-choice, .alignment-grid > div { display: flex; }
+.flex-controls .choice-segment { flex: 1; justify-content: center; padding: var(--space-1); }
+.flex-controls .choice-segment:focus-visible { position: relative; z-index: 1; }
 
 .designer-toolbar { display: flex; align-items: center; min-height: var(--height-topbar); background: var(--surface); border-top: var(--stroke-width) solid var(--line); }
 .designer-tools-scroll { display: flex; flex: 1; min-width: var(--space-0); overflow-x: auto; }

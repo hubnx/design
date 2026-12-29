@@ -3,14 +3,14 @@ import { EDITOR_TOOLS, TOOL_SHORTCUTS, type Editor, type Tool } from '@open-penc
 import type { BlendMode, ConstraintType, SceneNode } from '@open-pencil/scene-graph'
 import { deriveVariantProperties } from '@open-pencil/scene-graph/variant-properties'
 
-export { LayerThumbnails } from '@open-pencil/core'
+export { assertNodeEditable, LayerThumbnails } from '@open-pencil/core'
 export { useEditorCommands, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 export { useAppearance } from '@open-pencil/vue/controls/appearance'
 export { useConstraints } from '@open-pencil/vue/controls/constraints'
 export { useLayout } from '@open-pencil/vue/controls/layout'
 export { useComponentProperties } from '@open-pencil/vue/controls/component-props'
 export { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
-export { LayerTreeRoot, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
+export { LayerTreeRoot, buildLayerTreeModel, useLayerTree, visibleLayerRows, type LayerRow } from '@open-pencil/vue/primitives/LayerTree'
 export { usePageList } from '@open-pencil/vue/primitives/PageList'
 export type { BlendMode, ConstraintType, Tool }
 /** Every blend mode a layer can take. A new layer has Pass through. */

@@ -1,5 +1,6 @@
 import { computed, reactive, ref } from 'vue'
-import { isPhoneViewport } from './viewport.ts'
+import { inField } from './focus.ts'
+import { isPhoneViewport, keyboardTookHeight } from './viewport.ts'
 
 export type EditorView = 'easy' | 'designer'
 export type WidthBand = 'phone' | 'medium' | 'wide'
@@ -65,6 +66,7 @@ export function createViewController(options: ViewControllerOptions = {}) {
     const key = foldKey(side, v, b)
     return sheets[side]?.key === key ? false : (folds[key] ?? defaultFold(v, b, side))
   }
+  const showProperties = computed(() => effective.value === 'designer' && !isFolded('right'))
   function setFolded(side: DockSide, folded: boolean) {
     delete sheets[side]
     folds[foldKey(side)] = folded
@@ -97,12 +99,22 @@ export function createViewController(options: ViewControllerOptions = {}) {
   }
   function setViewport(nextWidth: number, nextHeight: number) { width.value = nextWidth; height.value = nextHeight }
 
-  const onResize = () => { const next = windowSize(); setViewport(next.width, next.height) }
+  const onResize = () => {
+    const next = windowSize()
+    if (import.meta.env.PHONE) {
+      const took = keyboardTookHeight({ width: width.value, height: height.value }, next, {
+        touch: navigator.maxTouchPoints > 0, field: inField({ target: document.activeElement }),
+      })
+      document.documentElement.toggleAttribute('data-keyboard-took', took)
+      if (took) return // Keep the original height through every frame of the keyboard animation.
+    }
+    setViewport(next.width, next.height)
+  }
   const listen = options.width === undefined && options.height === undefined && typeof window !== 'undefined' && typeof window.addEventListener === 'function'
   if (listen) window.addEventListener('resize', onResize)
   const dispose = () => { if (listen) window.removeEventListener('resize', onResize) }
 
-  return reactive({ preferred, effective, band, canChoose, width, height, choose, setViewport, isFolded, setFolded, toggleFold, openSheet, closeSheet, panel, showPanel, dispose })
+  return reactive({ preferred, effective, band, canChoose, width, height, choose, setViewport, isFolded, setFolded, toggleFold, openSheet, closeSheet, panel, showPanel, showProperties, dispose })
 }
 
 export type ViewController = ReturnType<typeof createViewController>

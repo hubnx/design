@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, toRaw, useTemplateRef, watch } from 'vue'
+import { computed, defineComponent, nextTick, onUnmounted, ref, toRaw, useTemplateRef, watch } from 'vue'
 import {
-  BLEND_MODES, CONSTRAINT_OPTIONS, DESIGNER_TOOLS, LayerThumbnails, LayerTreeRoot, canEditNodeSize, canRegroup, combineAsVariants, leaveVariables,
-  useAppearance, useComponentProperties, useConstraints, useEditorCommands, useLayout, usePageList, useVariantAuthoring,
-  type BlendMode, type ConstraintType, type EditorCommandId, type Tool,
+  BLEND_MODES, CONSTRAINT_OPTIONS, DESIGNER_TOOLS, LayerThumbnails, LayerTreeRoot, buildLayerTreeModel, visibleLayerRows, canEditNodeSize, canRegroup, combineAsVariants, leaveVariables,
+  useAppearance, useComponentProperties, useConstraints, useEditorCommands, useLayerTree, useLayout, usePageList, useVariantAuthoring,
+  type BlendMode, type ConstraintType, type EditorCommandId, type LayerRow, type Tool,
 } from '../engine/designer.ts'
 import { endEdits } from '../engine/document-io.ts'
 import { isLocked } from '../engine/easy.ts'
-import { downloadDimensions, useEditor, useSelectionState } from '../engine/index.ts'
-import { focusCanvas } from './focus.ts'
+import { downloadDimensions, useEditor, useSelectionState, type SceneNode } from '../engine/index.ts'
+import { focusCanvas, focusSettings } from './focus.ts'
 import LayerThumb from './LayerThumb.vue'
 import { vRove } from './rove.ts'
+import { changeFrame, spacingError, spacingFields, type Spacing, type SpacingDrafts } from './spacing-drafts.ts'
 import type { ViewController } from './view.ts'
 import './designer.css'
 
-const props = defineProps<{ leftHost: HTMLElement; toolbarHost: HTMLElement; rightHost: HTMLElement; canvasReady: boolean; view: ViewController }>()
+const props = defineProps<{
+  leftHost: HTMLElement; toolbarHost: HTMLElement; rightHost: HTMLElement
+  canvasReady: boolean; view: ViewController; spacing: SpacingDrafts
+}>()
 const emit = defineEmits<{ page: [id: string] }>()
 const editor = useEditor()
 const { selectedIds, selectedNode, selectedCount } = useSelectionState()
@@ -28,9 +32,10 @@ onUnmounted(() => thumbnails.dispose())
 const componentProps = useComponentProperties()
 const variantAuthoring = useVariantAuthoring()
 const propertiesButton = useTemplateRef<HTMLButtonElement>('propertiesButton')
+const showPropertiesButton = useTemplateRef<HTMLButtonElement>('showPropertiesButton')
 const closePropertiesButton = useTemplateRef<HTMLButtonElement>('closePropertiesButton')
 const sizeErrors = ref({ width: '', height: '' })
-type ErrorPlace = 'pages' | 'layers' | 'properties' | 'tools'
+type ErrorPlace = 'pages' | 'layers' | 'properties' | 'tools' | 'spacing'
 const actionError = ref<{ at: ErrorPlace; message: string } | null>(null)
 watch(() => selectedNode.value?.id, () => { sizeErrors.value = { width: '', height: '' }; actionError.value = null })
 
@@ -75,16 +80,16 @@ const selectionLocked = computed(() => { void editor.state.sceneVersion; return 
 const canCombine = computed(() => commands['selection.createComponentSet'].enabled.value && regroups.value)
 const hasComponentSection = computed(() => canComponent.value || canCombine.value ||
   commands['selection.createInstance'].enabled.value || variantAuthoring.active.value || variantControls.value.length > 0)
-const showProperties = computed(() => !props.view.isFolded('right'))
+const showProperties = computed(() => props.view.showProperties)
 const isOverlay = computed(() => props.view.band === 'medium')
 
 function runSafe(fn: () => unknown, message: string, at: ErrorPlace = 'properties') {
   actionError.value = null
-  const fail = (error: unknown) => { console.error('design.designer.action_failed', error); actionError.value = { at, message } }
+  const fail = () => { console.error('design.designer.action_failed'); actionError.value = { at, message } }
   try {
     const out = fn()
     if (out instanceof Promise) out.catch(fail)
-  } catch (error) { fail(error) }
+  } catch { fail() }
 }
 /**
  * What a field, a button or a row changes comes after what is being typed or drawn, which would go on beside it unseen and
@@ -101,10 +106,16 @@ const kindLabel = (type: string) => type.toLowerCase().replaceAll('_', ' ')
 const sentence = (value: string) => value.charAt(0) + kindLabel(value).slice(1)
 const constraintVal = (v: unknown) => (typeof v === 'string' ? v : '')
 function closeProperties() { props.view.setFolded('right', true); if (isOverlay.value) propertiesButton.value?.focus() }
+function keepPropertiesFocus({ el }: { el: HTMLElement }) {
+  if (el.matches?.(':focus-within')) void nextTick(() => {
+    if (props.view.effective === 'easy') focusSettings()
+    else (propertiesButton.value ?? showPropertiesButton.value)?.focus()
+  })
+}
 function toggleProperties() {
   const opening = !showProperties.value
   props.view.toggleFold('right')
-  if (opening && isOverlay.value) void nextTick(() => closePropertiesButton.value?.focus())
+  if (opening && isOverlay.value && !pending.value) void nextTick(() => closePropertiesButton.value?.focus())
 }
 
 /** What is being typed, drawn or moved ends before another tool is taken up; the pen picked again lets its path go on. */
@@ -145,6 +156,85 @@ function newPage() {
   change(() => emit('page', editor.recordEdit({ label: 'Add page', selection: 'keep' }, () => addPage())), 'Couldn’t add a page. Try again.', 'pages')
 }
 const onLayer = (act: () => void, message: string) => change(act, message, 'layers')
+const searchButton = useTemplateRef<HTMLButtonElement>('searchButton')
+const layerName = useTemplateRef<HTMLInputElement>('layerName')
+const layerList = useTemplateRef<HTMLUListElement>('layerList')
+const searchOpen = ref(false)
+const query = ref('')
+const allLayers = 'All layers'
+const layerType = ref(allLayers)
+const layerTypes: Record<string, (node: LayerRow['node']) => boolean> = {
+  [allLayers]: () => true,
+  Text: node => node.type === 'TEXT',
+  Pictures: node => !!node.image,
+  Frames: node => node.type === 'FRAME',
+  Components: node => ['COMPONENT', 'COMPONENT_SET', 'INSTANCE'].includes(node.type),
+}
+const pageLength = 50
+const first = ref(0)
+
+function clearFilters() {
+  query.value = ''
+  layerType.value = allLayers
+}
+function closeSearch() {
+  searchOpen.value = false
+  clearFilters()
+}
+function toggleSearch() {
+  if (searchOpen.value) {
+    closeSearch()
+    searchButton.value?.focus()
+  } else {
+    searchOpen.value = true
+    void nextTick(() => layerName.value?.focus())
+  }
+}
+onUnmounted(editor.onEditorEvent('graph:replaced', closeSearch))
+watch([currentPageId, () => props.view.isFolded('left')], closeSearch)
+watch([query, layerType], () => { first.value = 0 })
+watch([query, layerType, first], () => {
+  if (layerList.value) layerList.value.scrollTop = 0
+}, { flush: 'post' })
+
+// Only a filter needs the descendants of closed rows. Reuse this snapshot across keystrokes.
+const allRows = computed(() => {
+  void editor.state.sceneVersion
+  const { items, byId } = buildLayerTreeModel(editor.graph, currentPageId.value)
+  return visibleLayerRows(items, new Set(byId.keys()))
+})
+const matches = computed(() => {
+  const name = query.value.trim().toLowerCase()
+  if (!searchOpen.value || (!name && layerType.value === allLayers)) return null
+  const accepts = layerTypes[layerType.value]!
+  return allRows.value.filter(({ node }) => accepts(node) && (!name || node.name.toLowerCase().includes(name)))
+})
+const total = computed(() => matches.value?.length ?? 0)
+watch(total, count => { if (first.value >= count) first.value = Math.max(0, Math.ceil(count / pageLength) - 1) * pageLength })
+const results = computed(() => matches.value?.slice(first.value, first.value + pageLength))
+const lastPage = computed(() => first.value + pageLength >= total.value)
+
+// The tree expands selected ancestors even while flat results replace it. Keep its disclosure state.
+const KeepDisclosure = defineComponent(() => {
+  const { expanded } = useLayerTree()
+  watch(expanded, (next, previous) => {
+    if (next.length > previous.length) expanded.value = previous
+  }, { flush: 'sync' })
+  return () => null
+})
+
+function selectMatch(id: string, event: MouseEvent) {
+  // Finishing an empty text edit can remove the very row just pressed.
+  if (!editor.graph.getNode(id)) return layerName.value?.focus()
+  if (editor.state.focusedSlideId) editor.focusSlide(editor.graph.closest(id, node => node.type === 'SLIDE')?.id ?? null)
+  const additive = !event.shiftKey && (event.ctrlKey || event.metaKey)
+  editor.select([id], additive)
+  if (!additive) editor.enterContainerOf(id)
+}
+function keepSearchFocus({ el }: { el: HTMLElement }) {
+  if (searchOpen.value && el.matches?.(':focus-within')) layerName.value?.focus()
+}
+
 function setOpacity(raw: string) {
   const percent = Number(raw)
   if (raw === '' || !Number.isFinite(percent)) return
@@ -185,6 +275,76 @@ function commitSize(axis: 'width' | 'height', raw: string) {
     })
   }, 'Couldn’t resize the selection.')
 }
+
+const frame = computed(() => layout.isFlex.value && layout.node.value?.type === 'FRAME' ? layout.node.value : null)
+const unavailable = computed(() => !props.canvasReady ? 'Waiting for the canvas to start.' :
+  editor.state.hostRestrictions.readOnly ? 'This file is read-only. Open an editable copy.' : '')
+const drafts = computed(() => props.spacing.forFrame(frame.value?.id))
+const draftOwner = computed(() => frame.value && editor.graph.getNode(frame.value.id))
+const spacingInputs = computed(() => {
+  // A blur from the old field can arrive after selection has switched to another frame with its own draft.
+  const owner = draftOwner.value
+  return spacingFields.map(([path, label]) => ({
+    path, label, commit() { if (owner && owner === draftOwner.value) commitSpacing(owner.id, path, label) },
+  }))
+})
+// Only the field interrupted before blur needs focus. Others may have validation errors.
+const pending = computed(() => spacingFields.find(([path]) => drafts.value[path] && !drafts.value[path].error)?.[0])
+const announcement = ref('')
+watch(() => frame.value?.id, id => {
+  announcement.value = ''
+  // Undo can remove auto layout without changing the selection.
+  if (!id && layout.node.value) props.spacing.clear(layout.node.value.id)
+})
+
+function tuneFrame(label: string, apply: (node: SceneNode) => void) {
+  const shown = frame.value
+  if (!shown) return
+  change(() => {
+    const node = editor.getSelectedNode()
+    if (node?.id !== shown.id || node.type !== 'FRAME' || node.layoutMode !== shown.layoutMode ||
+        !layout.isFlex.value || unavailable.value || isLocked(editor, node.id)) return
+    changeFrame(editor, label, () => apply(node))
+    announcement.value = label
+  }, spacingError, 'spacing')
+}
+function commitSpacing(id: string, path: Spacing, label: string) {
+  if (!showProperties.value || unavailable.value || !drafts.value[path]) return
+  change(() => {
+    const step = props.spacing.commit(id, path, label)
+    if (step) announcement.value = step
+  }, spacingError, 'spacing')
+}
+function spacingKey(event: KeyboardEvent, path: Spacing) {
+  const field = event.target as HTMLInputElement
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    props.spacing.discard(frame.value!.id, path)
+    field.value = String(frame.value![path])
+  }
+  if (event.key === 'Enter') {
+    field.blur()
+    if (drafts.value[path]?.error) field.focus()
+  }
+}
+
+const positions = ['Top left', 'Top center', 'Top right', 'Middle left', 'Center', 'Middle right', 'Bottom left', 'Bottom center', 'Bottom right']
+const alignment = computed(() => {
+  const node = frame.value
+  if (!node) return []
+  // The engine's columns run from start to end. The button names describe physical edges.
+  const rtl = editor.graph.closest(node.id, layer => layer.layoutDirection !== 'AUTO')?.layoutDirection === 'RTL'
+  const grid = layout.alignGrid.value
+  return positions.map((name, index) => {
+    const column = index % 3
+    const rowStart = index - column
+    const { primary, counter } = grid[rowStart + (rtl ? 2 - column : column)]!
+    return { primary, counter, name, selected: primary === node.primaryAxisAlign && counter === node.counterAxisAlign }
+  })
+})
+function setGapAuto(auto: boolean) {
+  tuneFrame(auto ? 'Space between on' : 'Space between off', () => layout.setGapAuto(auto))
+}
 </script>
 
 <template>
@@ -213,9 +373,39 @@ function commitSize(axis: 'width' | 'height', raw: string) {
           </li>
         </ul>
       </section>
-      <section class="dock-section layers-section" aria-labelledby="designer-layers-title">
-        <div class="panel-header"><h2 id="designer-layers-title">Layers</h2></div>
-        <div v-if="actionError?.at === 'layers'" class="inline-error" role="alert">{{ actionError.message }}</div>
+      <section class="dock-section layers-section" aria-labelledby="designer-layers-title"
+        :data-layer-search="searchOpen ? '' : undefined" @keydown.esc="searchOpen && toggleSearch()">
+        <div class="panel-header">
+          <h2 id="designer-layers-title">Layers</h2>
+          <button ref="searchButton" type="button" class="button-quiet" :aria-expanded="searchOpen" @click="toggleSearch">Search</button>
+        </div>
+        <div v-if="searchOpen" class="layer-filters">
+          <label class="field-label">Layer name
+            <input ref="layerName" class="title-field" type="text" aria-label="Layer name" autocomplete="off" spellcheck="false"
+              :value="query" @input="query = ($event.target as HTMLInputElement).value">
+          </label>
+          <div class="filter-row">
+            <label class="field-label">Type
+              <select class="prop-select" aria-label="Type" :value="layerType" @keydown.space.stop @change="layerType = ($event.target as HTMLSelectElement).value">
+                <option v-for="(_, kind) in layerTypes" :key="kind">{{ kind }}</option>
+              </select>
+            </label>
+            <button type="button" class="button-secondary" @click="clearFilters(); layerName?.focus()">Clear</button>
+          </div>
+          <div role="status" class="panel-hint">
+            <template v-if="total">{{ first + 1 }}–{{ first + results!.length }} of {{ total }}</template>
+            <template v-else-if="matches && allRows.length">No matching layers. Clear the filters.</template>
+          </div>
+          <div v-if="total > pageLength" class="filter-row" @vue:before-unmount="keepSearchFocus">
+            <button type="button" class="button-secondary" :aria-disabled="!first" :aria-description="!first ? 'Already on the first page.' : undefined"
+              @click="first && (first -= pageLength)">Previous</button>
+            <button type="button" class="button-secondary" :aria-disabled="lastPage" :aria-description="lastPage ? 'Already on the last page.' : undefined"
+              @click="!lastPage && (first += pageLength)">Next</button>
+          </div>
+        </div>
+        <div v-if="actionError?.at === 'layers'" class="inline-error" role="alert">
+          <svg class="icon-row" v-bind="SVG"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>{{ actionError.message }}
+        </div>
         <div v-if="selectedCount > 0" class="layer-blend">
           <select class="prop-select blend-select" aria-label="Blend mode" :disabled="selectionLocked" :aria-description="selectionLocked ? 'Layer is locked.' : undefined"
             :value="constraintVal(appearance.blendModeValue.value)" @change="setBlendMode(($event.target as HTMLSelectElement).value)">
@@ -227,14 +417,15 @@ function commitSize(axis: 'width' | 'height', raw: string) {
             @change="setOpacity(($event.target as HTMLInputElement).value)"><span class="field-unit">%</span></span>
         </div>
         <LayerTreeRoot v-slot="{ visibleRows, expanded, selectedIds, actions }">
-          <div v-if="visibleRows.length === 0" class="empty-layers">
+          <KeepDisclosure v-if="results" />
+          <div v-if="(results ? allRows : visibleRows).length === 0" class="empty-layers">
             <h3>No layers yet</h3><p>Add text or a picture.</p>
             <button type="button" class="button-secondary" :disabled="!canvasReady" :aria-description="canvasReady ? undefined : 'Waiting for the canvas to start.'" @click="addText">Add text</button>
           </div>
-          <ul v-else v-rove class="layer-list" role="list">
-            <li v-for="row in visibleRows" :key="row.node.id" data-rove-row class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
-              :style="{ paddingInlineStart: `calc(var(--space-2) + ${row.level - 1} * var(--space-3))` }">
-              <button v-if="row.hasChildren" data-rove="expand" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
+          <ul v-else ref="layerList" v-rove class="layer-list" role="list">
+            <li v-for="row in results ?? visibleRows" @vue:before-unmount="keepSearchFocus" :key="row.node.id" data-rove-row class="layer-row" :class="{ selected: selectedIds.has(row.node.id), hidden: !row.node.visible }"
+              :style="{ paddingInlineStart: `min(var(--indent-limit), var(--space-2) + ${results ? 0 : row.level - 1} * var(--space-3))` }">
+              <button v-if="!results && row.hasChildren" data-rove="expand" type="button" class="icon-button compact" :aria-label="expanded.includes(row.node.id) ? `Collapse ${row.node.name}` : `Expand ${row.node.name}`"
                 :aria-expanded="expanded.includes(row.node.id)" @click="actions.toggleExpand(row.node.id)">
                 <svg class="icon-row" v-bind="SVG"><path :d="expanded.includes(row.node.id) ? 'm6 9 6 6 6-6' : 'm9 18 6-6-6-6'" /></svg>
               </button>
@@ -244,7 +435,7 @@ function commitSize(axis: 'width' | 'height', raw: string) {
               </button>
               <LayerThumb :node-id="row.node.id" :thumbnails="thumbnails" />
               <button data-rove="name" type="button" class="layer-select" :title="row.node.name" :aria-current="selectedIds.has(row.node.id) ? 'true' : undefined"
-                @click="onLayer(() => actions.select(row.node.id, { additive: $event.metaKey || $event.ctrlKey, range: $event.shiftKey }), 'Couldn’t select that layer.')">
+                @click="onLayer(() => results ? selectMatch(row.node.id, $event) : actions.select(row.node.id, { additive: $event.metaKey || $event.ctrlKey, range: $event.shiftKey }), 'Couldn’t select that layer.')">
                 <span class="layer-name truncate">{{ row.node.name }}</span><span class="layer-kind">{{ kindLabel(row.node.type) }}</span>
               </button>
               <svg v-if="row.node.mask" class="icon-row" v-bind="SVG" aria-hidden="false" role="img" aria-label="Mask"><circle cx="9" cy="9" r="7" /><circle cx="15" cy="15" r="7" /></svg>
@@ -261,11 +452,12 @@ function commitSize(axis: 'width' | 'height', raw: string) {
 
   <Teleport :to="toRaw(rightHost)">
     <div v-if="!showProperties && !isOverlay" class="dock-collapsed right-collapsed">
-      <button type="button" class="icon-button" aria-label="Show Properties" aria-expanded="false" title="Show Properties" @click="view.setFolded('right', false)">
+      <button ref="showPropertiesButton" type="button" class="icon-button" aria-label="Show Properties" aria-expanded="false" title="Show Properties" @click="view.setFolded('right', false)">
         <svg class="icon-row" v-bind="SVG"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18" /></svg>
       </button>
     </div>
-    <aside v-if="showProperties" id="designer-properties" class="designer-dock right-dock" :class="{ overlay: isOverlay }" aria-labelledby="designer-properties-title" @keydown.esc.stop="isOverlay ? closeProperties() : focusCanvas(editor)">
+    <aside v-if="showProperties" id="designer-properties" class="designer-dock right-dock" :class="{ overlay: isOverlay }" aria-labelledby="designer-properties-title"
+      @vue:before-unmount="keepPropertiesFocus" @keydown.esc.stop="isOverlay ? closeProperties() : focusCanvas(editor)">
       <div class="panel-header">
         <h2 id="designer-properties-title">Properties</h2>
         <button ref="closePropertiesButton" type="button" class="icon-button compact" :aria-label="isOverlay ? 'Close Properties' : 'Hide Properties'" :title="isOverlay ? 'Close' : 'Hide Properties'" @click="closeProperties">
@@ -311,6 +503,54 @@ function commitSize(axis: 'width' | 'height', raw: string) {
             <button type="button" class="button-secondary panel-action" :disabled="!commands['selection.wrapInAutoLayout'].enabled.value || !regroups"
               :aria-description="regroups ? undefined : 'Select layers side by side, outside an instance.'"
               @click="invoke('selection.wrapInAutoLayout', 'Wrap in auto layout')">Wrap in auto layout</button>
+            <fieldset v-if="frame" :key="frame.id" class="prop-fields flex-controls" :disabled="!!unavailable">
+              <span v-if="unavailable" class="panel-hint">{{ unavailable }}</span>
+              <span class="visually-hidden" role="status">{{ announcement }}</span>
+              <span id="flow-label" class="prop-heading">Direction</span>
+              <div v-rove class="flow-choice" role="group" aria-labelledby="flow-label">
+                <button v-for="mode in (['HORIZONTAL', 'VERTICAL'] as const)" :key="mode" data-rove="mode" type="button"
+                  class="choice-segment" :class="{ selected: frame.layoutMode === mode }" :aria-pressed="frame.layoutMode === mode"
+                  @click="frame.layoutMode !== mode && tuneFrame('Direction ' + sentence(mode), node => editor.setLayoutMode(node.id, mode))">
+                  <svg v-if="frame.layoutMode === mode" class="icon-row" v-bind="SVG"><path d="M20 6L9 17l-5-5" /></svg>{{ sentence(mode) }}
+                </button>
+              </div>
+              <button type="button" class="button-secondary" :class="{ selected: layout.gapAuto.value }"
+                :aria-pressed="layout.gapAuto.value" @click="setGapAuto(!layout.gapAuto.value)">
+                <svg v-if="layout.gapAuto.value" class="icon-row" v-bind="SVG"><path d="M20 6L9 17l-5-5" /></svg>Space between
+              </button>
+              <span v-if="layout.gapAuto.value" id="gap-hint" class="panel-hint">Choose an alignment or turn off Space between to set a gap.</span>
+              <div class="size-grid">
+                <div v-for="{ path, label, commit } in spacingInputs" :key="path" class="field-label">
+                  <label :for="path">{{ label }}</label>
+                  <span class="field-box">
+                    <input :id="path" class="number-input" type="number" step="any" :min="path === 'itemSpacing' ? undefined : 0"
+                      :aria-label="label" :value="drafts[path]?.raw ?? frame[path]" :disabled="path === 'itemSpacing' && layout.gapAuto.value"
+                      :aria-invalid="!!drafts[path]?.error" :aria-describedby="drafts[path]?.error ? path + '-error' : path === 'itemSpacing' && layout.gapAuto.value ? 'gap-hint' : undefined"
+                      @vue:mounted="pending === path && $event.el.focus()"
+                      @input="spacing.input(frame.id, path, ($event.target as HTMLInputElement).value)" @keydown="spacingKey($event, path)" @blur="commit">
+                    <span class="field-unit">px</span>
+                  </span>
+                  <span v-if="drafts[path]?.error" :id="path + '-error'" class="inline-error" role="alert">
+                    <svg class="icon-row" v-bind="SVG"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>{{ drafts[path].error }}
+                  </span>
+                </div>
+              </div>
+              <span id="align-label" class="prop-heading">Alignment</span>
+              <span v-if="['BASELINE', 'STRETCH'].includes(frame.counterAxisAlign)">{{ sentence(frame.counterAxisAlign) }}</span>
+              <div v-rove role="group" aria-labelledby="align-label" class="alignment-grid">
+                <div v-for="start in [0, 3, 6]" :key="start" data-rove-row>
+                  <button v-for="(cell, column) in alignment.slice(start, start + 3)" :key="cell.name" :data-rove="column"
+                    type="button" class="choice-segment" :class="{ selected: cell.selected }" :aria-pressed="cell.selected"
+                    :aria-label="cell.name" :title="cell.name"
+                    @click="!cell.selected && tuneFrame('Alignment ' + cell.name, () => layout.setAlignment(cell.primary, cell.counter))">
+                    <svg class="icon-row" v-bind="SVG"><path v-if="cell.selected" d="M20 6L9 17l-5-5"/><circle v-else cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
+              <span v-if="actionError?.at === 'spacing'" class="inline-error" role="alert">
+                <svg class="icon-row" v-bind="SVG"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>{{ actionError.message }}
+              </span>
+            </fieldset>
           </div>
           <div v-if="constraints.active.value" class="prop-group">
             <h3 class="prop-heading">Constraints</h3>

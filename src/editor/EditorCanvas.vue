@@ -9,6 +9,7 @@ import { pageBeside } from '../engine/pages.ts'
 import { feedbackOpen } from '../pages/feedback.ts'
 import { installClipboard } from './clipboard.ts'
 import { installEasyInput } from './easy-input.ts'
+import ZoomControl from './ZoomControl.vue'
 import { focusSettings, leaveField, switchFocus } from './focus.ts'
 import { followKeyboard } from './keyboard.ts'
 import type { EditorView } from './view.ts'
@@ -16,7 +17,8 @@ import { isPhoneViewport } from './viewport.ts'
 
 // `layout` names the arrangement round the canvas, so its size is looked at again with each new one.
 const props = defineProps<{
-  dialogOpen: boolean; editable: boolean; view: EditorView; layout: string
+  dialogOpen: boolean; editable: boolean; view: EditorView; layout: string; pendingUndo: boolean
+  commitHiddenDrafts: () => boolean
   editText: (id: string) => void; addText: (point: { x: number; y: number }) => void
 }>()
 const emit = defineEmits<{ ready: []; failed: [error: unknown]; download: []; page: [id: string]; open: [file: File]; tell: [message: string] }>()
@@ -44,7 +46,7 @@ useEditorKeyboard({
     // With nothing selected, Tab leaves the canvas, so focus is never trapped there.
     if (target?.tagName === 'A' || (event.key === 'Tab' && (target?.tagName !== 'CANVAS' || !editor.state.selectedIds.size))) return true
     // The engine listens on window in capture, before a panel or the bar can take Escape.
-    if (event.key === 'Escape' && target?.closest('.easy-panel, .easy-selection-bar, #designer-properties')) return true
+    if (event.key === 'Escape' && target?.closest('.easy-panel, .easy-selection-bar, #designer-properties, [data-layer-search]')) return true
     if (event.key === 'Enter' && (target?.tagName === 'SUMMARY' || target?.closest('#easy-layers-panel'))) return true
     if (target?.tagName === 'SELECT' || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return true
     // The engine binds the arrows apart from its shortcuts, so only this holds them back from locked layers.
@@ -52,6 +54,8 @@ useEditorKeyboard({
   },
   shortcuts: [
     { id: 'download', keys: 'Mod+Shift+E', run: () => emit('download') },
+    // The engine disables its shortcut until the first step is recorded.
+    { id: 'undo-draft', keys: 'Mod+Z', history: true, run: () => props.pendingUndo ? editor.undoAction() : false },
     // A Pencil stroke whose mouse is down is no step yet, and without one the engine's Undo and Redo keys do nothing.
     { id: 'drop-stroke', keys: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'], run: () => editor.state.pencilState ? editor.undoAction() : false },
     { id: 'combine-variants', keys: 'Mod+Shift+K', run: () => combineAsVariants(editor) },
@@ -112,10 +116,23 @@ onMounted(() => {
   if (!stage.value) return
   const enabled = () => props.editable && !dialogOpen()
   canvasView = createCanvasView(editor, room())
+  if (import.meta.env.PHONE) {
+    // The shell can supply the edges after mount, without resizing the window.
+    const resized = new ResizeObserver(() => {
+      const root = document.documentElement
+      keyboardOpen = root.hasAttribute('data-keyboard-took') || root.hasAttribute('data-keyboard')
+      fitRoom()
+      const field = root.querySelector('.panel-body :focus')
+      if (keyboardOpen) field?.scrollIntoView({ block: 'nearest' })
+    })
+    resized.observe(stage.value)
+    stops.push(() => resized.disconnect())
+  }
+  const { commitHiddenDrafts } = props
   stops.push(
     followKeyboard(stage.value, open => { keyboardOpen = open; fitRoom() }),
-    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', editText: props.editText, addText: props.addText }),
-    installClipboard(editor, stage.value, { enabled, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
+    installEasyInput(stage.value, editor, { enabled: () => enabled() && props.view === 'easy', commitHiddenDrafts, editText: props.editText, addText: props.addText }),
+    installClipboard(editor, stage.value, { enabled, commitHiddenDrafts, openDesign: file => emit('open', file), tell: message => emit('tell', message) }),
   )
 })
 onUnmounted(() => { for (const stop of stops) stop() })
@@ -126,6 +143,7 @@ onUnmounted(() => { for (const stop of stops) stop() })
     <CanvasRoot @ready.once="emit('ready')" @failed="emit('failed', $event)">
       <CanvasSurface tabindex="0" aria-label="Design canvas" aria-describedby="canvas-keys" style="width: 100%; height: 100%; display: block" />
     </CanvasRoot>
+    <ZoomControl />
     <p id="canvas-keys" class="canvas-keys">Enter opens or edits a layer. Tab goes to the next. F6 goes to its settings. Esc lets go.</p>
   </div>
 </template>

@@ -1,18 +1,13 @@
 import { createHash } from 'node:crypto'
-import { existsSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, globSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { pictureUrl, templatePath, thumbnailUrl } from '../src/templates/paths.ts'
+import { writeFileAtomically } from './write-file-atomically.ts'
 
 async function render(source: string, pictures?: Record<string, string>) {
   // A cache hit shouldn't even start CanvasKit.
   const { renderTemplateThumbnail } = await import('../src/engine/node-thumbnails.ts')
   return renderTemplateThumbnail(source, pictures)
-}
-
-function writeFileAtomically(target: string, data: Uint8Array | string) {
-  mkdirSync(dirname(target), { recursive: true })
-  writeFileSync(target + '.tmp', data)
-  renameSync(target + '.tmp', target)
 }
 
 const cacheInputs = [

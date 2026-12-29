@@ -30,6 +30,7 @@ function makeFakeEditor(name = 'Untitled') {
     },
     replaceGraph(next: unknown) { editor.graph = next as typeof editor.graph; state.sceneVersion++ },
     releaseGraphResources: vi.fn(),
+    isInteractiveEditing: () => false,
     setReadOnly: vi.fn(),
     flushNudge: vi.fn(),
     zoomToFit: vi.fn(),
@@ -589,6 +590,7 @@ describe('loss-proof saving, Open and Save as file', () => {
     const failingStore: BrowserStore = {
       load: async () => null,
       list: async () => [],
+      readPreview: async () => null, savePreview: async () => {},
       save: async () => { throw new Error('QuotaExceededError') },
     }
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1460,5 +1462,83 @@ test('an export that fails after its design was renamed and replaced is retried 
   written.resolve()
   expect(await controller.retryExport(controller.state.exportErrors[0]!.id)).toBe(true)
   expect(picker.mock.calls.at(-1)![0]?.suggestedName).toBe('Renamed.fig')
+  controller.dispose()
+})
+
+test('Recent captures once after each saved state, including the actual conflict copy and a newly opened file', async () => {
+  const editor = makeEditor()
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const ids = ['original', 'copy', 'opened']
+  const controller = createAutosaveController(editor, { store, createId: () => ids.shift()! })
+  controller.markReady()
+  const states: string[] = []
+  vi.spyOn(await import('../engine/recent-preview.ts'), 'recentPreview').mockImplementation(() => {
+    states.push(controller.state.status)
+    return new Uint8Array([states.length])
+  })
+  const save = vi.spyOn(store, 'savePreview')
+  await controller.saveNow()
+  expect(save.mock.calls).toEqual([['original', 1, new Uint8Array([1])]])
+  const original = (await store.load('original'))!
+  await store.save({ ...original.meta, expectedRevision: 1, bytes: original.bytes })
+  await controller.saveNow()
+  expect(controller.state.id).toBe('copy')
+  expect(await controller.openFile(fileFromBytes('Opened.fig', original.bytes))).toBe(true)
+  expect(states).toEqual(['saved', 'saved', 'saved'])
+  expect(save.mock.calls.slice(1)).toEqual([['copy', 1, new Uint8Array([2])], ['opened', 1, new Uint8Array([3])]])
+  controller.dispose()
+})
+
+test.each(['edit', 'dispose', 'interaction', 'graph'])('a held save skips capture after %s', async change => {
+  const editor = makeEditor()
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const controller = createAutosaveController(editor, { store })
+  controller.markReady()
+  const capture = vi.spyOn(await import('../engine/recent-preview.ts'), 'recentPreview').mockReturnValue(new Uint8Array([1]))
+  await controller.saveNow()
+  expect(capture).toHaveBeenCalledOnce()
+  const { save } = store
+  const hold = deferred()
+  const writing = vi.spyOn(store, 'save').mockImplementationOnce(async input => { await hold.promise; return save(input) })
+  const pending = controller.saveNow()
+  await vi.waitFor(() => expect(writing).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  if (change === 'edit') editor.state.sceneVersion++
+  if (change === 'dispose') controller.dispose()
+  if (change === 'interaction') editor.beginInteractiveEdit()
+  if (change === 'graph') vi.spyOn(editor, 'graph', 'get').mockReturnValue(makeEditor().graph)
+  hold.resolve()
+  await pending
+  await controller.flush()
+  expect(capture).toHaveBeenCalledTimes(change === 'edit' ? 2 : 1)
+  if (change === 'edit') expect((await store.list())[0]!.revision).toBe(3)
+  controller.dispose()
+})
+
+test('preview errors and a held preview leave the editable save and file recovery independent', async () => {
+  stubBrowserWindow()
+  const editor = makeEditor()
+  const store = createBrowserStore(createStubIndexedDB().idb)
+  const controller = createAutosaveController(editor, { store })
+  controller.markReady()
+  const failure = new Error('private')
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const held = deferred()
+  vi.spyOn(await import('../engine/recent-preview.ts'), 'recentPreview')
+    .mockImplementationOnce(() => { throw failure }).mockReturnValue(new Uint8Array([1]))
+  vi.spyOn(store, 'savePreview').mockRejectedValueOnce(failure).mockReturnValueOnce(held.promise)
+  for (let revision = 1; revision <= 3; revision++) {
+    await controller.saveNow()
+    expect(controller.state.status).toBe('saved')
+    expect((await store.list())[0]?.revision).toBe(revision)
+  }
+  expect(log.mock.calls).toEqual([['design.preview.save_failed'], ['design.preview.save_failed']])
+  vi.spyOn(store, 'save').mockRejectedValueOnce(failure)
+  await controller.saveNow()
+  expect(controller.state.saveError).toBe('Changes haven’t been saved in this browser.')
+  const write = vi.fn(async () => {})
+  window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write, close: async () => {} }) })
+  expect(await controller.saveAsFile()).toBe(true)
+  expect(write).toHaveBeenCalledOnce()
+  held.resolve()
   controller.dispose()
 })

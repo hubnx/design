@@ -18,6 +18,7 @@ export type DownloadFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'fig'
 export interface DesignExportOptions {
   format: DownloadFormat
   scope: 'page' | 'selection' | 'document'
+  clipboard?: { selectionStillValid: () => boolean }
   scale?: number
   quality?: number
   maxBytes?: number
@@ -88,7 +89,8 @@ export function downloadDimensions(editor: Editor, scope: DesignExportOptions['s
   return bounds && { ...rasterSize(bounds, scale), ...leavesOut && { leavesOut } }
 }
 
-class MissingPicture extends Error {}
+/** Recovery advice for the person editing the design. It can name private layers. */
+export class ExportError extends Error {}
 
 function checkPictures(graph: Editor['graph'], id: string, { includeHidden }: { includeHidden: boolean }) {
   const node = graph.getNode(id)!
@@ -100,7 +102,7 @@ function checkPictures(graph: Editor['graph'], id: string, { includeHidden }: { 
   for (const fill of fills) {
     if (fill.type === 'IMAGE' && (includeHidden || paintShows(fill))
       && (!fill.imageHash || !graph.images.get(fill.imageHash)?.length)) {
-      throw new MissingPicture(`The picture on “${node.name}” is missing. Replace it and try again.`)
+      throw new ExportError(`The picture on “${node.name}” is missing. Replace it and try again.`)
     }
   }
   for (const child of node.childIds) checkPictures(graph, child, { includeHidden })
@@ -215,13 +217,20 @@ async function replaceReusedThumbnail(
 
 export async function exportDesign(editor: Editor, options: DesignExportOptions) {
   const { format, scale = 1, quality, maxBytes } = options
-  // A path or words in progress show on the canvas, so a file without them isn't the design.
-  try { keepOpenPath(editor); keepOpenText(editor) } catch (error) {
-    console.error('design.export.path_failed', format, error)
-    throw new Error('The path or text in progress couldn’t be finished, so nothing was downloaded. Try again.')
+  try {
+    keepOpenPath(editor)
+    // Clipboard images draw the live text. Recording it for a file would split the typing session at Copy.
+    if (!options.clipboard) keepOpenText(editor)
+  } catch {
+    console.error('design.export.path_failed', format)
+    throw new ExportError('The path or text in progress couldn’t be finished, so nothing was downloaded. Try again.')
   }
   try {
     if (format !== 'fig') await waitForFonts(editor)
+    // Copy must never take the page fallback if the selection changed while fonts loaded.
+    if (options.clipboard && !options.clipboard.selectionStillValid()) {
+      throw new ExportError('The selection changed. Select the layers you want to copy and try again.')
+    }
     const request = exportRequest(editor, options)
     const shapes = format === 'svg' && request.target.scope === 'selection' ? await drawAlikeEverywhere(request.graph, request.target.nodeIds) : null
     if (format === 'pdf') await sizePDFsForPaper()
@@ -304,15 +313,15 @@ export async function exportDesign(editor: Editor, options: DesignExportOptions)
       : `Quality lowered from ${chosen}% to ${bestQuality}% to fit under ${size(maxBytes)}.`)
     return result
   } catch (error) {
-    console.error('design.export.failed', format, error)
-    if (error instanceof MissingPicture) throw error
+    console.error('design.export.failed', format)
+    if (error instanceof ExportError) throw error
     if (error instanceof RangeError && isRaster(format)) {
       const side = Math.sqrt(MAX_RASTER_PIXELS)
-      throw new Error(`This image exceeds the pixel count of ${side} × ${side} px. Try a lower scale or a smaller selection.`)
+      throw new ExportError(`This image exceeds the pixel count of ${side} × ${side} px. Try a lower scale or a smaller selection.`)
     }
     if (error instanceof Error && error.message === 'Nothing to export') {
-      throw new Error('There’s nothing to download. Add something to the page or select a visible layer.')
+      throw new ExportError('There’s nothing to download. Add something to the page or select a visible layer.')
     }
-    throw new Error('Couldn’t export this design. Try again or choose another file type.')
+    throw new ExportError('Couldn’t export this design. Try again or choose another file type.')
   }
 }
