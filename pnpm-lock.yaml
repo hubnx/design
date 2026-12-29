@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@hubnx/web-parts':
-        specifier: github:hubnx/web-parts#385ae9fef62415707c87d4fb4162b2a701038a0d
-        version: https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d(modern-screenshot@4.7.0)
+        specifier: github:hubnx/web-parts#1f713cc15e435b9194d1c0c9c9eb34b8b41431a8
+        version: https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8(modern-screenshot@4.7.0)
       '@iconify-json/lucide':
         specifier: ^1.2.161
         version: 1.2.161
@@ -37,8 +37,8 @@ importers:
         version: 3.5.41(typescript@7.0.2)
     devDependencies:
       '@hubnx/phone':
-        specifier: github:hubnx/web-parts#385ae9fef62415707c87d4fb4162b2a701038a0d&path:/phone
-        version: https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d#path:/phone
+        specifier: github:hubnx/web-parts#1f713cc15e435b9194d1c0c9c9eb34b8b41431a8&path:/phone
+        version: https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8#path:/phone
       '@open-pencil/cli':
         specifier: 0.18.0
         version: 0.18.0(typescript@7.0.2)(vite@8.1.4(@types/node@24.19.4)(yaml@2.9.1))(vue@3.5.41(typescript@7.0.2))
@@ -185,13 +185,13 @@ packages:
   '@hpcc-js/wasm-zstd@1.17.0':
     resolution: {integrity: sha512-Kcj7hD+WKj48iVApd4Oswk8GmAz5HWU43HYaAW1OwqyTHtgXPs76RRmekqwSwGLZk7e137syTJdzuoTiYgLV/g==}
 
-  '@hubnx/phone@https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d#path:/phone':
-    resolution: {gitHosted: true, integrity: sha512-8mbi59D7TSdmNS1CxatI8jFQWc1+bxe14KauBWMplpr2jWNyGi3BQJSopigxnKkFUs5PAZt5+AncJPH2srAW8Q==, path: /phone, tarball: https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d}
+  '@hubnx/phone@https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8#path:/phone':
+    resolution: {gitHosted: true, integrity: sha512-CTwY/dGlNTUyBxCinvs7mq9w4/jdSPr6um51f1D7zlLJheT6sfW7hZzKwTV+zZh6Zlv+oySIXQ4p+O8uYie6cw==, path: /phone, tarball: https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8}
     version: 0.1.0
     hasBin: true
 
-  '@hubnx/web-parts@https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d':
-    resolution: {gitHosted: true, integrity: sha512-8mbi59D7TSdmNS1CxatI8jFQWc1+bxe14KauBWMplpr2jWNyGi3BQJSopigxnKkFUs5PAZt5+AncJPH2srAW8Q==, tarball: https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d}
+  '@hubnx/web-parts@https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8':
+    resolution: {gitHosted: true, integrity: sha512-CTwY/dGlNTUyBxCinvs7mq9w4/jdSPr6um51f1D7zlLJheT6sfW7hZzKwTV+zZh6Zlv+oySIXQ4p+O8uYie6cw==, tarball: https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8}
     version: 0.2.0
     peerDependencies:
       modern-screenshot: 4.7.0
@@ -2091,7 +2091,7 @@ snapshots:
 
   '@hpcc-js/wasm-zstd@1.17.0': {}
 
-  '@hubnx/phone@https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d#path:/phone':
+  '@hubnx/phone@https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8#path:/phone':
     dependencies:
       '@capacitor/android': 8.7.1(@capacitor/core@8.7.1)
       '@capacitor/core': 8.7.1
@@ -2101,7 +2101,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@hubnx/web-parts@https://codeload.github.com/hubnx/web-parts/tar.gz/385ae9fef62415707c87d4fb4162b2a701038a0d(modern-screenshot@4.7.0)':
+  '@hubnx/web-parts@https://codeload.github.com/hubnx/web-parts/tar.gz/1f713cc15e435b9194d1c0c9c9eb34b8b41431a8(modern-screenshot@4.7.0)':
     optionalDependencies:
       modern-screenshot: 4.7.0
 
