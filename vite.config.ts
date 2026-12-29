@@ -176,7 +176,7 @@ export default defineConfig({
     '@hubnx/web-parts/feedback-dialog': page('./node_modules/@hubnx/web-parts/feedback-dialog.ts'),
   } },
   // The engine's background workers are bundles of their own, under the same policy.
-  worker: { plugins: () => [textToCodePlugin()] },
+  worker: { plugins: () => [textToCodePlugin(), browserImportsPlugin()] },
   plugins: [
     vue(),
     textToCodePlugin(),
