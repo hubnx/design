@@ -30,6 +30,10 @@ export function isRaster(format: DownloadFormat) {
   return io.getFormat(format)?.category === 'raster'
 }
 
+export function supportsTransparentBackground(format: DownloadFormat) {
+  return format === 'png' || format === 'webp' || format === 'svg'
+}
+
 /** The page's layers. The only frame on a page is the design, so what lies beside it stays out, as in print. */
 function pageLayers({ graph, state }: Editor) {
   // Undoing Add page removes the page on screen a moment before the engine opens another.
@@ -70,7 +74,7 @@ function exportGraph(editor: Editor, nodeIds: string[], { format, transparent }:
   // PDF lays out the page before drawing. Keep siblings in place even for a partial selection.
   const { graph } = extractExportGraph(editor.graph, format === 'pdf'
     ? { scope: 'page', pageId: editor.state.currentPageId } : { scope: 'selection', nodeIds })
-  if (transparent && (format === 'png' || format === 'svg')) {
+  if (transparent && supportsTransparentBackground(format)) {
     for (const id of nodeIds) {
       if (graph.getNode(id)?.type === 'FRAME') graph.updateNode(id, { fills: [] })
     }
@@ -81,7 +85,8 @@ function exportGraph(editor: Editor, nodeIds: string[], { format, transparent }:
 export function downloadDimensions(editor: Editor, scope: DesignExportOptions['scope'], scale: number,
   options?: BackgroundOptions) {
   const nodeIds = exportLayers(editor, scope)
-  const graph = options?.transparent && options.format === 'png' ? exportGraph(editor, nodeIds, options) : editor.graph
+  const graph = options?.transparent && isRaster(options.format) && supportsTransparentBackground(options.format)
+    ? exportGraph(editor, nodeIds, options) : editor.graph
   const bounds = exportBounds(graph, nodeIds)
   // The dialog says so when something beside the design stays out.
   const leavesOut = scope === 'page'

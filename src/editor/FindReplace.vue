@@ -175,8 +175,10 @@ function close() {
 }
 
 function keydown(event: KeyboardEvent) {
-  if ((event.target as Element)?.closest?.('dialog:modal')) return
+  const target = event.target as Element | null
+  if (target?.closest?.('dialog:modal')) return
   if (event.key === 'Escape' && open.value) {
+    if (target?.closest?.('#editor-appearance')) return
     event.preventDefault()
     event.stopImmediatePropagation()
     close()

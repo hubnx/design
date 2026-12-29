@@ -35,6 +35,13 @@
     }
   }
 
+  function press(button) {
+    const { x, y, width, height } = button.getBoundingClientRect()
+    const hit = frame.contentDocument.elementFromPoint(x + width / 2, y + height / 2)
+    if (width < 44 || height < 44 || !button.contains(hit)) throw new Error('An Appearance control is unreachable.')
+    button.click()
+  }
+
   window.phoneSteps = {
     gallery: step(async wait => {
       await open('/instagram-post/', wait)
@@ -50,6 +57,23 @@
         const height = find('#canvas')?.clientHeight
         return height && Math.abs(find('#canvas canvas')?.clientHeight - height) <= 2
       })
+      const workspace = find('.editor-main[data-band="phone"]')
+      if (!workspace) return
+      const uploads = find('.rail-tool[title="Uploads"]')
+      if (!uploads.offsetWidth) throw new Error('The phone tools are missing.')
+      press(find('.appearance-button'))
+      await wait('Appearance must leave the rest of the workspace to the fitted flyer.', () => {
+        const panel = find('#editor-appearance')
+        const stage = find('.canvas-stage')
+        // The 816 × 1056 bake sale flyer needs 16 px clear on each side.
+        const fit = Math.min((stage.clientWidth - 32) / 816, (stage.clientHeight - 32) / 1056)
+        return panel.offsetHeight && panel.offsetHeight <= Math.ceil(frame.clientHeight / 3) && !uploads.offsetWidth
+          && stage.clientHeight === workspace.clientHeight && stage.clientWidth === workspace.clientWidth
+          && Math.abs(find('#canvas canvas').clientHeight - stage.clientHeight) <= 2
+          && find('.zoom-control .percentage').textContent === Math.round(fit * 100) + '%'
+      })
+      press(find('#editor-appearance button'))
+      await wait('Closing Appearance did not restore the tools.', () => uploads.offsetWidth && find('#editor-appearance').hidden)
     }),
     words: step(async wait => {
       const text = find('.rail-tool[title="Text"]')
