@@ -1045,6 +1045,9 @@ test('a phone has the zoom buttons at the end of the settings, off the design', 
   expect(editor.state.zoom).toBeGreaterThan(zoom)
   const styles = readFileSync('src/editor/ZoomControl.vue', 'utf8')
   expect(styles).toContain('.editor-main[data-band="phone"] .canvas-stage > .zoom-control { display: none; }')
+  // Adjust picture takes the place of the other settings only.
+  const panel = readFileSync('src/editor/PictureAdjustments.vue', 'utf8')
+  expect(panel).toContain(':global(.editor-main:has(#adjust-picture) .easy-selection-bar > :not(.zoom-control)),')
 })
 
 test('nobody reads "Empty page" while their design is still opening', async () => {
