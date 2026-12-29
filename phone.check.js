@@ -65,8 +65,8 @@
       await wait('Appearance must leave the rest of the workspace to the fitted flyer.', () => {
         const panel = find('#editor-appearance')
         const stage = find('.canvas-stage')
-        // The 816 × 1056 bake sale flyer needs 16 px clear on each side.
-        const fit = Math.min((stage.clientWidth - 32) / 816, (stage.clientHeight - 32) / 1056)
+        // The 816 × 1056 bake sale flyer needs 28 px clear above it, where its name stands, and 16 px on the other sides.
+        const fit = Math.min((stage.clientWidth - 32) / 816, (stage.clientHeight - 44) / 1056)
         return panel.offsetHeight && panel.offsetHeight <= Math.ceil(frame.clientHeight / 3) && !uploads.offsetWidth
           && stage.clientHeight === workspace.clientHeight && stage.clientWidth === workspace.clientWidth
           && Math.abs(find('#canvas canvas').clientHeight - stage.clientHeight) <= 2
