@@ -1,5 +1,6 @@
 // @vitest-environment vue-client
 import '../engine/test-assets.ts'
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { nextTick, reactive, ref, markRaw } from 'vue'
 import { expect, onTestFinished, test, vi } from 'vitest'
@@ -1042,14 +1043,15 @@ test('a phone has the zoom buttons at the end of the settings, off the design', 
   const { zoom } = editor.state
   click(zoomIn()[0]!)
   expect(editor.state.zoom).toBeGreaterThan(zoom)
-  const styles = readFileSync(new URL('./ZoomControl.vue', import.meta.url), 'utf8')
+  const styles = readFileSync('src/editor/ZoomControl.vue', 'utf8')
   expect(styles).toContain('.editor-main[data-band="phone"] .canvas-stage > .zoom-control { display: none; }')
 })
 
 test('nobody reads "Empty page" while their design is still opening', async () => {
   resetFixture()
+  vi.mocked(downloadDimensions).mockReturnValue(null)
   const { app, ready, root } = mount('?template=flyer/bake-sale-flyer')
-  onTestFinished(() => { app.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  onTestFinished(() => { app.unmount(); vi.mocked(downloadDimensions).mockReturnValue({ width: 1080, height: 1080 }); vi.unstubAllGlobals() })
   const empty = () => findAll(root, node => node.class === 'selection-hint' && textContent(node) === 'Empty page')
   expect(empty()).toHaveLength(0)
   ready()
