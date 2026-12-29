@@ -7,6 +7,7 @@ import {
 } from '@open-pencil/core/text'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { faceStyleKey, parseFontStyle } from '@open-pencil/scene-graph/font-style'
+import { fontStorageError } from '../place.ts'
 import { finish } from '../storage/browser-store.ts'
 import { familyFaces, keepFontsOnOurSite, setFontFamilies, siteFonts } from './fonts.ts'
 
@@ -120,7 +121,7 @@ export async function addUserFont(file: File): Promise<string> {
     tx.objectStore('fonts').put(font, fontKey(font.family, font.style))
     await finish(tx, () => undefined)
   } catch (cause) {
-    throw new FontStorageError('Couldn’t save this font. Check browser storage and try again.', { cause })
+    throw new FontStorageError(fontStorageError, { cause })
   }
   await fontManager.markLoaded(font.family, font.style, data)
   remember([font])

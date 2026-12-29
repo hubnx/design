@@ -3,6 +3,7 @@ import { computed, nextTick, onUnmounted, shallowRef, useTemplateRef, watch } fr
 import { measureDocumentMemory, useEditor } from '../engine/index.ts'
 import { measureLayerMemory } from '../engine/memory-budget.ts'
 import { focusCanvas } from './focus.ts'
+import { thePlace } from '../place.ts'
 
 const editor = useEditor()
 const usage = shallowRef<ReturnType<typeof measureDocumentMemory>>()
@@ -116,8 +117,8 @@ function pictureSize(bytes: number) {
           <path v-else d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
           <path d="M12 9v4m0 4h.01" />
         </svg>
-        <span v-if="full">This design is at the browser's memory limit. Save as file, then remove or shrink the biggest pictures.</span>
-        <span v-else>This design is using {{ percent }}% of what the browser can hold.</span>
+        <span v-if="full">This design is at {{ thePlace }}'s memory limit. Save as file, then remove or shrink the biggest pictures.</span>
+        <span v-else>This design is using {{ percent }}% of what {{ thePlace }} can hold.</span>
       </div>
       <button ref="opener" type="button" class="button-secondary" aria-haspopup="dialog" @click="show">Manage memory</button>
     </div>

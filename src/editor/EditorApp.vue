@@ -8,8 +8,10 @@ import { createDesignEditor, loadTemplateIntoGraph, provideEditor } from '../eng
 import { openPage, showHistoryPages } from '../engine/pages.ts'
 import { createPendingFileStore } from '../pending-file.ts'
 import type { UiSizeChoice } from '../styles/appearance.ts'
+import { thisPlace } from '../place.ts'
 import { getTemplate } from '../templates/catalogue.ts'
 import DownloadDialog from '../download/DownloadDialog.vue'
+import { ANDROID_SAVED_NOTICE } from '../download/hand-over.ts'
 import ClearingNotice from '../storage/ClearingNotice.vue'
 import FileControls from '../storage/FileControls.vue'
 import { createAutosaveController } from '../storage/autosave.ts'
@@ -93,10 +95,23 @@ const downloadButton = useTemplateRef<HTMLButtonElement>('downloadButton')
 // existing live region sees a new child even when its text hasn't changed.
 function liveMessage(message: string) { return { message, key: Symbol() } }
 const announcement = ref(liveMessage(''))
-function announce(message: string) { announcement.value = liveMessage(message) }
+const savedNotice = ref('')
+const dismissSavedButton = useTemplateRef<HTMLButtonElement>('dismissSavedButton')
+function announce(message: string) {
+  announcement.value = liveMessage(message)
+  // Android shows no confirmation of its own when saving to Downloads, so show it visibly too.
+  if (message === ANDROID_SAVED_NOTICE) savedNotice.value = message
+}
+function dismissSavedNotice() {
+  const active = globalThis.document?.activeElement
+  const returning = Boolean(active && active === dismissSavedButton.value)
+  savedNotice.value = ''
+  if (returning) nextTick(() => downloadButton.value?.focus())
+}
 
 function openDownload() {
   announce('')
+  savedNotice.value = ''
   downloadOpen.value = editable.value
 }
 
@@ -111,20 +126,30 @@ async function closeDownload(result: string) {
 // The dialog is about the design it was opened on, so it goes, with a download still under way, once another starts to open.
 watch(editable, ready => { if (!ready) downloadOpen.value = fontsOpen.value = false })
 const failure = ref<{ message: string; retry?: () => void; choose?: boolean } | null>(null)
-const stayed = ref(false)
-watch(() => storage.state.status, status => { if (status === 'saved') stayed.value = false })
-/** The logo right after an edit saves first: an iPhone never asks before it leaves. What can't be saved keeps the person
- * here and says so; pressed again, the link is only a link. */
-async function goToStart(event: MouseEvent) {
+const stayed = ref<'' | 'logo' | 'back'>('')
+let leaving = false
+let unmounted = false
+watch(() => storage.state.status, status => { if (status === 'saved') stayed.value = '' })
+/** The logo and Android Back save first: neither asks before leaving. What can't be saved keeps the person
+ * here and says so; pressed again, the control leaves as usual. */
+async function goToStart(event: Event, via: 'logo' | 'back' = 'logo') {
   const is = (...statuses: string[]) => statuses.includes(storage.state.status)
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || stayed.value || is('idle', 'saved')) return
+  const keys = event as Partial<MouseEvent>
+  if (keys.metaKey || keys.ctrlKey || keys.shiftKey || keys.altKey || stayed.value || is('idle', 'saved')) return
   event.preventDefault()
-  // An edit made during one save is in the next. A path that can't be finished stays unsaved after each.
-  let saves = 0
-  do await storage.saveNow()
-  while (is('unsaved', 'saving') && ++saves < 3)
-  if (is('saved')) window.location.assign('/')
-  else stayed.value = true
+  if (leaving) return
+  leaving = true
+  try {
+    // An edit made during one save is in the next. A path that can't be finished stays unsaved after each.
+    let saves = 0
+    do await storage.saveNow()
+    while (is('unsaved', 'saving') && ++saves < 3)
+    if (unmounted) return
+    if (is('saved')) window.location.assign('/')
+    else stayed.value = via
+  } finally {
+    leaving = false
+  }
 }
 // The report form lies outside the editor, and the engine takes a selected guide away on any Delete or Backspace that window hears.
 const keepGuide = (event: Event) => { if (/^(Delete|Backspace)$/.test((event as KeyboardEvent).code)) event.stopPropagation() }
@@ -176,8 +201,30 @@ async function showPage(id: string) {
 
 const cannotAdd = ref('')
 
+function hasOpenOverlay() {
+  if (downloadOpen.value || fontsOpen.value || auditOpen.value) return true
+  const doc = globalThis.document
+  if (!doc || typeof doc.querySelectorAll !== 'function') return false
+  return [...doc.querySelectorAll('dialog, [popover]')].some(el =>
+    (el as HTMLDialogElement).open || (typeof (el as HTMLElement).hidePopover === 'function' && el.matches?.(':popover-open')))
+}
+
+function onPhoneBack(event: Event) {
+  if (event.defaultPrevented || hasOpenOverlay()) return
+  if (view.band === 'phone' && easyControls.value?.closeOpenPanel()) {
+    event.preventDefault()
+    return
+  }
+  void goToStart(event, 'back')
+}
+
+const phoneBackDoc = globalThis.document
+const listenPhoneBack = typeof phoneBackDoc?.addEventListener === 'function'
+if (listenPhoneBack) phoneBackDoc.addEventListener('phone-back', onPhoneBack)
+
 const onHistoryEvent = () => { historyError.value = null; syncHistory() }
 const stops = [
+  () => { if (listenPhoneBack) phoneBackDoc.removeEventListener('phone-back', onPhoneBack) },
   showHistoryPages(editor, action => {
     const error = spacing.commitAll('hidden')
     if (error) historyError.value = { action, ...liveMessage(error) }
@@ -186,9 +233,9 @@ const stops = [
   guardEdits(editor, storage.commitHiddenDrafts),
   editor.onEditorEvent('history:changed', onHistoryEvent),
   editor.onEditorEvent('edit:discarded', syncHistory),
-  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; onHistoryEvent() }),
+  editor.onEditorEvent('graph:replaced', () => { missedPage.value = ''; cannotAdd.value = ''; savedNotice.value = ''; onHistoryEvent() }),
 ]
-onUnmounted(() => { view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
+onUnmounted(() => { unmounted = true; view.dispose(); storage.dispose(); for (const stop of stops) stop(); editor.dispose() })
 
 const undoHint = computed(() => (canUndo.value ? (undoStep.value ? `Undo ${undoStep.value}` : 'Undo') : 'Nothing to undo'))
 const redoHint = computed(() => (canRedo.value ? (history.value.redo ? `Redo ${history.value.redo}` : 'Redo') : 'Nothing to redo'))
@@ -244,7 +291,7 @@ async function openImported(key: string) {
     console.error('design.import.read_failed', error)
     // The file may still be there, so its address stays too.
     failure.value = {
-      message: 'This browser’s storage couldn’t be read, so the file didn’t open. Try again, or choose it with Open.',
+      message: `${thisPlace}’s storage couldn’t be read, so the file didn’t open. Try again, or choose it with Open.`,
       retry: () => openImported(key),
     }
     return
@@ -357,7 +404,7 @@ async function openTemplate(id: string) {
   </div>
   <div v-if="stayed" class="shell-alert" role="alert">
     <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
-    <span>Your last change isn’t saved, so you’re still here. Press the logo again to leave without it.</span>
+    <span>Your last change isn’t saved, so you’re still here. Press {{ stayed === 'back' ? 'Back' : 'the logo' }} again to leave without it.</span>
   </div>
   <MissingFonts v-if="editable" v-model:open="fontsOpen" />
   <MemoryMeter />
@@ -378,7 +425,12 @@ async function openTemplate(id: string) {
       :left-host="designerLeft" :toolbar-host="designerToolbar" :right-host="designerRight" :spacing="spacing"
       :canvas-ready="editable" :view="view" @page="showPage" />
   </main>
-  <ClearingNotice :storage="storage" />
+  <ClearingNotice :storage="storage" @announce="announce" />
+  <div v-if="savedNotice" class="shell-notice shell-saved">
+    <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+    <span class="shell-notice-text">{{ savedNotice }}</span>
+    <button ref="dismissSavedButton" type="button" class="button-quiet" @click="dismissSavedNotice">Dismiss</button>
+  </div>
   <div class="visually-hidden" data-private :aria-live="downloadOpen ? undefined : 'polite'">
     <span :key="announcement.key">{{ announcement.message }}</span>
     <span :key="historyError?.key">{{ historyError?.message }}</span>

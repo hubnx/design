@@ -9,6 +9,7 @@ function close() {
   open.value = false
   button.value?.focus()
 }
+defineExpose({ focus: () => button.value?.focus() })
 </script>
 
 <template>

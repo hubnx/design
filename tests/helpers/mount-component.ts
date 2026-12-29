@@ -33,7 +33,9 @@ export function mountComponent(component: Component) {
     querySelector: selector => findAll(root, node => '#' + node.id === selector)[0] ?? null,
     createElement(tag) {
       const node: Node = {
-        tag, children: [], focus: noop, scrollIntoView: noop, showModal() { node.open = true }, options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        tag, children: [], focus: noop, scrollIntoView: noop, showModal() { node.open = true },
+        close(value = '') { node.open = false; node.returnValue = value; (node.onClose as (() => void) | undefined)?.() },
+        options: [], getBoundingClientRect: () => ({ left: 0, top: 0 }),
         addEventListener(type: string, fn: EventListener) { node[type] = fn }, removeEventListener: noop,
       }
       if (tag === 'canvas-root') canvas = node

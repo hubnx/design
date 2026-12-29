@@ -27,8 +27,14 @@ export function triggerBrowserDownload(data: Uint8Array | string, mimeType: stri
     // Give the browser time to start reading the file.
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
+  notifyDownloaded(fileName)
+}
+
+export function notifyDownloaded(fileName: string) {
   const format = fileName.split('.').pop()
-  window.dispatchEvent(new CustomEvent('design:downloaded', { detail: { format } }))
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('design:downloaded', { detail: { format } }))
+  }
 }
 
 export const qualityRange = { min: 60, max: 100 }
