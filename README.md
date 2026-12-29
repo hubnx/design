@@ -22,7 +22,7 @@ Open [design.hubnx.com](https://design.hubnx.com/) and pick what you're making: 
 - **Downloads** PNG (with a transparent background if you like), JPG, WebP, SVG, PDF and `.fig`. Pictures come out at up to 3 times the size.
 - **Checks your work**: words that are hard to read on their background, pictures without a description, missing fonts, and the parts of a post that Instagram, TikTok and others cover with their own buttons.
 
-It isn't finished. You can't yet turn one design into every platform's size at once, it comes with ten font families (you can add your own font files), and two people can't work on one design together.
+It isn't finished. You can't yet turn one design into every platform's size at once, it comes with eleven font families (you can add your own font files), and two people can't work on one design together.
 
 Your designs stay in your browser's storage, and a browser can clear that. Safari does it after 7 days without a visit. *Save as file* keeps a copy.
 
@@ -33,8 +33,8 @@ We want hubnx Design to be the best free design app for everyday jobs, and we wo
 ## For developers
 
 - **It's built on [OpenPencil](https://github.com/open-pencil/open-pencil)**, the open-source engine that reads and writes Figma's files and draws with Skia. Only [src/engine/](src/engine/) may call it, and a test fails when another folder does.
-- **A template is a text file**, one small JSX file in [templates/](templates/). Tests check every one's layout, fonts and contrast.
-- **Nothing is uploaded.** The live site's content policy, which your browser shows among the page's response headers, lets the pages connect only to their own server, and to Hub Nexus when you send us feedback.
+- **A template is a text file**, one small JSX file in [templates/](templates/). Tests check each one's words and fonts, and that nothing runs out of its frame.
+- **Your designs are never uploaded.** The one thing the app sends is a feedback report, when you press *Send*. The live site's content policy, which your browser shows among the page's response headers, names the only two servers a page may connect to: its own, and hubnx.com for those reports.
 - It's TypeScript, with Vue in the editor alone. The other pages are plain HTML, so they open fast.
 
 ## Build it yourself

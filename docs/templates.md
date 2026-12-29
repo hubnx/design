@@ -1,12 +1,12 @@
 # Templates
 
-A template is one small JSX file in [templates/](../templates/). Its name starts with the kind of work it's for, so `flyer-summer-camp.jsx` is in the flyer gallery by itself. It's a real layout: a longer headline moves the rest along instead of covering it.
+A template is one small JSX file in [templates/](../templates/). Its file name is lowercase, with digits and hyphens, and starts with the kind of work it's for, so `flyer-summer-camp.jsx` is in the flyer gallery by itself. It's a real layout: a longer headline moves the rest along instead of covering it.
 
-**To add one**, copy a template close to what you have in mind and give it a new name. `pnpm thumbnails` draws its preview and `pnpm dev` shows it in the gallery. Then add it to one of the tests beside it, with the words that must never disappear, and run `pnpm test`.
+**To add one**, copy a template close to what you have in mind and give it a new name. `pnpm thumbnails` draws its preview and `pnpm dev` shows it in the gallery. Then add it to one of the tests beside it, with the names of the layers that must never disappear, such as `'summer-camp': ['Title', 'When', 'Price', 'Booking']` in [flyer-5.test.ts](../templates/flyer-5.test.ts), and run `pnpm test`.
 
 ## The rules
 
-- **Auto layout all the way down.** Frames use `flex`, with `w` and `h` as `fill` or `hug`, and `gap` and padding. Only decoration that's meant to overlap has a loose `x` and `y`, and its name says `decoration`.
+- **Auto layout all the way down.** Frames use `flex`, with `gap` and padding. The outer one has a name and its size in pixels, such as `w={1080} h={1080}`; inside it, `w` and `h` are `fill` or `hug`. Only decoration that's meant to overlap has a loose `x` and `y`, and its name says `decoration`.
 - **Two marks get a template ready for other sizes.** A frame whose name ends in `⇄` puts its children side by side when it's wide and stacks them when it's tall. A layer whose name ends in `?` can go when there's no room, the last one in the file first. The app keeps both marks in the design's data and takes them out of the names. It can't change a design's size by itself yet, so for now only the tests use them.
 - **What a reader acts on never goes**: the name of the event, person or business, the date and time, the place, the price, how to reply or get in, and any word that limits an offer ("up to", "from"). It never carries `?`, and no frame around it does. Decoration and taglines go first, then the smaller pictures, then the main one.
 - **Words a real person would write**, in plain English, with a date, a place and a price, never lorem ipsum.
