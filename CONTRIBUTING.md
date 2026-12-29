@@ -17,7 +17,7 @@ For anything larger than a fix, open an issue first, so you don't build what we 
 | `src/pages/`, `index.html` and the folders named after a kind of work | The start page and the pages around the editor, in plain HTML |
 | `src/editor/` | The editor's window: the Easy and Designer views, panels, menus, keys |
 | `src/engine/` | Everything that touches a design: opening, drawing, changing, checking and exporting it. The only folder that may import `@open-pencil` |
-| `src/storage/` | Keeping designs, fonts and pictures in the browser |
+| `src/storage/` | Keeping designs and their pictures in the browser. The fonts people add: `src/engine/user-fonts.ts` |
 | `src/download/` | The download dialog and its formats |
 | `src/styles/tokens.css` | Every color and size |
 | `phone/`, `phone.config.ts`, `phone.check.js` | The same editor as an app for phones and tablets: its icon, its settings, its check |
@@ -25,7 +25,7 @@ For anything larger than a fix, open an issue first, so you don't build what we 
 
 ## Run and check
 
-With Node 24 and [pnpm](https://pnpm.io):
+With Node 24, [pnpm](https://pnpm.io) and Python 3, which one of the tests reads the sitemap with:
 
 | What | Command |
 |---|---|

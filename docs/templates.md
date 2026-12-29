@@ -2,7 +2,7 @@
 
 A template is one small JSX file in [templates/](../templates/). Its file name is lowercase, with digits and hyphens, and starts with the kind of work it's for, so `flyer-summer-camp.jsx` is in the flyer gallery by itself. It's a real layout: a longer headline moves the rest along instead of covering it.
 
-**To add one**, copy a template close to what you have in mind and give it a new name. `pnpm thumbnails` draws its preview and `pnpm dev` shows it in the gallery. Then add it to one of the tests beside it, with the names of the layers that must never disappear, such as `'summer-camp': ['Title', 'When', 'Price', 'Booking']` in [flyer-5.test.ts](../templates/flyer-5.test.ts), and run `pnpm test`.
+**To add one**, copy a template close to what you have in mind and give it a new name. `pnpm thumbnails` draws its preview and `pnpm dev` shows it in the gallery. Then add it to one of the tests beside it, with the names of the layers that must never disappear, such as `'lawn-care': ['Business', 'Service', 'Rate', 'Scope', 'Area and start', 'Contact']` in [flyer-4.test.ts](../templates/flyer-4.test.ts), and run `pnpm test`. A new slide's name also joins the list `laterSlides` in [slide-looks.test.ts](../src/theme-export/slide-looks.test.ts).
 
 ## The rules
 
