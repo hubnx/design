@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, toRefs, useTemplateRef, watch } from 'vue'
+import { supportsTransparentBackground } from '../engine/export.ts'
 import { downloadDimensions, exportDesign, isRaster, keepOpenPath, useEditor, waitForFonts } from '../engine/index.ts'
 import { copyExport } from './copy-export.ts'
 import {
@@ -16,14 +17,14 @@ const copyButton = useTemplateRef<HTMLButtonElement>('copyButton')
 const measured = ref(false)
 onMounted(async () => {
   dialog.value!.showModal()
-  try { await waitForFonts(editor) } catch (cause) { console.error('design.download.fonts_failed', cause) }
+  try { await waitForFonts(editor) } catch { console.error('design.download.fonts_failed') }
   measured.value = true
 })
 
 // Before the size and the selection are read: ending a path selects it. Without the path, neither is the design's.
 function finishPath() {
-  try { keepOpenPath(editor) } catch (cause) {
-    console.error('design.path.keep_failed', cause)
+  try { keepOpenPath(editor) } catch {
+    console.error('design.path.keep_failed')
     return 'The path in progress couldn’t be finished, so nothing can be downloaded yet. Close this, finish the path and try again.'
   }
 }
@@ -34,8 +35,9 @@ const disabled = computed(() => !!task.value || !!unfinished)
 const error = ref(unfinished)
 const warnings = ref<string[]>([])
 const copied = ref(false)
-const copying = ref(false)
+const working = ref(false)
 const slow = ref(false)
+const downloadProgress = computed(() => working.value && task.value === 'download' ? 'Downloading… 0 of 1' : '')
 const copyLabel = computed(() => {
   if (scope.value !== 'selection' || !editor.state.selectedIds.size) return
   if (prefs.value.format === 'png') return 'Copy as PNG'
@@ -45,16 +47,17 @@ watch(copyLabel, label => {
   if (!label && copyButton.value && document.activeElement === copyButton.value) cancel.value?.focus()
 })
 watch(task, (action, _, cleanup) => {
-  if (action !== 'copy') return
-  const working = setTimeout(() => { copying.value = true }, 300)
+  if (!action) return
+  const announce = setTimeout(() => { working.value = true }, 300)
   const progress = setTimeout(() => { slow.value = true }, 5000)
   cleanup(() => {
-    clearTimeout(working)
+    clearTimeout(announce)
     clearTimeout(progress)
-    copying.value = slow.value = false
+    working.value = slow.value = false
   })
 })
 const hasQuality = computed(() => prefs.value.format === 'jpg' || prefs.value.format === 'webp')
+const showBackgroundHint = computed(() => prefs.value.format === 'webp' && transparent.value)
 const size = computed(() => {
   void editor.state.sceneVersion
   return measured.value ? downloadDimensions(editor, scope.value, scale.value, { format: prefs.value.format, transparent: transparent.value }) : null
@@ -66,8 +69,14 @@ function clearResult() {
   copied.value = false
 }
 
+function dismiss() {
+  dialog.value?.close()
+  task.value = null
+}
+
 async function run(action: 'download' | 'copy') {
   if (disabled.value || !dialog.value?.open) return
+  const graph = editor.graph
   const { format, quality, limit } = prefs.value
   const fileName = buildDownloadFileName(editor.state.documentName, format, scale.value)
   const options = {
@@ -87,12 +96,13 @@ async function run(action: 'download' | 'copy') {
       return
     }
     const result = await exportDesign(editor, options)
-    if (!dialog.value?.open) return
+    if (!dialog.value?.open || editor.graph !== graph) return
     triggerBrowserDownload(result.data, result.mimeType, fileName)
-    saveDownloadPrefs(prefs.value)
+    saveDownloadPrefs({ format, quality, limit })
     warnings.value = result.warnings
     if (!warnings.value.length) dialog.value.close('Download started.')
   } catch (cause) {
+    if (!dialog.value?.open || editor.graph !== graph) return
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     task.value = null
@@ -106,10 +116,10 @@ async function run(action: 'download' | 'copy') {
 
 <template>
   <dialog ref="dialog" role="dialog" aria-modal="true" aria-labelledby="download-title"
-    @cancel.prevent="dialog?.close()" @close="$emit('close', dialog!.returnValue)">
+    @cancel.prevent="dismiss" @close="$emit('close', dialog!.returnValue)">
     <div class="heading">
       <h2 id="download-title">Download</h2>
-      <button ref="cancel" type="button" @click="dialog?.close()">{{ task === 'download' ? 'Cancel' : 'Close' }}</button>
+      <button ref="cancel" type="button" @click="dismiss">{{ task === 'download' ? 'Cancel' : 'Close' }}</button>
     </div>
     <form @submit.prevent="run('download')" @input="clearResult">
       <fieldset :disabled="disabled">
@@ -122,12 +132,15 @@ async function run(action: 'download' | 'copy') {
         <div v-else class="choices" role="group" aria-label="Download scope">
           <label><input v-model="scope" type="radio" value="page" name="scope"> Current page</label>
           <label><input v-model="scope" type="radio" value="selection" name="scope"
+            :aria-description="editor.state.selectedIds.size ? undefined : 'Select a layer in the editor first.'"
             :disabled="!editor.state.selectedIds.size"> Selection</label>
         </div>
         <span v-if="prefs.format !== 'fig' && size?.leavesOut">What lies beside the design is left out.</span>
-        <label v-if="prefs.format === 'png' || prefs.format === 'svg'" class="check">
-          <input v-model="transparent" type="checkbox"> Transparent background
+        <label v-if="supportsTransparentBackground(prefs.format)" class="check">
+          <input v-model="transparent" type="checkbox" :aria-describedby="showBackgroundHint ? 'background-hint' : undefined">
+          Transparent background
         </label>
+        <span v-if="showBackgroundHint" id="background-hint">Removes outer frame backgrounds, including picture fills. Layers inside stay. Without a frame, nothing changes.</span>
         <template v-if="isRaster(prefs.format)">
           <div class="heading">Scale <output v-if="size">{{ size.width }} × {{ size.height }} px</output></div>
           <div class="choices" role="group" aria-label="Scale">
@@ -153,6 +166,7 @@ async function run(action: 'download' | 'copy') {
       <div class="results">
         <div aria-live="polite">
           <slot />
+          <span v-if="downloadProgress" class="visually-hidden">{{ downloadProgress }}</span>
           <div v-if="copied" class="copied">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
             {{ prefs.format === 'png' ? 'PNG copied.' : 'SVG code copied.' }}
@@ -167,10 +181,12 @@ async function run(action: 'download' | 'copy') {
             <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
           </template>
         </div>
-        <progress v-if="slow" aria-label="Copying selection" />
+        <progress v-if="slow" :aria-label="task === 'copy' ? 'Copying selection' : 'Preparing the file'" />
         <button v-if="copyLabel" ref="copyButton" class="button-secondary" type="button" :disabled="disabled"
-          aria-live="polite" @click="run('copy')">{{ copying ? 'Copying…' : copyLabel }}</button>
-        <button class="download" :disabled="disabled">{{ task === 'download' ? 'Downloading…' : 'Download' }}</button>
+          aria-live="polite" @click="run('copy')">{{ working && task === 'copy' ? 'Copying…' : copyLabel }}</button>
+        <button class="download" :disabled="disabled" :aria-description="unfinished">
+          {{ downloadProgress || 'Download' }}
+        </button>
       </div>
     </form>
   </dialog>
@@ -187,8 +203,8 @@ h2 { margin: 0; font-size: var(--text-heading-dialog); font-weight: var(--weight
 .heading { display: flex; align-items: center; justify-content: space-between; }
 form, fieldset { display: grid; gap: var(--space-4); padding: 0; margin: var(--space-2) 0 0; border: 0; min-width: 0; }
 label, .limit { display: grid; gap: var(--space-1); }
-#limit-hint { color: var(--muted); }
-select, button, .choices, .check, input[type=range] { min-height: var(--height-control); }
+#limit-hint, #background-hint { color: var(--muted); }
+select, button, .choices, .check, input[type=range] { min-height: var(--touch-min); }
 select, .heading button, .choices { color: inherit; font: inherit; border: 0; background: var(--surface-2); border-radius: var(--radius); }
 select, button { padding: 0 var(--space-4); }
 .results { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
@@ -201,13 +217,12 @@ input { margin: 0; }
 .choices label { flex: 1; justify-content: center; border-radius: inherit; }
 .choices label:has(:checked) { background: var(--selected); color: var(--accent); }
 :disabled, label:has(input:disabled) { cursor: not-allowed; color: var(--muted); }
-output { font-variant-numeric: var(--font-numeric); }
+output, .download { font-variant-numeric: var(--font-numeric); }
 .download-error { color: var(--wrong); }
 svg { width: var(--icon-row); vertical-align: text-bottom; }
 ul { padding-left: var(--space-4); }
 @media (max-width: 899px), (any-pointer: coarse) {
   dialog { padding: var(--space-4); }
-  select, button, .choices, .check, input[type=range] { min-height: var(--touch-min); }
   .choices label { min-width: var(--touch-min); }
   select { font-size: var(--text-phone-input); }
 }
