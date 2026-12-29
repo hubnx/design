@@ -17,6 +17,7 @@ import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 import { templatePath } from './src/templates/paths.ts'
 import { textToCodePlugin } from './scripts/text-to-code-plugin.ts'
+import { browserImportsPlugin } from './scripts/browser-imports-plugin.ts'
 import { editorPreloadPlugin } from './scripts/engine-preload-plugin.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -175,7 +176,7 @@ export default defineConfig({
     '@hubnx/web-parts/feedback-dialog': page('./node_modules/@hubnx/web-parts/feedback-dialog.ts'),
   } },
   // The engine's background workers are bundles of their own, under the same policy.
-  worker: { plugins: () => [textToCodePlugin()] },
+  worker: { plugins: () => [textToCodePlugin(), browserImportsPlugin()] },
   plugins: [
     vue(),
     textToCodePlugin(),
@@ -183,6 +184,7 @@ export default defineConfig({
     templateMetadata,
     templateTrees,
     editorPreloadPlugin(),
+    browserImportsPlugin(),
     {
       name: 'design-template-pages',
       configResolved(config) {

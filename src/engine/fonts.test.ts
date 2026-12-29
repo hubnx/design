@@ -55,3 +55,14 @@ test('a font download cut off by the network is fetched again on the next try', 
   expect((await loadOurFont('Poppins', 'Regular'))?.byteLength).toBe(1)
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+test('DM Sans, whose file has a comma in its name, is asked for by an address Vite’s own server finds', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(new Uint8Array([1])))
+  vi.stubGlobal('fetch', fetch)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await loadOurFont('DM Sans', 'Regular')
+  // That server reads an address with decodeURI, which leaves %2C as it is.
+  const address = decodeURI(fetch.mock.calls[0]![0])
+  expect(address).toBe('/fonts/dmsans/DMSans[opsz,wght].ttf')
+  expect(readFileSync(`public${address}`).byteLength).toBeGreaterThan(100_000)
+})
