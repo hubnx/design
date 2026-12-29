@@ -102,6 +102,8 @@ test('the warning names the family, opens a dialog, and returns focus on close',
   const view = mount()
   await view.open()
   expect(view.text()).toContain('Font missing. Choose a replacement.')
+  // A report's picture leaves out what is marked, so here the names of the design's fonts.
+  expect(view.element('div')).toMatchObject({ role: 'alert', 'data-private': '' })
   expect(view.text()).toContain(missing.family)
   expect(view.element('svg')).toBeDefined()
   const button = view.element('button', 'Choose replacement')

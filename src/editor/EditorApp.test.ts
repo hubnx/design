@@ -610,9 +610,9 @@ test('Feedback opens on the selected design and keeps the canvas from taking dia
   const selection = new Set(editor.state.selectedIds)
   const active = vi.mocked(useEditorKeyboard).mock.lastCall![0]!.active as () => boolean
   const canCut = () => !window.dispatchEvent(new Event('beforecut', { cancelable: true }))
-  let popup: object | null = null
+  let popup: EventTarget | null = null
   vi.stubGlobal('document', { querySelector: (selector: string) => selector === '.feedback-popup[open]' ? popup : null })
-  openFeedback.mockImplementationOnce(() => { popup = {} })
+  openFeedback.mockImplementationOnce(() => { popup = new EventTarget() })
   expect(active()).toBe(true)
   expect(canCut()).toBe(true)
   expect(button('Feedback')).toBeDefined()

@@ -126,6 +126,12 @@ async function goToStart(event: MouseEvent) {
   if (is('saved')) window.location.assign('/')
   else stayed.value = true
 }
+// The report form lies outside the editor, and the engine takes a selected guide away on any Delete or Backspace that window hears.
+const keepGuide = (event: Event) => { if (/^(Delete|Backspace)$/.test((event as KeyboardEvent).code)) event.stopPropagation() }
+function writeFeedback() {
+  openFeedback(Feedback)
+  document.querySelector('.feedback-popup[open]')?.addEventListener('keydown', keepGuide)
+}
 // A file opened after a failed start leaves that failure behind.
 const activeFailure = computed<typeof failure.value>(() => storage.state.phase !== 'failed' ? null : failure.value ?? (storage.state.loadError
   ? { message: storage.state.loadError, retry: launch.kind === 'document' ? () => openSaved(launch.id) : undefined }
@@ -316,7 +322,7 @@ async function openTemplate(id: string) {
         <AccessibilityCheck v-model:visible="auditOpen" :disabled="!editable" />
         <button ref="downloadButton" type="button" :class="downloadOpen ? 'button-secondary' : 'button-main'" aria-haspopup="dialog"
           aria-keyshortcuts="Control+Shift+E Meta+Shift+E" :disabled="!editable" @click="openDownload">Download</button>
-        <button type="button" class="button-quiet on-site" aria-haspopup="dialog" @click="openFeedback(Feedback)">Feedback</button>
+        <button type="button" class="button-quiet on-site" aria-haspopup="dialog" @click="writeFeedback">Feedback</button>
       </div>
     </div>
   </header>

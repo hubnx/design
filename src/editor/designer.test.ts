@@ -31,6 +31,7 @@ const harness = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('@hubnx/web-parts/feedback-dialog', () => ({ openFeedback: vi.fn() }))
 vi.mock('../engine/index.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../engine/index.ts')>()
   const CanvasRoot = defineComponent({
@@ -288,7 +289,7 @@ test('Escape in Appearance closes it and returns focus without dismissing Find',
   expect(activeElement()).toBe(button('Find and replace'))
 })
 
-test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the canvas, never from Appearance or the title', async key => {
+test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the canvas, never from Appearance, the title or the report form', async key => {
   const { editor, page, root, win, button, click, activeElement } = mountEditor()
   const frame = editor.graph.createNode('FRAME', page.id, { width: 300, height: 240 })
   editor.addGuide(frame.id, 'x', 80)
@@ -303,7 +304,12 @@ test.each(['Backspace', 'Delete'])('%s only deletes an imported guide from the c
   await nextTick()
   const theme = findAll(root, node => node.name === 'theme')[0]!
   const title = findAll(root, node => node['aria-label'] === 'Design title')[0]!
-  for (const control of [activeElement()!, theme, title]) {
+  const form: Node = { tag: 'dialog', children: [], focus: vi.fn(), addEventListener(type: string, fn: EventListener) { if (type === 'keydown') form.onKeydown = fn } }
+  const report: Node = { tag: 'textarea', name: 'report', children: [], parent: form, focus: vi.fn() }
+  vi.stubGlobal('document', { ...globalThis.document, querySelector: (selector: string) => selector === '.feedback-popup[open]' ? form : null })
+  click(button('Feedback'))
+  expect(form.onKeydown).toBeDefined()
+  for (const control of [activeElement()!, theme, title, report]) {
     control.focus()
     const event = win.keydown(control, key)
     expect(owner.guides, String(control['aria-label'] ?? control.name ?? textContent(control))).toHaveLength(1)
