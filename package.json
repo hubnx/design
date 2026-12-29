@@ -17,7 +17,7 @@
     "test": "vitest run --configLoader runner"
   },
   "dependencies": {
-    "@hubnx/web-parts": "github:hubnx/web-parts#1f713cc15e435b9194d1c0c9c9eb34b8b41431a8",
+    "@hubnx/web-parts": "github:hubnx/web-parts#0b00abed945d66460aec506af34476a4db4a6394",
     "@iconify-json/lucide": "^1.2.161",
     "@open-pencil/canvaskit": "0.18.0",
     "@open-pencil/core": "0.18.0",
@@ -28,7 +28,7 @@
     "vue": "3.5.41"
   },
   "devDependencies": {
-    "@hubnx/phone": "github:hubnx/web-parts#1f713cc15e435b9194d1c0c9c9eb34b8b41431a8&path:/phone",
+    "@hubnx/phone": "github:hubnx/web-parts#0b00abed945d66460aec506af34476a4db4a6394&path:/phone",
     "@open-pencil/cli": "0.18.0",
     "@types/node": "^24.19.2",
     "@vitejs/plugin-vue": "^6.0.0",
