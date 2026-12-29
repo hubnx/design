@@ -3,10 +3,15 @@
 import { createIconifyProvider, type IconProvider } from '@open-pencil/core/icons'
 
 export type IconifyJson = { prefix: string; icons: Record<string, unknown>; aliases?: Record<string, { parent: string }>; width?: number; height?: number; info?: { name?: string; total?: number; license?: { title?: string } } }
+// Plain Node, which draws the thumbnails, wants to be told that this is JSON. A build must not be: it leaves an import()
+// that says so as it is written here, and no browser finds a package by its name.
+const lucideSet = () => import.meta.env
+  ? import('@iconify-json/lucide/icons.json')
+  : import('@iconify-json/lucide/icons.json', { with: { type: 'json' } })
 let lucide: Promise<IconifyJson> | undefined
 let loadedLucide: IconifyJson | undefined
 export const loadLucide = () =>
-  (lucide ??= import('@iconify-json/lucide/icons.json', { with: { type: 'json' } })
+  (lucide ??= lucideSet()
     .then((module) => (loadedLucide = (module.default ?? module) as IconifyJson))
     .catch((error) => { lucide = undefined; throw error }))
 

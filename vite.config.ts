@@ -17,6 +17,7 @@ import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
 import { templatePath } from './src/templates/paths.ts'
 import { textToCodePlugin } from './scripts/text-to-code-plugin.ts'
+import { browserImportsPlugin } from './scripts/browser-imports-plugin.ts'
 import { editorPreloadPlugin } from './scripts/engine-preload-plugin.ts'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -183,6 +184,7 @@ export default defineConfig({
     templateMetadata,
     templateTrees,
     editorPreloadPlugin(),
+    browserImportsPlugin(),
     {
       name: 'design-template-pages',
       configResolved(config) {

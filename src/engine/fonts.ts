@@ -44,7 +44,8 @@ const downloads = new Map<string, Promise<ArrayBuffer | null>>()
 function download(file: string): Promise<ArrayBuffer | null> {
   let pending = downloads.get(file)
   if (!pending) {
-    pending = fetch(`/fonts/${file.split('/').map(encodeURIComponent).join('/')}`).then((response) => {
+    // The comma in DM Sans's file stays a comma: Vite's own server doesn't read one back from %2C.
+    pending = fetch(encodeURI(`/fonts/${file}`)).then((response) => {
       if (response.ok) return response.arrayBuffer()
       console.error('design.font.load_failed', file, response.status)
       downloads.delete(file)
