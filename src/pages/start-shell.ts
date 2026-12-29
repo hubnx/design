@@ -3,6 +3,7 @@ import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT }
 import { createPendingFileStore, FileNotRead } from '../pending-file.ts'
 import { isPixelSize, MAX_PAGE_PIXELS } from '../size.ts'
 import { createBrowserStore, RECENT_PAGE_SIZE, UpgradeBlocked, type DesignMeta, type RecentKey } from '../storage/browser-store.ts'
+import { feedbackOpen } from './feedback.ts'
 import './shell.css'
 
 function createCard(href: string, title: string, detail: string) {
@@ -97,6 +98,8 @@ async function openInEditor(file: File | undefined) {
   setComing(key)
   try {
     await pendingFiles.put(key, file)
+    // Feedback may have opened while the file was being stored.
+    if (coming === key && feedbackOpen()) setComing('')
     if (coming === key) {
       window.location.assign(`/editor/?import=${key}`)
       // Still here by then: the person stopped it, or it takes long enough that the browser says so itself.
@@ -128,6 +131,11 @@ const holdsFiles = ({ dataTransfer }: DragEvent) => dataTransfer?.types.includes
 window.addEventListener('dragover', event => {
   if (!holdsFiles(event)) return
   event.preventDefault()
+  if (feedbackOpen()) {
+    delete dropZone.dataset.dragOver
+    event.dataTransfer!.dropEffect = 'none'
+    return
+  }
   event.dataTransfer!.dropEffect = 'copy'
   dropZone.dataset.dragOver = 'true'
 })
@@ -136,12 +144,13 @@ window.addEventListener('drop', event => {
   delete dropZone.dataset.dragOver
   if (!holdsFiles(event)) return
   event.preventDefault()
+  if (feedbackOpen()) return
   void openInEditor(event.dataTransfer!.files[0])
 })
 window.addEventListener('paste', event => {
   const file = event.clipboardData?.files[0]
   // Spreadsheet cells carry a picture of themselves too. In a size field, their text is what's wanted.
-  if (!file || (event.target as Partial<Element>).tagName === 'INPUT') return
+  if (!file || feedbackOpen() || (event.target as Partial<Element>).tagName === 'INPUT') return
   event.preventDefault()
   void openInEditor(file)
 })
@@ -149,6 +158,8 @@ window.addEventListener('paste', event => {
 const designs = createBrowserStore()
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const recent = Object.assign(document.createElement('section'), { id: 'recent-designs' })
+// A report's picture leaves the designs out.
+recent.dataset.private = ''
 const heading = document.createElement('h2')
 heading.textContent = 'Recent'
 const controls = Object.assign(document.createElement('div'), { className: 'open-row' })

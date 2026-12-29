@@ -10,7 +10,7 @@ onMounted(() => dialog.value!.showModal())
 
 <template>
   <!-- The engine checks role before taking keys. Clipboard events also need to stay off the canvas. -->
-  <dialog ref="dialog" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title"
+  <dialog ref="dialog" data-private role="dialog" aria-modal="true" aria-labelledby="shortcuts-title"
     @copy.stop @cut.stop @paste.stop @close="$emit('close')">
     <div class="heading">
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>

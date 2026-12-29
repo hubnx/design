@@ -14,6 +14,7 @@ const footer = `<nav aria-label="About hubnx Design">
   <a href="/privacy/">Privacy</a>
   <a href="/terms/">Terms</a>
   <a href="/licenses/">Licenses</a>
+  <a href="/feedback/">Feedback</a>
 </nav>
 <button type="button" class="appearance-trigger" data-appearance-open aria-haspopup="dialog">Appearance</button>`
 
@@ -29,6 +30,7 @@ export function siteHtml(html: string, { path }: IndexHtmlTransformContext): Ind
       { tag: 'header', injectTo: 'body-prepend', children: '<a href="/"><img src="/favicon.svg" alt="" width="28" height="28">hubnx Design</a>' },
       { tag: 'footer', injectTo: 'body', children: footer },
       { tag: 'script', injectTo: 'body', attrs: { type: 'module', src: '/src/pages/appearance-control.ts' } },
+      { tag: 'script', injectTo: 'body', attrs: { type: 'module', src: '/src/pages/feedback-links.ts' } },
     ],
   }
 }

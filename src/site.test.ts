@@ -1,33 +1,19 @@
-import { readFileSync } from 'node:fs'
-import { relative } from 'node:path'
+import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { LicensesPlaceholder, renderLicenses, shippedPackages } from '@hubnx/web-parts/licenses'
-import { otherApps, type AppSlug } from '@hubnx/web-parts/more-from-hub-nexus'
-import { createServer } from 'vite'
+import { otherApps } from '@hubnx/web-parts/more-from-hub-nexus'
 import { compileTemplate } from 'vue/compiler-sfc'
 import { beforeAll, expect, test } from 'vitest'
-import config, { noticesAtSource } from '../vite.config.ts'
+import { transformedPages } from '../tests/helpers/site-pages.ts'
+import { fontNotices, noticesAtSource } from '../vite.config.ts'
 import { JOBS } from './jobs.ts'
 import { listTemplates, thumbnailUrl } from './templates/catalogue.ts'
 
-const pages: Record<string, string> = {}
-const information = ['about', 'privacy', 'terms', 'licenses']
+let pages: Record<string, string>
+const information = ['about', 'privacy', 'terms', 'licenses', 'feedback']
 
 beforeAll(async () => {
-  // Let Vite insert the tags in document order, without opening a port or watching files.
-  const vite = await createServer({
-    configFile: false, plugins: config.plugins,
-    server: { middlewareMode: true, watch: null, hmr: false, preTransformRequests: false },
-    optimizeDeps: { noDiscovery: true },
-  })
-  try {
-    const inputs = config.build!.rolldownOptions!.input as Record<string, string>
-    for (const [name, file] of Object.entries(inputs)) {
-      pages[name] = await vite.transformIndexHtml('/' + relative('.', file), readFileSync(file, 'utf8'))
-    }
-  } finally {
-    await vite.close()
-  }
+  pages = await transformedPages()
 })
 
 test('every page carries the icon, and every plain page links home once before main and to all information pages after it', () => {
@@ -64,6 +50,12 @@ test('the start page shows every job without a script: the picture its gallery o
   }
 })
 
+test('the privacy page says what a report carries, and where its address in the stores’ forms leads', () => {
+  const html = pages.privacy!.replace(/\s+/g, ' ')
+  for (const words of ['A report you send with <a href="/feedback/">Feedback</a> goes to Hub Nexus', 'The picture leaves out your designs, with their words and names',
+    'keeps each report for 90 days', '<h2 id="delete-a-report">Delete a report</h2>', 'Write to <a href="mailto:design@hubnx.com"']) expect(html).toContain(words)
+})
+
 test('start Tab order runs from home through the jobs and blank size to the footer', () => {
   const order: string[] = []
   compileTemplate({
@@ -81,7 +73,7 @@ test('start Tab order runs from home through the jobs and blank size to the foot
     }] },
   })
   expect(order).toEqual(['/', 'Design jobs', ...JOBS.map(job => job.path), 'w', 'h', 'Create design', 'Open',
-    ...otherApps('design' as AppSlug).map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
+    ...otherApps('design').map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
   expect(pages.start.match(/aria-live="polite"/g)).toHaveLength(1)
   expect(pages.start!.split('</form>')[0]).not.toContain('role="alert"')
 })
@@ -111,11 +103,11 @@ test('information pages have distinct titles and a single heading in the reading
 
 test('About asks what is missing and shows the complete shared list once, excluding Design', () => {
   const html = pages.about
-  expect(html).toContain("<p>We want hubnx Design to be the best free design app. What's missing?</p>")
+  expect(html).toContain(`<p>We want hubnx Design to be the best free design app. What's missing? <a href="/feedback/">Tell us</a>.</p>`)
   expect(html).toMatch(/Canva.*Figma/)
   expect(html).toContain('<h2>More from Hub Nexus</h2>')
   expect(html).toContain('the next-generation productivity suite, free, with AI built in. Design is next.')
-  const siblings = otherApps('design' as AppSlug)
+  const siblings = otherApps('design')
   for (const page of [html, pages.start!.slice(pages.start!.indexOf('<main'))]) {
     const links = [...page.matchAll(/href="(https:[^"]+)" target="_blank" rel="noopener">/g)].map(match => match[1])
     expect(links).toEqual(siblings.map(app => app.address))
@@ -136,4 +128,15 @@ test('installed engine modules include the full notices alongside the WebAssembl
   expect(html).toContain('OpenPencil contributors')
   expect(html).toContain('## Skia')
   expect(html).toContain('The FreeType Project LICENSE')
+})
+
+test('every font the engine brings has its notice on the licenses page', () => {
+  const files = readdirSync(fileURLToPath(new URL('../node_modules/@open-pencil/core/assets/', import.meta.url)))
+  const families = new Set(files.filter(name => /\.(ttf|woff2)$/.test(name)).map(name => name.replace(/(Variable)?(-\w+)?\.\w+$/, '')))
+  // A new one here needs a line in vite.config.ts › fontNotices.
+  expect([...families].sort()).toEqual(['Caveat', 'Inter', 'NotoNaskhArabic', 'OpenPencilEmojiMetrics'])
+  const notices = fontNotices().map(({ text }) => text)
+  for (const owner of ['The Caveat Project Authors', 'The Inter Project Authors', 'The Noto Project Authors (https://github.com/notofonts/arabic)', '2021 Google Inc.']) {
+    expect(notices.filter(text => text.split('\n')[0]!.includes(owner) && text.includes('SIL OPEN FONT LICENSE')), owner).toHaveLength(1)
+  }
 })
