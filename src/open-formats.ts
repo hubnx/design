@@ -1,3 +1,5 @@
+import { inThePlace } from './place.ts'
+
 interface OpenFileFormat { readonly kind: 'fig' | 'svg' | 'raster'; readonly extensions: readonly string[]; readonly mime: string }
 
 const OPEN_FILE_FORMATS: readonly OpenFileFormat[] = [
@@ -20,7 +22,7 @@ export class FigTooLargeError extends Error {
   name = 'FigTooLargeError'
 
   constructor() {
-    const where = import.meta.env.PHONE ? 'on this device' : 'in the browser'
+    const where = import.meta.env.PHONE ? 'on this device' : inThePlace
     super(`This file is too large to open ${where} (over ${MAX_IMPORT_BYTES / MB} MB). Split it into smaller files and try again.`)
   }
 }

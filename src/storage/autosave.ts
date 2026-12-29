@@ -1,5 +1,7 @@
+import { phone } from '@hubnx/phone'
 import { reactive, watch } from 'vue'
-import { buildDownloadFileName, triggerBrowserDownload } from '../download/download.ts'
+import { buildDownloadFileName } from '../download/download.ts'
+import { handOver } from '../download/hand-over.ts'
 import {
   blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
   type Editor, type OpenableFile,
@@ -8,6 +10,7 @@ import { recentPreview } from '../engine/recent-preview.ts'
 import { figFontNotice } from '../engine/user-fonts.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
+import { conflictReason, here } from '../place.ts'
 import { createBrowserStore, UpgradeBlocked, type BrowserStore } from './browser-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
@@ -140,7 +143,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   function saveFailed(error: unknown) {
     console.error('design.autosave.failed')
     state.status = 'error'
-    state.saveError = 'Changes haven’t been saved in this browser.' + (error instanceof UpgradeBlocked ? ' ' + error.message : '')
+    state.saveError = `Changes haven’t been saved ${here}.` + (error instanceof UpgradeBlocked ? ' ' + error.message : '')
     return false
   }
 
@@ -187,7 +190,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
           state.title = copyTitle
           editor.state.documentName = copyTitle
         }
-        notices.design = `Saved as “${copyTitle}” because another tab updated the original.`
+        notices.design = `Saved as “${copyTitle}” ${conflictReason}.`
       } else {
         state.id = targetId; revision = result.meta.revision
       }
@@ -271,7 +274,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         if (!wanted()) return false
         if (!stored) {
           state.phase = 'failed'
-          state.loadError = 'This saved design wasn’t found in this browser. Autosave is off so nothing is overwritten.'
+          state.loadError = `This saved design wasn’t found ${here}. Autosave is off so nothing is overwritten.`
           return false
         }
         if (!await openFigBytes(editor, stored.bytes, { source: 'autosave', wanted })) return false
@@ -398,7 +401,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     // A failure after this is of something this file may lack, so finishing it leaves that alert.
     const known = failures
     let handle: { createWritable(): Promise<FileSystemWritableFileStreamLike> } | null = null
-    if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+    if (!phone && typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
       try {
         // Call directly on window before serializing so the click still counts as user activation.
         handle = await window.showSaveFilePicker({
@@ -410,28 +413,34 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
         return exportFailed(item, 'design.save_as.picker_failed', error, `Couldn’t open the save dialog for “${name}”. Try again.`)
       }
     }
-    return enqueue(async () => {
-      try {
+    try {
+      const snapshot = await enqueue(async () => {
         if (!disposed && item.graph === editor.graph) keepOpenText(editor)
         // As with a save: an editor that closes lets go of its pictures, so the file could lack some.
         const bytes = disposed ? null : await serializeDocument(item, true)
-        if (!bytes || disposed) return false
+        if (!bytes || disposed) return null
         const fonts = figFontNotice(item.graph)
         if (handle) {
           const writable = await handle.createWritable()
           try { await writable.write(bytes); await writable.close() }
           catch (error) { await writable.abort?.().catch(() => {}); throw error }
-        } else {
-          triggerBrowserDownload(bytes, 'application/octet-stream', suggestedName)
+          return { bytes: null, fonts }
         }
-        forgetExports(({ graph }, id) => graph === item.graph && id <= known)
-        state.filesSaved++
-        if (!disposed && item.graph === editor.graph) notices.fonts = fonts
-        return true
-      } catch (error) {
-        return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
+        return { bytes, fonts }
+      })
+      if (!snapshot || disposed) return false
+      // Native save sheets hide the page and trigger visibility-change flushes, so handOver runs outside the autosave queue.
+      if (snapshot.bytes && await handOver(snapshot.bytes, 'application/octet-stream', suggestedName) === null) {
+        return false
       }
-    })
+      forgetExports(({ graph }, id) => graph === item.graph && id <= known)
+      state.filesSaved++
+      if (!disposed && item.graph === editor.graph) notices.fonts = snapshot.fonts
+      return true
+    } catch (error) {
+      if (disposed) return false
+      return exportFailed(item, 'design.save_as.failed', error, `Couldn’t save “${name}” as a file. Try again.`)
+    }
   }
 
   function setTitle(next: string) {

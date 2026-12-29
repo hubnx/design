@@ -2,6 +2,7 @@
 import { CannotAddFiles, createLayerClipboard, type Taken } from '../engine/clipboard.ts'
 import type { Editor } from '../engine/index.ts'
 import { classifyOpenFile } from '../open-formats.ts'
+import { cutOnlyHereNotice } from '../place.ts'
 import { inField } from './focus.ts'
 
 interface ClipboardOptions {
@@ -43,7 +44,7 @@ export function installClipboard(editor: Editor, stage: Element, { enabled, comm
     } catch (error) {
       console.warn('design.copy.only_here', error)
       // Once this tab is closed, what was cut would be nowhere.
-      if (cutting) tell('Your browser let only this tab keep what you cut. Paste it here, or bring it back with Undo.')
+      if (cutting) tell(cutOnlyHereNotice)
     }
     await whole
   }

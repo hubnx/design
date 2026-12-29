@@ -24,6 +24,7 @@ type Tool = typeof panels[number]
 const adjusting = shallowRef<PictureTarget>()
 const adjustButton = useTemplateRef<HTMLButtonElement>('adjustButton')
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
+const layersButton = useTemplateRef<InstanceType<typeof LayersButton>>('layersButton')
 const settings = computed(() => selectedNode.value && easySelection(editor, selectedNode.value.id))
 const picture = computed(() => selectedCount.value === 1 && selectedNode.value?.fills.some(fill => fill.type === 'IMAGE')
   ? pictureTarget(editor, props, settings.value) : undefined)
@@ -113,7 +114,8 @@ function closePanel() {
     nextTick(() => adjustButton.value?.focus())
     return
   }
-  buttons.value?.find(button => button.title === openPanel.value)?.focus()
+  if (openPanel.value === 'Layers') layersButton.value?.focus()
+  else buttons.value?.find(button => button.title === openPanel.value)?.focus()
   props.view.setFolded('left', true)
   panelError.value = null
 }
@@ -134,8 +136,14 @@ function addText(action: ToolAction, point?: Point) {
   }
 }
 
+function closeOpenPanel() {
+  if (!openPanel.value) return false
+  closePanel()
+  return true
+}
+
 function editText(id: string) { runBarAction({ action: 'edit', id }) }
-defineExpose({ editText, addText, openPanel })
+defineExpose({ editText, addText, openPanel, closeOpenPanel })
 
 // Save can happen before blur. Publish each input but undo the whole visit to a field.
 const panelId = useId()
@@ -244,7 +252,7 @@ function runBarAction(request: BarAction) {
     </section>
   </div>
   <div class="easy-selection-bar" role="region" aria-label="Selection" @keydown.esc.stop="focusCanvas(editor)">
-    <LayersButton :model-value="openPanel === 'Layers'" @update:model-value="togglePanel('Layers')" />
+    <LayersButton ref="layersButton" :model-value="openPanel === 'Layers'" @update:model-value="togglePanel('Layers')" />
     <template v-if="editingText">
       <span class="selection-label">Editing text</span>
       <button ref="doneButton" type="button" class="button-secondary" @click="runBarAction({ action: 'commit' })">Done</button>
