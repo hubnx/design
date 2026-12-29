@@ -352,6 +352,23 @@ test('the fourth canvas lost within half a minute, or one that can’t start, sa
   expect(alert()).toBe('')
 })
 
+test('what was being typed on a lost canvas stays in the design, as a step of its own', async () => {
+  const { root, editor, page } = await mountWithText()
+  const layer = editor.graph.createNode('TEXT', page.id, { text: 'Bake Sale' })
+  editor.select([layer.id])
+  editor.startTextEditing(layer.id)
+  editor.textEditor!.selectAll()
+  editor.textEditor!.insert('Sunday market', layer)
+  editor.updateTextEditNode(layer.id, { text: editor.textEditor!.state!.text })
+  await loseCanvas(root)
+  expect(editor.state.editingTextId).toBeNull()
+  expect(layer.text).toBe('Sunday market')
+  expect([...editor.state.selectedIds]).toEqual([layer.id])
+  expect(editor.undo.peekUndo()?.label).toBe('Edit text')
+  editor.undoAction()
+  expect(editor.graph.getNode(layer.id)?.text).toBe('Bake Sale')
+})
+
 test('opening a file after a template failed puts its alert away', async () => {
   resetFixture()
   vi.stubGlobal('indexedDB', createStubIndexedDB().idb)
@@ -1127,23 +1144,6 @@ test('Easy reports the tablet layout to CSS when typing shortens 1024 × 768 to 
   expect(band()).toBe('medium')
   await resize(390, 768)
   expect(band()).toBe('phone')
-})
-
-test('what was being typed on a lost canvas stays in the design, as a step of its own', async () => {
-  const { root, editor, page } = await mountWithText()
-  const layer = editor.graph.createNode('TEXT', page.id, { text: 'Bake Sale' })
-  editor.select([layer.id])
-  editor.startTextEditing(layer.id)
-  editor.textEditor!.selectAll()
-  editor.textEditor!.insert('Sunday market', layer)
-  editor.updateTextEditNode(layer.id, { text: editor.textEditor!.state!.text })
-  await loseCanvas(root)
-  expect(editor.state.editingTextId).toBeNull()
-  expect(layer.text).toBe('Sunday market')
-  expect([...editor.state.selectedIds]).toEqual([layer.id])
-  expect(editor.undo.peekUndo()?.label).toBe('Edit text')
-  editor.undoAction()
-  expect(editor.graph.getNode(layer.id)?.text).toBe('Bake Sale')
 })
 
 test('on a phone, Text and Layers replace each other in the left panel', async () => {
