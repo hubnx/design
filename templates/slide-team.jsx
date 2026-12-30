@@ -8,7 +8,7 @@
       <Rectangle name="Maya portrait" w="fill" h="fill" minH={68} rounded={18} fills={[linearGradient([['#E8D5C4', 0], ['#C68B6B', 0.55], ['#7C3A21', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />
       <Text name="Maya name" w="fill" size={34} font="Playfair Display" weight={700} color="#1C1917">Maya Lin-Patel</Text>
       <Text name="Maya role" w="fill" size={22} font="DM Sans" weight={700} color="#9A3412">Creative Director</Text>
-      <Text name="Maya bio?" w="fill" size={22} font="DM Sans" weight={400} lineHeight="145%" color="#44403C">Twelve years designing art monographs and museum catalogues.</Text>
+      <Text name="Maya bio?" w="fill" size={22} font="DM Sans" weight={400} lineHeight="145%" color="#44403C">Twelve years designing art monographs and museum catalogs.</Text>
     </Frame>
     <Frame name="David card" w="fill" h="fill" flex="col" p={32} gap={18} rounded={24} bg="#FFFFFF">
       <Rectangle name="David portrait" w="fill" h="fill" minH={68} rounded={18} fills={[linearGradient([['#D4E4DC', 0], ['#52796F', 0.55], ['#1B4332', 1]], { transform: [[0.7, 0.7, 0], [-0.7, 0.7, 0.5]] })]} />

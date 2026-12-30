@@ -10,7 +10,7 @@
     </Frame>
     <Frame name="Wordmark stack" w="hug" h="hug" flex="col" items="start" justify="center" gap={14}>
       <Text name="Brand name" size={104} font="Playfair Display" weight={600} italic lineHeight="98%" color="#1E1B18">Marlowe</Text>
-      <Text name="Specialty" size={24} font="Inter" weight={600} letterSpacing="20%" color="#8F3F37">HAIR &amp; COLOUR STUDIO</Text>
+      <Text name="Specialty" size={24} font="Inter" weight={600} letterSpacing="20%" color="#8F3F37">HAIR &amp; COLOR STUDIO</Text>
       <Rectangle name="Accent rule?" w={96} h={2} bg="#8F3F37" />
       <Text name="Tagline?" size={20} font="Inter" weight={400} color="#4A3F3A">Cut, gloss &amp; botanical care</Text>
     </Frame>

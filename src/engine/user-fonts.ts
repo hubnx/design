@@ -150,5 +150,5 @@ export function figFontNotice(graph: SceneGraph) {
   for (const [family, style] of collectGraphFontKeys(graph, [graph.rootId])) {
     if (fileFor(family, style) || computerOnly.value.has(family)) names.add(family)
   }
-  if (names.size) return `The .fig names ${[...names].join(', ')}. Font files stay on this device because licences vary.`
+  if (names.size) return `The .fig names ${[...names].join(', ')}. Font files stay on this device because licenses vary.`
 }

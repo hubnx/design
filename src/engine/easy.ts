@@ -523,7 +523,7 @@ export function easySelection(editor: Editor, id: string) {
       if (!solid || node.fills !== fills || node.styleRuns !== styleRuns) return
       const color = { ...convertColor(parseColor(hex), 'srgb', space), a: solid.color.a }
       const index = shown.fills.indexOf(solid)
-      commit(`Colour ${colorToHex(parseColor(hex))}`, () =>
+      commit(`Color ${colorToHex(parseColor(hex))}`, () =>
         editor.layerChanges(id, { fills: shown.fills.with(index, { ...solid, color }) }), field => field.startsWith(`fills/${index}/`))
     },
     async setFont(family: string, signal?: AbortSignal) {

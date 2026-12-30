@@ -37,7 +37,7 @@ function apply(field?: HTMLInputElement) {
   <template v-else-if="colour">
     <label class="page-colour easy-field">
       Background
-      <input ref="swatch" type="color" aria-label="Background colour" :value="hex" :disabled="colour.locked"
+      <input ref="swatch" type="color" aria-label="Background color" :value="hex" :disabled="colour.locked"
         :aria-describedby="colour.locked || colour.kind === 'none' ? hintId : undefined"
         @change="apply($event.target as HTMLInputElement)" />
       <span v-if="colour.kind === 'none' || colour.locked" :id="hintId" class="selection-hint">

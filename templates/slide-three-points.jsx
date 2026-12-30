@@ -7,7 +7,7 @@
       </Frame>
       <Rectangle name="Violet rule?" w="fill" h={4} bg="#534292" />
       <Text name="Action" w="fill" size={56} font="Poppins" weight={700} color="#282343">Bring a book</Text>
-      <Text name="Instruction" w="fill" size={38} font="Inter" lineHeight="135%" color="#282343">Pick a favourite you’re ready to pass on.</Text>
+      <Text name="Instruction" w="fill" size={38} font="Inter" lineHeight="135%" color="#282343">Pick a favorite you’re ready to pass on.</Text>
     </Frame>
     <Frame name="Recommend" w="fill" h="fill" flex="col" px={48} py={36} gap={18} rounded={32} bg="#FFD2BA">
       <Frame name="Second step" w="fill" h="fill" flex="col" justify="center">

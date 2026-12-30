@@ -221,7 +221,7 @@ test('refuses garbage bytes and SVG bytes with plain messages', async () => {
     `<!DOCTYPE svg [<!ENTITY x "${'b'.repeat(4096)}">]>\n<svg viewBox="0 0 10 10"/>`,
   ]) {
     await expect(pictureLuminancePercentiles(encoder.encode(svg), '#ffffff')).rejects.toThrow(
-      /SVG backgrounds are measured from their own colours/,
+      /SVG backgrounds are measured from their own colors/,
     )
   }
 

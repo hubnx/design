@@ -6,7 +6,7 @@ import { useLocalFonts } from '../src/engine/node-fonts.ts'
 import { templateName } from '../src/engine/template-source.ts'
 
 const facts = {
-  'theatre-play': ['Play', 'Playwright', 'Performance', 'Theatre', 'Tickets'],
+  'theatre-play': ['Play', 'Playwright', 'Performance', 'Theater', 'Tickets'],
   'job-fair': ['District', 'Event', 'Openings', 'Date', 'Hours', 'Place', 'Entry'],
   'charity-run': ['Course', 'Race name', 'Beneficiary', 'Start time', 'Start line', 'Fee', 'Sign up'],
   'museum-exhibit': ['Museum', 'Exhibit', 'Subject', 'Dates', 'Hours', 'Address', 'Admission'],

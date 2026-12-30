@@ -1,5 +1,5 @@
 <Frame name="Agenda slide" w={1920} h={1080} flex="col" bg="#8D2025">
-  <Frame name="Programme ⇄" w="fill" h="fill" flex="row" gap={0}>
+  <Frame name="Program ⇄" w="fill" h="fill" flex="row" gap={0}>
     <Frame name="Screening" w="fill" h="fill" flex="col" px={92} py={64} gap={30}>
       <Text name="Club" w="fill" size={38} font="DM Sans" weight={700} letterSpacing="10%" color="#FFEAC8">FIELD NOTES FILM CLUB</Text>
       <Frame name="Heading" w="fill" h="fill" flex="col" justify="center" gap={24}>

@@ -92,7 +92,7 @@ test.each([
   [{ fonts: { mono: { family: 'system', file: 'fonts/Other.woff2' } } }, /missing file fonts\/Other.woff2/],
   [{ fonts: { mono: { family: 'system', lineHeight: 2.5 } } }, /fonts.mono.*lineHeight.*2.0/],
   [{ fonts: { heading: { ...heading, family: '   ', licence: 'MIT' } } }, /fonts.heading.*missing font family/],
-  [{ fonts: { heading: { ...heading, licence: undefined } } }, /fonts.heading.*licence/],
+  [{ fonts: { heading: { ...heading, licence: undefined } } }, /fonts.heading.*license/],
   [{ fonts: { heading: { ...heading, licence: 'OFL 1.1' } } }, /fonts.heading.*SPDX/],
   [{ fonts: { heading: { ...heading, lineHeight: 2.5 } } }, /fonts.heading.*lineHeight.*2.0/],
   [{ fonts: { heading: { ...heading, lineHeight: 0.79 } } }, /fonts.heading.*lineHeight.*0.8/],

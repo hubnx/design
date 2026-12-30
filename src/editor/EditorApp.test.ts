@@ -1605,7 +1605,7 @@ test('a font that failed on one design says nothing about the next, though its l
   expect(findAll(root, node => node.role === 'alert')).toHaveLength(0)
 })
 
-test('Uploads and Colours share one panel and cancellation keeps the selected picture and history', async () => {
+test('Uploads and Colors share one panel and cancellation keeps the selected picture and history', async () => {
   const { editor, page, root, button } = await mountWithText()
   const canvas = findAll(root, node => node.tag === 'canvas-root')[0]
   click(button('Uploads'))
@@ -1617,12 +1617,12 @@ test('Uploads and Colours share one panel and cancellation keeps the selected pi
   editor.select([shape.id])
   selectedNode.value = shape
   selectedCount.value = 1
-  click(button('Colours'))
+  click(button('Colors'))
   await nextTick()
   expect(button('Add picture')).toBeUndefined()
-  const panel = findAll(root, node => node.id === 'easy-colours-panel')[0]!
+  const panel = findAll(root, node => node.id === 'easy-colors-panel')[0]!
   const colour = findAll(panel, node => node.type === 'color')[0]!
-  expect(textContent(panel)).toContain('Fill colour')
+  expect(textContent(panel)).toContain('Fill color')
   const change = colour.onChange as (event: object) => void
   change({ target: { value: '#ff0000' } })
   await nextTick()
@@ -1631,7 +1631,7 @@ test('Uploads and Colours share one panel and cancellation keeps the selected pi
   fileInput.click = vi.fn()
   click(button('Replace picture'))
   expect(fileInput.click).toHaveBeenCalledOnce()
-  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Colour #FF0000'])
+  expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(['Color #FF0000'])
   expect(findAll(root, node => node.tag === 'canvas-root')[0]).toBe(canvas)
   expect(findAll(root, node => node.class === 'button-main')).toHaveLength(1)
 })

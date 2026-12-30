@@ -28,7 +28,7 @@ function mount(colour: PageColour = solid) {
 test('the swatch follows scene edits and disappears when the page has no single background', async () => {
   const { root, input } = mount()
   expect(textContent(root)).toContain('Background')
-  expect(input()).toMatchObject({ type: 'color', 'aria-label': 'Background colour', value: solid.hex, disabled: false })
+  expect(input()).toMatchObject({ type: 'color', 'aria-label': 'Background color', value: solid.hex, disabled: false })
   vi.mocked(pageColour).mockReturnValue(null)
   editor.state.sceneVersion++
   await nextTick()

@@ -1,7 +1,7 @@
 <Frame name="Art show poster" w={1056} h={1632} flex="col" p={68} gap={30} bg="#F5F1E8">
   <Frame name="Gallery bar" w="fill" h="hug" flex="row" justify="between" items="center">
     <Text name="Gallery" size={22} font="DM Sans" weight={700} letterSpacing="12%" color="#1C1917">ALDERBROOK GALLERY</Text>
-    <Text name="Catalogue?" size={20} font="DM Sans" weight={500} letterSpacing="8%" color="#6B3A2A">EXHIBITION NO. 14</Text>
+    <Text name="Catalog?" size={20} font="DM Sans" weight={500} letterSpacing="8%" color="#6B3A2A">EXHIBITION NO. 14</Text>
   </Frame>
   <Rectangle name="Top rule?" w="fill" h={2} bg="#C8B9A6" />
   <Frame name="Exhibition ⇄" w="fill" h="fill" flex="col" gap={32}>

@@ -35,7 +35,7 @@ export function pageColour(editor: Editor): PageColour | null {
 export function setPageColour(editor: Editor, hex: string) {
   const current = background(editor)
   if (!current || current.colour.kind === 'other' || current.colour.locked) {
-    throw new Error('Background colour is not editable')
+    throw new Error('Background color is not editable')
   }
   const fills = [{ ...colorToFill(hex), opacity: current.opacity ?? 1 }]
   editor.updateNodeWithUndo(current.id, { fills }, `Background ${hex}`)

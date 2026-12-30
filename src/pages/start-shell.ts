@@ -187,7 +187,7 @@ const clear = button('Clear search', clearSearch)
 const retry = button('Retry', () => showRecent(requested))
 const cancel = button('Cancel', () => {
   if (cancel.hidden) return
-  notice('Loading cancelled.')
+  notice('Loading canceled.')
   request.abort()
 })
 controls.append(label, clear, previous, next)

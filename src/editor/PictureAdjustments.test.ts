@@ -173,7 +173,7 @@ test('one temporary panel keeps Replace picture, restores Uploads and focus, and
   expect(button('Add picture')).toBeUndefined()
   expect(button('Replace picture')).toBeDefined()
   expect(view.panel).toBe('Uploads')
-  expect(findAll(root, n => n.tag === 'nav').map(textContent)).toEqual(['ElementsTextUploadsColours'])
+  expect(findAll(root, n => n.tag === 'nav').map(textContent)).toEqual(['ElementsTextUploadsColors'])
   click(button('Close Adjust picture panel'))
   await nextTick()
   expect(opener.focus).toHaveBeenCalled()

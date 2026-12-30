@@ -29,7 +29,7 @@ const steps: Record<Job['slug'], [string, string, string]> = {
   ],
   banner: [
     'Match the template dimensions to the space on your site or profile.',
-    'Edit the headline and keep key words near the centre so they survive a narrow crop.',
+    'Edit the headline and keep key words near the center so they survive a narrow crop.',
     'Download a WebP for your site or a JPG for your profile.',
   ],
   invitation: [
