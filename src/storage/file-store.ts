@@ -10,8 +10,10 @@ export interface Files {
 }
 
 const DAY_MS = 86_400_000
+const LIST_RETRIES = 3
 const VALID_ID = /^[A-Za-z0-9_-]{1,64}$/
 const FILE_NAME = /^([A-Za-z0-9_-]{1,64})\.([1-9]\d*)\.(0|[1-9]\d*)\.(fig|png|json)$/
+const fallbackLocks = new Map<string, Promise<void>>()
 
 interface ParsedFile {
   name: string; stem: string; id: string; revision: number; updatedAt: number; ext: 'fig' | 'png' | 'json'; changed: number
@@ -34,34 +36,35 @@ function scanEntries(entries: { name: string; changed: number }[]) {
   return { parsed, latest }
 }
 
+function withLock<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const webLocks = globalThis.navigator?.locks
+  // Wrap in an async callback so a synchronous throw cannot leave a Web Lock held.
+  if (webLocks?.request) return webLocks.request(`hubnx-design:design:${id}`, async () => await work())
+  const prev = fallbackLocks.get(id) ?? Promise.resolve()
+  const run = prev.then(work, work)
+  const tail = run.then(() => undefined, () => undefined)
+  fallbackLocks.set(id, tail)
+  void tail.finally(() => { if (fallbackLocks.get(id) === tail) fallbackLocks.delete(id) })
+  return run
+}
+
 const compareRecent = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
   b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
 const jsonFirst = (a: ParsedFile, b: ParsedFile) => Number(b.ext === 'json') - Number(a.ext === 'json')
+const wholeTimestamp = (value: number | undefined) =>
+  Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value !== undefined && Number.isFinite(value) ? value : Date.now())))
 const blobOf = (bytes: Uint8Array, type: string) =>
   new Blob([bytes.buffer instanceof ArrayBuffer ? bytes as Uint8Array<ArrayBuffer> : bytes.slice()], { type })
 const jsonBlob = ({ name, job }: Pick<DesignMeta, 'name' | 'job'>) => new Blob([JSON.stringify({ name, job })], { type: 'application/json' })
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i])
 
 export function createFileStore(files: Files, before: ReturnType<typeof createBrowserStore>): BrowserStore & { move(): Promise<void> } {
-  const locks = new Map<string, Promise<void>>()
   let moving: Promise<void> | null = null
   const scan = async () => scanEntries(await files.list())
 
-  function withLock<T>(id: string, work: () => Promise<T>): Promise<T> {
-    const webLocks = globalThis.navigator?.locks
-    // Wrap in an async callback so a synchronous throw cannot leave a Web Lock held.
-    if (webLocks?.request) return webLocks.request(`hubnx-design:design:${id}`, async () => await work())
-    const prev = locks.get(id) ?? Promise.resolve()
-    const run = prev.then(work, work)
-    const tail = run.then(() => undefined, () => undefined)
-    locks.set(id, tail)
-    void tail.finally(() => { if (locks.get(id) === tail) locks.delete(id) })
-    return run
-  }
-
-  async function readMeta(version: ParsedFile): Promise<DesignMeta> {
+  async function readMeta(version: ParsedFile): Promise<DesignMeta | null> {
     const blob = await files.read(`${version.stem}.json`)
-    if (!blob) throw new Error('Design metadata is missing.')
+    if (!blob) return null
     let parsed: { name?: unknown; job?: unknown } | null = null
     try { parsed = JSON.parse(await blob.text()) } catch { /* validated below */ }
     if (!parsed || typeof parsed !== 'object' || typeof parsed.name !== 'string' || (parsed.job !== null && typeof parsed.job !== 'string')) {
@@ -72,33 +75,36 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
 
   async function runMove() {
     try {
-      for (const row of await before.list()) {
-        if (!VALID_ID.test(row.id)) continue
+      const { parsed, latest } = await scan()
+      const now = Date.now()
+      for (const file of parsed.filter(f => latest.get(f.id)?.stem !== f.stem && now - f.changed > DAY_MS).sort(jsonFirst)) {
+        try { await files.remove(file.name) } catch (error) { console.error('design.storage.cleanup_failed', error) }
+      }
+    } catch (error) { console.error('design.storage.cleanup_failed', error) }
+
+    let rows: DesignMeta[]
+    try { rows = await before.list() } catch (error) { console.error('design.storage.move_failed', error); return }
+
+    for (const row of rows) {
+      if (!VALID_ID.test(row.id)) continue
+      try {
         await withLock(row.id, async () => {
           const stored = await before.load(row.id)
           if (!stored) return
           const { meta, bytes } = stored
           const existing = (await scan()).latest.get(row.id)
-          if (existing && existing.revision > meta.revision) { await before.remove(meta.id, meta.revision); return }
-          const stem = `${meta.id}.${meta.revision}.${meta.updatedAt}`
+          if (existing && existing.revision >= meta.revision) { await before.remove(meta.id, meta.revision); return }
+          const stem = `${meta.id}.${meta.revision}.${wholeTimestamp(meta.updatedAt)}`
           await files.write(`${stem}.fig`, blobOf(bytes, 'application/octet-stream'))
+          const readBack = await files.read(`${stem}.fig`)
+          if (!readBack || !sameBytes(bytes, new Uint8Array(await readBack.arrayBuffer()))) throw new Error('Moved design did not match.')
           const preview = await before.readPreview(meta.id, meta.revision)
           if (preview) await files.write(`${stem}.png`, blobOf(preview, 'image/png'))
           await files.write(`${stem}.json`, jsonBlob(meta))
-          const readBack = await files.read(`${stem}.fig`)
-          if (!readBack || !sameBytes(bytes, new Uint8Array(await readBack.arrayBuffer()))) {
-            try { await files.remove(`${stem}.json`) } catch { /* leave before intact */ }
-            throw new Error('Moved design did not match.')
-          }
           await before.remove(meta.id, meta.revision)
         })
-      }
-      const { parsed, latest } = await scan()
-      const now = Date.now()
-      for (const file of parsed.filter(f => latest.get(f.id)?.stem !== f.stem && now - f.changed > DAY_MS).sort(jsonFirst)) {
-        await files.remove(file.name)
-      }
-    } catch (error) { console.error('design.storage.move_failed', error) }
+      } catch (error) { console.error('design.storage.move_failed', error) }
+    }
   }
 
   return {
@@ -108,6 +114,7 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
         const current = (await scan()).latest.get(id)
         if (!current) return before.load(id)
         const meta = await readMeta(current)
+        if (!meta) throw new Error('Design metadata is missing.')
         const fig = await files.read(`${current.stem}.fig`)
         if (!fig) throw new Error('Design file is missing.')
         return { meta, bytes: new Uint8Array(await fig.arrayBuffer()) }
@@ -122,7 +129,7 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
         const currentRevision = current?.revision ?? beforeRevision
         if (currentRevision !== input.expectedRevision) return { status: 'conflict' as const, currentRevision }
         const meta: DesignMeta = {
-          id: input.id, name: input.name, job: input.job, updatedAt: input.updatedAt ?? Date.now(), revision: currentRevision + 1,
+          id: input.id, name: input.name, job: input.job, updatedAt: wholeTimestamp(input.updatedAt), revision: currentRevision + 1,
         }
         const stem = `${meta.id}.${meta.revision}.${meta.updatedAt}`
         await files.write(`${stem}.fig`, blobOf(input.bytes, 'application/octet-stream'))
@@ -141,37 +148,35 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
       const limit = page ? RECENT_PAGE_SIZE + 1 : Infinity
       const after = page?.after && { updatedAt: page.after[0], id: page.after[1] }
       return inTime(async stop => {
-        const { latest } = await scan()
+        // Ask before first so a design moved to files and removed from before stays visible in at least one read.
+        const beforeRows = (await before.list()).filter(row =>
+          (!after || compareRecent(row, after) > 0) && (!query || row.name.toLowerCase().includes(query)),
+        )
         stop.throwIfAborted()
-        const candidates: (DesignMeta | ParsedFile)[] = []
-        if (!page) {
-          for (const row of await before.list()) if (!latest.has(row.id)) candidates.push(row)
-        } else {
-          let cursor = page.after
-          while (candidates.length < limit) {
-            stop.throwIfAborted()
-            const batch = await before.list({ query: page.query, after: cursor, signal: stop })
-            for (const row of batch) if (!latest.has(row.id) && candidates.length < limit) candidates.push(row)
-            if (batch.length <= RECENT_PAGE_SIZE) break
-            const last = batch.at(-1)!
-            cursor = [last.updatedAt, last.id]
-          }
-        }
-        stop.throwIfAborted()
-        for (const version of latest.values()) if (!after || compareRecent(version, after) > 0) candidates.push(version)
-        candidates.sort(compareRecent)
-        const rows: DesignMeta[] = []
-        for (const item of candidates) {
-          if (rows.length >= limit) break
+        attempt: for (let retry = 0; ; retry++) {
+          const { latest } = await scan()
           stop.throwIfAborted()
-          if (!('stem' in item)) { rows.push(item); continue }
-          try {
-            const meta = await readMeta(item)
+          const candidates: (DesignMeta | ParsedFile)[] = beforeRows.filter(row => !latest.has(row.id))
+          for (const version of latest.values()) if (!after || compareRecent(version, after) > 0) candidates.push(version)
+          candidates.sort(compareRecent)
+          const rows: DesignMeta[] = []
+          for (const item of candidates) {
+            if (rows.length >= limit) break
             stop.throwIfAborted()
-            if (!query || meta.name.toLowerCase().includes(query)) rows.push(meta)
-          } catch { if (stop.aborted) throw stop.reason; console.error('design.storage.meta_read_failed') }
+            if (!('stem' in item)) { rows.push(item); continue }
+            try {
+              const meta = await readMeta(item)
+              stop.throwIfAborted()
+              if (!meta) {
+                if (retry < LIST_RETRIES) continue attempt
+                console.error('design.storage.meta_read_failed')
+                continue
+              }
+              if (!query || meta.name.toLowerCase().includes(query)) rows.push(meta)
+            } catch { if (stop.aborted) throw stop.reason; console.error('design.storage.meta_read_failed') }
+          }
+          return rows
         }
-        return rows
       }, page?.signal)
     },
     readPreview(id, revision, signal) {

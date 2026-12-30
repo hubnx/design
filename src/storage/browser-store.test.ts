@@ -261,23 +261,44 @@ test('remove deletes meta, bytes and previews in one transaction only while revi
   await store.save({ ...draft, id: 'doc-1', bytes: new Uint8Array([3, 4]), expectedRevision: 1, updatedAt: 20 })
   await store.savePreview('doc-1', 2, new Uint8Array([7, 6]))
 
+  async function readRaw(id: string) {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = stub.idb.open(DB_NAME, 2)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    const tx = db.transaction(['meta', 'bytes', 'previews'], 'readonly')
+    const meta = tx.objectStore('meta').get(id)
+    const bytes = tx.objectStore('bytes').get(id)
+    const preview = tx.objectStore('previews').get(id)
+    return finish(tx, () => { db.close(); return { meta: meta.result, bytes: bytes.result, preview: preview.result } })
+  }
+
+  // Confirm all three rows exist before removal.
+  expect(await readRaw('doc-1')).toEqual({
+    meta: { id: 'doc-1', name: 'Draft', job: null, updatedAt: 20, revision: 2 },
+    bytes: new Uint8Array([3, 4]),
+    preview: { revision: 2, png: new Uint8Array([7, 6]) },
+  })
+
   // Stale revision removes nothing.
   stub.transactions.length = 0
   await store.remove('doc-1', 1)
   expect(stub.transactions).toEqual([{ stores: ['meta', 'bytes', 'previews'], mode: 'readwrite' }])
-  expect((await store.load('doc-1'))?.bytes).toEqual(new Uint8Array([3, 4]))
-  expect(await store.readPreview('doc-1', 2)).toEqual(new Uint8Array([7, 6]))
+  expect(await readRaw('doc-1')).toEqual({
+    meta: { id: 'doc-1', name: 'Draft', job: null, updatedAt: 20, revision: 2 },
+    bytes: new Uint8Array([3, 4]),
+    preview: { revision: 2, png: new Uint8Array([7, 6]) },
+  })
 
-  // Matching revision removes all three stores in one transaction.
+  // Matching revision removes all three stores in one transaction; inspect bytes and previews directly before any new write.
   stub.transactions.length = 0
   await store.remove('doc-1', 2)
   expect(stub.transactions).toEqual([{ stores: ['meta', 'bytes', 'previews'], mode: 'readwrite' }])
+  expect(await readRaw('doc-1')).toEqual({ meta: undefined, bytes: undefined, preview: undefined })
   expect(await store.load('doc-1')).toBeNull()
   expect(await store.list()).toEqual([])
   expect(await store.readPreview('doc-1', 2)).toBeNull()
-  // Also confirm bytes and previews rows themselves are gone, not just meta.
-  await store.save({ ...draft, id: 'doc-1', bytes: new Uint8Array([5]), expectedRevision: 0, updatedAt: 30 })
-  expect(await store.readPreview('doc-1', 1)).toBeNull()
   // Removing a missing design is a harmless no-op.
   await expect(store.remove('missing', 1)).resolves.toBeUndefined()
 })

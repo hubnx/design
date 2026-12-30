@@ -379,32 +379,291 @@ test('load throws on missing .fig or unreadable .json, while list leaves out onl
   expect((await store.list()).map(row => row.id)).toEqual(['no-fig', 'good'])
 })
 
-test('move runs once when called twice at once, stops and logs on mismatch or write error, and continues on next call', async () => {
+test('move runs once when called twice at once, skips a design that fails to read, write or verify, and moves it on retry', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+
+  const seed = [
+    { id: 'old', name: 'Old', job: null, bytes: new Uint8Array([1, 1]), updatedAt: 100, preview: new Uint8Array([10]) },
+    { id: 'mid', name: 'Mid', job: 'flyer' as const, bytes: new Uint8Array([2, 2, 2]), updatedAt: 200, preview: new Uint8Array([20, 21]) },
+    { id: 'top', name: 'Top', job: 'poster' as const, bytes: new Uint8Array([3, 3, 3, 3]), updatedAt: 300, preview: new Uint8Array([30, 31, 32]) },
+  ]
+  async function setupThree() {
+    const stub = createStubIndexedDB()
+    const before = createBrowserStore(stub.idb)
+    for (const item of seed) {
+      await before.save({ id: item.id, name: item.name, job: item.job, bytes: item.bytes, expectedRevision: 0, updatedAt: item.updatedAt })
+      await before.savePreview(item.id, 1, item.preview)
+    }
+    const mem = createMemoryFiles()
+    return { stub, before, mem, store: createFileStore(mem.files, before) }
+  }
+
+  // 1. Middle design cannot be read from before: top and old move to files, mid stays whole in before.
+  {
+    const { before, mem, store } = await setupThree()
+    const baseLoad = before.load.bind(before)
+    let failedOnce = false
+    before.load = async id => {
+      if (id === 'mid' && !failedOnce) { failedOnce = true; throw new Error('Corrupt IndexedDB row') }
+      return baseLoad(id)
+    }
+    log.mockClear()
+    await store.move()
+    expect(log).toHaveBeenCalledWith('design.storage.move_failed', expect.any(Error))
+    expect((await before.list()).map(r => r.id)).toEqual(['mid'])
+    expect([...mem.entries.keys()].filter(k => k.endsWith('.json')).sort()).toEqual(['old.1.100.json', 'top.1.300.json'])
+    expect([...(await before.load('mid'))!.bytes]).toEqual([2, 2, 2])
+    expect(await before.readPreview('mid', 1)).toEqual(new Uint8Array([20, 21]))
+
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect([...(await store.load('mid'))!.bytes]).toEqual([2, 2, 2])
+    expect(await store.readPreview('mid', 1)).toEqual(new Uint8Array([20, 21]))
+  }
+
+  // 2. Middle design cannot be written to files: top and old move to files, mid stays whole in before without a committed .json.
+  {
+    const { before, mem, store } = await setupThree()
+    const baseWrite = mem.files.write
+    let failedOnce = false
+    mem.files.write = async (name, file) => {
+      if (name === 'mid.1.200.fig' && !failedOnce) { failedOnce = true; throw new Error('No space left') }
+      return baseWrite(name, file)
+    }
+    log.mockClear()
+    await store.move()
+    expect(log).toHaveBeenCalledWith('design.storage.move_failed', expect.any(Error))
+    expect((await before.list()).map(r => r.id)).toEqual(['mid'])
+    expect([...mem.entries.keys()].filter(k => k.endsWith('.json')).sort()).toEqual(['old.1.100.json', 'top.1.300.json'])
+    expect([...(await before.load('mid'))!.bytes]).toEqual([2, 2, 2])
+    expect(await before.readPreview('mid', 1)).toEqual(new Uint8Array([20, 21]))
+
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect([...(await store.load('mid'))!.bytes]).toEqual([2, 2, 2])
+  }
+
+  // 3. Rejected verification read leaves no .json committed, keeps the failed design in before, and still moves the rest.
+  {
+    const { before, mem, store } = await setupThree()
+    const baseRead = mem.files.read
+    let failedOnce = false
+    mem.files.read = async name => {
+      if (name === 'mid.1.200.fig' && !failedOnce) { failedOnce = true; throw new Error('Disk read error') }
+      return baseRead(name)
+    }
+    log.mockClear()
+    await store.move()
+    expect(log).toHaveBeenCalledWith('design.storage.move_failed', expect.any(Error))
+    expect(mem.entries.has('mid.1.200.json')).toBe(false)
+    expect((await before.list()).map(r => r.id)).toEqual(['mid'])
+    expect([...mem.entries.keys()].filter(k => k.endsWith('.json')).sort()).toEqual(['old.1.100.json', 'top.1.300.json'])
+    expect([...(await store.load('mid'))!.bytes]).toEqual([2, 2, 2])
+  }
+
+  // 4. Corrupt read-back on mid keeps mid uncommitted in before, moves top and old, and concurrent move() writes once.
+  {
+    const { before, mem, store } = await setupThree()
+    const baseRead = mem.files.read
+    let corruptedOnce = false
+    mem.files.read = async name => {
+      if (name === 'mid.1.200.fig' && !corruptedOnce) { corruptedOnce = true; mem.corruptNextRead = true }
+      return baseRead(name)
+    }
+    log.mockClear()
+    await Promise.all([store.move(), store.move()])
+    expect(log).toHaveBeenCalledWith('design.storage.move_failed', expect.any(Error))
+    expect(mem.entries.has('mid.1.200.json')).toBe(false)
+    expect((await before.list()).map(r => r.id)).toEqual(['mid'])
+    expect([...mem.entries.keys()].filter(k => k.endsWith('.json')).sort()).toEqual(['old.1.100.json', 'top.1.300.json'])
+
+    mem.writes.length = 0
+    await Promise.all([store.move(), store.move()])
+    expect(await before.list()).toEqual([])
+    expect(mem.writes).toEqual(['mid.1.200.fig', 'mid.1.200.png', 'mid.1.200.json'])
+    expect([...(await store.load('mid'))!.bytes]).toEqual([2, 2, 2])
+  }
+})
+
+test('list retries from the scan when autosave replaces a .json mid-read, and drops only a row still missing after 3 retries', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   onTestFinished(() => log.mockRestore())
 
   const stub = createStubIndexedDB()
-  const before = createBrowserStore(stub.idb)
-  await before.save({ id: 'a', name: 'A', job: null, bytes: new Uint8Array([1, 2]), expectedRevision: 0, updatedAt: 100 })
-  await before.save({ id: 'b', name: 'B', job: null, bytes: new Uint8Array([3, 4]), expectedRevision: 0, updatedAt: 200 })
+  const mem = createMemoryFiles()
+  const store = createFileStore(mem.files, createBrowserStore(stub.idb))
+  await store.save({ id: 'old', name: 'Old', job: null, bytes: new Uint8Array([1]), expectedRevision: 0, updatedAt: 100 })
+  await store.save({ id: 'mid', name: 'Mid', job: null, bytes: new Uint8Array([2]), expectedRevision: 0, updatedAt: 200 })
 
+  // Autosave finishes after scan() saw old.1.100.json and before readMeta reads it, moving 'old' to the top of the order.
+  const baseRead = mem.files.read
+  let raced = false
+  mem.files.read = async name => {
+    if (name === 'old.1.100.json' && !raced) {
+      raced = true
+      await store.save({ id: 'old', name: 'Old Updated', job: 'flyer', bytes: new Uint8Array([9]), expectedRevision: 1, updatedAt: 300 })
+    }
+    return baseRead(name)
+  }
+  const rows = await store.list()
+  mem.files.read = baseRead
+  expect(rows.map(r => [r.id, r.name, r.revision])).toEqual([['old', 'Old Updated', 2], ['mid', 'Mid', 1]])
+  expect(log).not.toHaveBeenCalled()
+
+  // Also works when listing a single design (must not falsely report empty "No saved designs yet").
+  const singleMem = createMemoryFiles()
+  const singleStore = createFileStore(singleMem.files, createBrowserStore(createStubIndexedDB().idb))
+  await singleStore.save({ id: 'only', name: 'V1', job: null, bytes: new Uint8Array([1]), expectedRevision: 0, updatedAt: 10 })
+  const baseSingleRead = singleMem.files.read
+  let singleRaced = false
+  singleMem.files.read = async name => {
+    if (name === 'only.1.10.json' && !singleRaced) {
+      singleRaced = true
+      await singleStore.save({ id: 'only', name: 'V2', job: null, bytes: new Uint8Array([2]), expectedRevision: 1, updatedAt: 20 })
+    }
+    return baseSingleRead(name)
+  }
+  expect((await singleStore.list({})).map(r => [r.id, r.name, r.revision])).toEqual([['only', 'V2', 2]])
+
+  // A .json that stays missing on every read retries 3 times (4 scans total), logs once, and leaves only that row out.
+  let scans = 0
+  const baseList = mem.files.list
+  mem.files.list = async () => { scans++; return baseList() }
+  mem.files.read = async name => name === 'mid.1.200.json' ? null : baseRead(name)
+  log.mockClear()
+  const afterExhausted = await store.list()
+  expect(scans).toBe(4)
+  expect(afterExhausted.map(r => r.id)).toEqual(['old'])
+  expect(log).toHaveBeenCalledWith('design.storage.meta_read_failed')
+
+  // A damaged .json leaves only its own row out without retrying.
+  scans = 0
+  mem.files.read = baseRead
+  mem.entries.set('mid.1.200.json', { bytes: new TextEncoder().encode('{broken'), changed: 200 })
+  log.mockClear()
+  expect((await store.list()).map(r => r.id)).toEqual(['old'])
+  expect(scans).toBe(1)
+  expect(log).toHaveBeenCalledWith('design.storage.meta_read_failed')
+})
+
+test('list reads before ahead of files so a design migrating concurrently is never lost or duplicated', async () => {
+  const stub = createStubIndexedDB()
+  const before = createBrowserStore(stub.idb)
+  await before.save({ id: 'migrating', name: 'Migrating', job: 'flyer', bytes: new Uint8Array([1, 2]), expectedRevision: 0, updatedAt: 100 })
   const mem = createMemoryFiles()
   const store = createFileStore(mem.files, before)
 
-  // Corrupt read-back on newest design ('b'): must not delete 'b' from before and must not move 'a' yet.
-  mem.corruptNextRead = true
-  await Promise.all([store.move(), store.move()])
-  expect(log).toHaveBeenCalledWith('design.storage.move_failed', expect.any(Error))
-  expect((await before.list()).map(r => r.id)).toEqual(['b', 'a'])
-  expect([...(await store.load('b'))!.bytes]).toEqual([3, 4])
-
-  // Next call moves both cleanly (newest first), and calling twice at once writes each file only once.
-  mem.writes.length = 0
-  await Promise.all([store.move(), store.move()])
+  // Case 1: migration commits and deletes from before right after files.list captures an empty snapshot.
+  const baseList = mem.files.list
+  let triggered = false
+  mem.files.list = async () => {
+    const snapshot = await baseList()
+    if (!triggered) {
+      triggered = true
+      mem.files.list = baseList
+      await store.move()
+    }
+    return snapshot
+  }
+  expect((await store.list()).map(r => r.id)).toEqual(['migrating'])
   expect(await before.list()).toEqual([])
-  expect(mem.writes).toEqual(['b.1.200.fig', 'b.1.200.json', 'a.1.100.fig', 'a.1.100.json'])
-  expect([...(await store.load('a'))!.bytes]).toEqual([1, 2])
-  expect([...(await store.load('b'))!.bytes]).toEqual([3, 4])
+
+  // Case 2: migration commits and deletes from before between before.list() and files.list() (deduplicated).
+  await before.save({ id: 'migrating-2', name: 'Migrating 2', job: 'poster', bytes: new Uint8Array([3, 4]), expectedRevision: 0, updatedAt: 200 })
+  let triggered2 = false
+  mem.files.list = async () => {
+    if (!triggered2) {
+      triggered2 = true
+      mem.files.list = baseList
+      await store.move()
+    }
+    return baseList()
+  }
+  expect((await store.list()).map(r => r.id)).toEqual(['migrating-2', 'migrating'])
+})
+
+test('move clears stale leftovers before migrating and continues migrating when leftover cleanup fails', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+  vi.setSystemTime(10 * DAY_MS)
+
+  // 1. Stale orphan occupies all remaining space until cleared before the first write.
+  const stub = createStubIndexedDB()
+  const before = createBrowserStore(stub.idb)
+  await before.save({ id: 'doc', name: 'Doc', job: null, bytes: new Uint8Array([1, 2, 3]), expectedRevision: 0, updatedAt: 100 })
+  const mem = createMemoryFiles()
+  mem.entries.set('abandoned.1.50.fig', { bytes: new Uint8Array([9, 9, 9]), changed: 0 })
+  const baseWrite = mem.files.write
+  mem.files.write = async (name, file) => {
+    if (mem.entries.has('abandoned.1.50.fig')) throw new Error('No space left')
+    return baseWrite(name, file)
+  }
+  const store = createFileStore(mem.files, before)
+  await store.move()
+  expect(mem.entries.has('abandoned.1.50.fig')).toBe(false)
+  expect(await before.list()).toEqual([])
+  expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+
+  // 2. If clearing a stale leftover fails, the error is logged and migration still proceeds.
+  const stub2 = createStubIndexedDB()
+  const before2 = createBrowserStore(stub2.idb)
+  await before2.save({ id: 'doc2', name: 'Doc 2', job: null, bytes: new Uint8Array([4, 5]), expectedRevision: 0, updatedAt: 200 })
+  const mem2 = createMemoryFiles()
+  mem2.entries.set('stuck.1.50.fig', { bytes: new Uint8Array([8]), changed: 0 })
+  mem2.failNextRemove = new Error('Busy')
+  log.mockClear()
+  const store2 = createFileStore(mem2.files, before2)
+  await store2.move()
+  expect(log).toHaveBeenCalledWith('design.storage.cleanup_failed', expect.any(Error))
+  expect(await before2.list()).toEqual([])
+  expect([...(await store2.load('doc2'))!.bytes]).toEqual([4, 5])
+})
+
+test('without navigator.locks, two store instances in the same page still serialize saves for the same design', async () => {
+  setProcessLocks(undefined)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+
+  const stub = createStubIndexedDB()
+  const before = createBrowserStore(stub.idb)
+  const mem = createMemoryFiles()
+  const storeA = createFileStore(mem.files, before)
+  const storeB = createFileStore(mem.files, before)
+
+  const [a, b] = await Promise.all([
+    storeA.save({ id: 'shared-fallback', name: 'A', job: null, bytes: new Uint8Array([1]), expectedRevision: 0, updatedAt: 10 }),
+    storeB.save({ id: 'shared-fallback', name: 'B', job: null, bytes: new Uint8Array([2]), expectedRevision: 0, updatedAt: 20 }),
+  ])
+  expect([a.status, b.status].sort()).toEqual(['conflict', 'saved'])
+  const winner = a.status === 'saved' ? a : (b as Extract<typeof b, { status: 'saved' }>)
+  expect((await storeA.load('shared-fallback'))?.meta).toEqual(winner.meta)
+})
+
+test('save stores updatedAt as a whole number of at least 0 so replacement versions remain loadable and listed', async () => {
+  const stub = createStubIndexedDB()
+  const mem = createMemoryFiles()
+  const store = createFileStore(mem.files, createBrowserStore(stub.idb))
+  await store.save({ id: 'ts', name: 'Init', job: null, bytes: new Uint8Array([1]), expectedRevision: 0, updatedAt: 100 })
+
+  const frac = await store.save({ id: 'ts', name: 'Frac', job: null, bytes: new Uint8Array([2]), expectedRevision: 1, updatedAt: 123.75 })
+  expect(frac).toEqual({ status: 'saved', meta: { id: 'ts', name: 'Frac', job: null, updatedAt: 123, revision: 2 } })
+  expect((await store.load('ts'))?.meta).toEqual(frac.status === 'saved' ? frac.meta : null)
+  expect((await store.list()).map(r => [r.id, r.updatedAt])).toEqual([['ts', 123]])
+
+  const neg = await store.save({ id: 'ts', name: 'Neg', job: null, bytes: new Uint8Array([3]), expectedRevision: 2, updatedAt: -42 })
+  expect(neg).toEqual({ status: 'saved', meta: { id: 'ts', name: 'Neg', job: null, updatedAt: 0, revision: 3 } })
+  expect((await store.load('ts'))?.meta).toEqual(neg.status === 'saved' ? neg.meta : null)
+  expect((await store.list()).map(r => [r.id, r.updatedAt])).toEqual([['ts', 0]])
+
+  const nan = await store.save({ id: 'ts', name: 'NaN', job: null, bytes: new Uint8Array([4]), expectedRevision: 3, updatedAt: Number.NaN })
+  expect(nan.status).toBe('saved')
+  if (nan.status === 'saved') {
+    expect(Number.isSafeInteger(nan.meta.updatedAt) && nan.meta.updatedAt >= 0).toBe(true)
+    expect((await store.load('ts'))?.meta).toEqual(nan.meta)
+    expect((await store.list()).map(r => r.id)).toEqual(['ts'])
+  }
 })
 
 test('list merges and pages across files and before when before still holds duplicate rows', async () => {
