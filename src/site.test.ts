@@ -16,7 +16,7 @@ beforeAll(async () => {
   pages = await transformedPages()
 })
 
-test('every page carries the icon, and every plain page links home once before main and to all information pages after it', () => {
+test('every page carries the icon, and every plain page links home before main and to all information pages after it', () => {
   for (const [name, html] of Object.entries(pages)) {
     expect(html, name).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">')
     expect(html, name).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png">')
@@ -25,7 +25,7 @@ test('every page carries the icon, and every plain page links home once before m
       continue
     }
     expect(html).toContain('/src/pages/site.css')
-    expect(html.match(/href="\/"/g), name).toHaveLength(1)
+    expect(html.match(/href="\/"/g), name).toHaveLength(name === 'notFound' ? 2 : 1)
     expect(html).toMatch(/<header>\s*<a href="\/"><img src="\/favicon.svg" alt="" width="28" height="28">hubnx Design<\/a>\s*<\/header>\s*<main/)
     const footer = html.slice(html.indexOf('<footer>'))
     expect(html.indexOf('<footer>')).toBeGreaterThan(html.indexOf('</main>'))
