@@ -11,8 +11,8 @@ import { figFontNotice } from '../engine/user-fonts.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
 import { conflictReason, here } from '../place.ts'
-import { UpgradeBlocked, type BrowserStore } from './browser-store.ts'
-import { createDesignStore, keepsFiles } from './design-store.ts'
+import { UpgradeBlocked } from './browser-store.ts'
+import { createDesignStore, type DesignStore } from './design-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
 export const AUTOSAVE_MAX_WAIT_MS = 10_000
@@ -32,7 +32,7 @@ export interface AutosaveState {
   filesSaved: number
 }
 export interface AutosaveOptions {
-  store?: BrowserStore; initialTitle?: string; initialJob?: Job['slug'] | null; createId?: () => string
+  store?: DesignStore; initialTitle?: string; initialJob?: Job['slug'] | null; createId?: () => string
   drafts?: {
     hasHiddenChanges: () => boolean
     /** Apply pending fields to the open design, or return the message to show instead of saving. */
@@ -142,7 +142,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   async function requestPersistence() {
     if (persistenceRequested) return
     persistenceRequested = true
-    if (keepsFiles) { state.persistent = true; return }
+    if (store.lasting) { state.persistent = true; return }
     let kept = false
     try {
       const storage = globalThis.navigator?.storage

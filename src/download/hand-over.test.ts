@@ -21,6 +21,7 @@ const phoneState = vi.hoisted(() => ({
 }))
 
 vi.mock('@hubnx/phone', () => ({
+  kept: null,
   get phone() { return phoneState.phone },
   save: (file: File) => phoneState.save(file),
   share: (what: { files?: File[] }) => phoneState.share(what),

@@ -1065,6 +1065,19 @@ test.each([true, false, 'rejected'])('persistent storage is requested once after
   controller.dispose()
 })
 
+test('designs kept as the app’s own files need no promise from the browser, and none is asked', async () => {
+  stubBrowserWindow()
+  const persist = vi.fn(async () => false)
+  vi.stubGlobal('navigator', { storage: { persist } })
+  const controller = createAutosaveController(makeEditor(), { store: { ...createBrowserStore(createStubIndexedDB().idb), lasting: true } })
+  controller.markReady()
+  expect(controller.state.persistent).toBeNull()
+  await controller.saveNow()
+  expect(controller.state).toMatchObject({ status: 'saved', persistent: true })
+  expect(persist).not.toHaveBeenCalled()
+  controller.dispose()
+})
+
 test('privacy explains inactivity eviction and the lasting file copy', () => {
   const privacy = readFileSync('privacy/index.html', 'utf8')
   expect(privacy).toMatch(/unused.*Safari.*7 days.*<em>Save as file<\/em>.*copy/)

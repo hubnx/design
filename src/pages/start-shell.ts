@@ -316,7 +316,8 @@ async function showRecent(page: RecentKey[]) {
 window.addEventListener('pagehide', () => request.abort())
 
 function refresh() {
-  void showRecent([]).then(() => designs.move?.())
+  // After the list, which a move would hold up, and not once the page is left.
+  void showRecent([]).then(() => { if (!request.signal.aborted) return designs.move?.() })
   // A file whose editor never loaded goes after a day, also if no other file is ever opened.
   void pendingFiles.clean().catch(() => console.error('design.start.clean_failed'))
 }

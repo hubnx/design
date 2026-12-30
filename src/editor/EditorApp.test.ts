@@ -23,6 +23,19 @@ type HistoryListener = () => void
 const openFeedback = vi.hoisted(() => vi.fn())
 vi.mock('@hubnx/web-parts/feedback-dialog', () => ({ openFeedback }))
 
+// Recent's pictures: none is drawn unless a test gives one, and storing it takes as long as the test holds it.
+const picture = vi.hoisted(() => ({ png: null as Uint8Array<ArrayBuffer> | null, stored: Promise.resolve() }))
+vi.mock('../engine/recent-preview.ts', () => ({ recentPreview: () => picture.png }))
+vi.mock('../storage/design-store.ts', async () => {
+  const { createBrowserStore } = await import('../storage/browser-store.ts')
+  return {
+    createDesignStore() {
+      const store = createBrowserStore()
+      return { ...store, savePreview: (...args: Parameters<typeof store.savePreview>) => picture.stored.then(() => store.savePreview(...args)) }
+    },
+  }
+})
+
 // The engine checks for a browser once, when its modules load.
 vi.hoisted(() => { vi.stubGlobal('window', new EventTarget()) })
 
@@ -33,6 +46,7 @@ const phoneState = vi.hoisted(() => ({
 }))
 
 vi.mock('@hubnx/phone', () => ({
+  kept: null,
   get phone() { return phoneState.phone },
   save: (file: File) => phoneState.save(file),
   share: (what: { files?: File[] }) => phoneState.share(what),
@@ -481,6 +495,40 @@ test('the logo saves an edit before it leaves, stays when that fails, and is onl
   expect(press()).toBe(true)
   await vi.waitFor(() => expect(stays()).toBe(true), { timeout: 10_000 })
   expect(assign).not.toHaveBeenCalled()
+})
+
+test('the logo leaves once the picture for Recent is stored too, and waits a second for it at most', async () => {
+  resetFixture()
+  const stub = createStubIndexedDB()
+  vi.stubGlobal('indexedDB', stub.idb)
+  const { app, ready, root, error } = mount('')
+  const assign = vi.fn()
+  Object.assign(window.location, { assign })
+  picture.png = new Uint8Array([1])
+  onTestFinished(() => { picture.png = null; picture.stored = Promise.resolve(); app.unmount(); vi.unstubAllGlobals() })
+  ready()
+  await nextTick()
+  const leave = (name: string) => {
+    ;(findAll(root, node => node['aria-label'] === 'Design title')[0]!.onInput as (event: object) => void)({ target: { value: name } })
+    ;(findAll(root, node => node.class === 'brand')[0]!.onClick as (event: Event) => void)(Object.assign(new Event('click', { cancelable: true }), { metaKey: false }))
+  }
+  let stored!: () => void
+  picture.stored = new Promise(done => { stored = done })
+  leave('Fair')
+  await vi.waitFor(() => expect(error()).toBe('Saved'), { timeout: 10_000 })
+  await new Promise(done => setTimeout(done, 100))
+  expect(assign).not.toHaveBeenCalled()
+  stored()
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 900 })
+  const [design] = await createBrowserStore(stub.idb).list()
+  expect(await createBrowserStore(stub.idb).readPreview(design!.id, design!.revision)).toEqual(picture.png)
+
+  // One that never comes to its end holds nobody back for long.
+  assign.mockClear()
+  picture.stored = new Promise(() => {})
+  leave('Fair 2')
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 10_000 })
+  expect((await createBrowserStore(stub.idb).list()).map(({ name }) => name)).toEqual(['Fair 2'])
 })
 
 test.each([

@@ -6,6 +6,13 @@ import { createPendingFileStore } from './pending-file.ts'
 import { createBrowserStore } from './storage/browser-store.ts'
 import { createStubIndexedDB, stubKeyRange } from './storage/stub-idb.ts'
 
+// The phone app's store, which also brings over what its first version kept in the page.
+const move = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('./storage/design-store.ts', async () => {
+  const { createBrowserStore } = await import('./storage/browser-store.ts')
+  return { createDesignStore: () => ({ ...createBrowserStore(), move }) }
+})
+
 const html = readFileSync('index.html', 'utf8')
 class FakeElement extends EventTarget {
   children: FakeElement[] = []
@@ -435,6 +442,22 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
   expect(lists()).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(1_000)
   expect(lists()).toHaveLength(0)
+})
+
+test('designs of the phone app’s first version are brought over once Recent is shown, and not when the page was left before', async () => {
+  await vi.waitFor(() => expect(move).toHaveBeenCalled(), { timeout: 10_000 })
+  stub.silentStore = 'meta'
+  onTestFinished(() => { stub.silentStore = undefined })
+  comeBack()
+  move.mockClear()
+  await new Promise(done => setTimeout(done, 100))
+  expect(move).not.toHaveBeenCalled()
+  fire('pagehide')
+  await new Promise(done => setTimeout(done, 100))
+  expect(move).not.toHaveBeenCalled()
+  stub.silentStore = undefined
+  comeBack()
+  await vi.waitFor(() => expect(move).toHaveBeenCalledOnce(), { timeout: 10_000 })
 })
 
 test('a file that storage would hand over too late is still there for Retry', async () => {
