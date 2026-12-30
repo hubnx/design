@@ -25,7 +25,8 @@ test('every page carries the icon, and every plain page links home before main a
       continue
     }
     expect(html).toContain('/src/pages/site.css')
-    expect(html.match(/href="\/"/g), name).toHaveLength(name === 'notFound' ? 2 : 1)
+    // One more stands in the text for a wrong address, and for a phone that has no app yet.
+    expect(html.match(/href="\/"/g), name).toHaveLength(name === 'notFound' || html.includes('There is no app for') ? 2 : 1)
     expect(html).toMatch(/<header>\s*<a href="\/"><img src="\/favicon.svg" alt="" width="28" height="28">hubnx Design<\/a>\s*<\/header>\s*<main/)
     const footer = html.slice(html.indexOf('<footer>'))
     expect(html.indexOf('<footer>')).toBeGreaterThan(html.indexOf('</main>'))
