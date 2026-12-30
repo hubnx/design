@@ -445,11 +445,12 @@ test('Recent lists the saved designs, newest first, and again when Back returns 
 })
 
 test('designs of the phone app’s first version are brought over once Recent is shown, and not when the page was left before', async () => {
+  comeBack()
   await vi.waitFor(() => expect(move).toHaveBeenCalled(), { timeout: 10_000 })
+  move.mockClear()
   stub.silentStore = 'meta'
   onTestFinished(() => { stub.silentStore = undefined })
   comeBack()
-  move.mockClear()
   await new Promise(done => setTimeout(done, 100))
   expect(move).not.toHaveBeenCalled()
   fire('pagehide')

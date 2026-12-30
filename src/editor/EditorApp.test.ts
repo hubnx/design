@@ -505,7 +505,11 @@ test('the logo leaves once the picture for Recent is stored too, and waits a sec
   const assign = vi.fn()
   Object.assign(window.location, { assign })
   picture.png = new Uint8Array([1])
-  onTestFinished(() => { picture.png = null; picture.stored = Promise.resolve(); app.unmount(); vi.unstubAllGlobals() })
+  Object.assign(editor, { isInteractiveEditing: () => false })
+  onTestFinished(() => {
+    picture.png = null; picture.stored = Promise.resolve(); Reflect.deleteProperty(editor, 'isInteractiveEditing')
+    app.unmount(); vi.unstubAllGlobals()
+  })
   ready()
   await nextTick()
   const leave = (name: string) => {
