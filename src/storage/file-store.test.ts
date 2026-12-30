@@ -700,3 +700,302 @@ test('list merges and pages across files and before when before still holds dupl
   // The oldest row (d-01) came from before and was not missed despite 14 duplicates ahead of it in before.
   expect(page2.at(-1)).toMatchObject({ id: 'd-01', name: 'Before 1', revision: 1 })
 })
+
+test('move removes an equal revision from before only when its .json and .fig match byte-for-byte, rewriting missing or damaged ones', async () => {
+  const enc = new TextEncoder()
+  const seedMeta = { id: 'doc', name: 'Doc', job: 'flyer' as const, updatedAt: 100 }
+  const seedBytes = new Uint8Array([1, 2, 3])
+  const seedPreview = new Uint8Array([9, 8])
+  const validJson = enc.encode(JSON.stringify({ name: seedMeta.name, job: seedMeta.job }))
+
+  async function setupEqual() {
+    const before = createBrowserStore(createStubIndexedDB().idb)
+    await before.save({ ...seedMeta, bytes: seedBytes, expectedRevision: 0 })
+    await before.savePreview('doc', 1, seedPreview)
+    const mem = createMemoryFiles()
+    return { before, mem, store: createFileStore(mem.files, before) }
+  }
+
+  // 1. Equal version's .fig is gone: move rewrites it instead of deleting before.
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
+    expect(await before.load('doc')).not.toBeNull()
+    expect(mem.entries.has('doc.1.100.fig')).toBe(false)
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect(mem.entries.has('doc.1.100.fig')).toBe(true)
+    expect((await store.load('doc'))?.meta).toEqual({ ...seedMeta, revision: 1 })
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+    expect(await store.readPreview('doc', 1)).toEqual(seedPreview)
+  }
+
+  // 2. Equal version's .json is damaged (same or higher timestamp): move rewrites it instead of deleting before.
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
+    mem.entries.set('doc.1.100.json', { bytes: enc.encode('{broken'), changed: 100 })
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect((await store.load('doc'))?.meta).toEqual({ ...seedMeta, revision: 1 })
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.200.json', { bytes: enc.encode('{broken'), changed: 200 })
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect(mem.entries.has('doc.1.200.json')).toBe(false)
+    expect((await store.load('doc'))?.meta).toEqual({ ...seedMeta, revision: 1 })
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+
+  // 3. Equal version's .fig differs or cannot be read: move rewrites it.
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.100.fig', { bytes: new Uint8Array([9, 9, 9]), changed: 100 })
+    mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
+    mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
+    const baseRead = mem.files.read
+    let failed = false
+    mem.files.read = async name => {
+      if (name === 'doc.1.100.fig' && !failed) { failed = true; throw new Error('Read error') }
+      return baseRead(name)
+    }
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect(mem.writes).toEqual(['doc.1.100.fig', 'doc.1.100.png', 'doc.1.100.json'])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+
+  // 4. Both .json and .fig are whole and match: verifies both, writes nothing, removes before.
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
+    mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
+    mem.reads.length = 0
+    mem.writes.length = 0
+    await store.move()
+    expect(mem.reads).toEqual(['doc.1.100.json', 'doc.1.100.fig'])
+    expect(mem.writes).toEqual([])
+    expect(await before.list()).toEqual([])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+
+  // 5. Higher revision among files stays untouched and before is removed.
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.2.200.fig', { bytes: new Uint8Array([4, 5]), changed: 200 })
+    mem.entries.set('doc.2.200.json', { bytes: enc.encode(JSON.stringify({ name: 'Newer', job: 'poster' })), changed: 200 })
+    mem.writes.length = 0
+    await store.move()
+    expect(mem.writes).toEqual([])
+    expect(await before.list()).toEqual([])
+    expect((await store.load('doc'))?.meta).toEqual({ id: 'doc', name: 'Newer', job: 'poster', updatedAt: 200, revision: 2 })
+    expect([...(await store.load('doc'))!.bytes]).toEqual([4, 5])
+  }
+})
+
+test('move logs preview read or write failures and still moves the design without a preview', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+
+  // 1. Reading the preview from before fails.
+  {
+    const before = createBrowserStore(createStubIndexedDB().idb)
+    await before.save({ id: 'doc', name: 'Doc', job: 'flyer', bytes: new Uint8Array([1, 2, 3]), expectedRevision: 0, updatedAt: 100 })
+    await before.savePreview('doc', 1, new Uint8Array([9, 8]))
+    before.readPreview = async () => { throw new Error('Preview read failed') }
+    const mem = createMemoryFiles()
+    const store = createFileStore(mem.files, before)
+
+    log.mockClear()
+    await store.move()
+    expect(log).toHaveBeenCalledWith('design.storage.preview_move_failed', expect.any(Error))
+    expect(await before.list()).toEqual([])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+    expect(await store.readPreview('doc', 1)).toBeNull()
+  }
+
+  // 2. Writing the preview .png fails.
+  {
+    const before = createBrowserStore(createStubIndexedDB().idb)
+    await before.save({ id: 'doc', name: 'Doc', job: 'poster', bytes: new Uint8Array([4, 5, 6]), expectedRevision: 0, updatedAt: 200 })
+    await before.savePreview('doc', 1, new Uint8Array([7, 7]))
+    const mem = createMemoryFiles()
+    const baseWrite = mem.files.write
+    mem.files.write = async (name, file) => {
+      if (name.endsWith('.png')) throw new Error('Preview write failed')
+      return baseWrite(name, file)
+    }
+    const store = createFileStore(mem.files, before)
+
+    log.mockClear()
+    await store.move()
+    expect(log).toHaveBeenCalledWith('design.storage.preview_move_failed', expect.any(Error))
+    expect(await before.list()).toEqual([])
+    expect(mem.entries.has('doc.1.200.png')).toBe(false)
+    expect([...(await store.load('doc'))!.bytes]).toEqual([4, 5, 6])
+    expect(await store.readPreview('doc', 1)).toBeNull()
+  }
+})
+
+test('move reclaims .png and .fig when writing .json or verifying .fig fails, but keeps committed files if before.remove fails', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+
+  async function setupOne() {
+    const before = createBrowserStore(createStubIndexedDB().idb)
+    await before.save({ id: 'doc', name: 'Doc', job: 'flyer', bytes: new Uint8Array([1, 2, 3]), expectedRevision: 0, updatedAt: 100 })
+    await before.savePreview('doc', 1, new Uint8Array([9, 8]))
+    const mem = createMemoryFiles()
+    return { before, mem, store: createFileStore(mem.files, before) }
+  }
+
+  // 1. Writing .json fails: .png and .fig from this try are removed, and before still holds the design whole.
+  {
+    const { before, mem, store } = await setupOne()
+    const baseWrite = mem.files.write
+    mem.files.write = async (name, file) => {
+      if (name === 'doc.1.100.json') throw new Error('No space left')
+      return baseWrite(name, file)
+    }
+    await store.move()
+    expect(mem.writes).toEqual(['doc.1.100.fig', 'doc.1.100.png'])
+    expect([...mem.entries.keys()]).toEqual([])
+    expect([...(await before.load('doc'))!.bytes]).toEqual([1, 2, 3])
+    expect(await before.readPreview('doc', 1)).toEqual(new Uint8Array([9, 8]))
+  }
+
+  // 2. If removing .png fails during rollback, .fig is still removed.
+  {
+    const { before, mem, store } = await setupOne()
+    const baseWrite = mem.files.write
+    mem.files.write = async (name, file) => {
+      if (name === 'doc.1.100.json') throw new Error('No space left')
+      return baseWrite(name, file)
+    }
+    const baseRemove = mem.files.remove
+    mem.files.remove = async name => {
+      if (name === 'doc.1.100.png') throw new Error('Busy')
+      return baseRemove(name)
+    }
+    await store.move()
+    expect(mem.entries.has('doc.1.100.fig')).toBe(false)
+    expect([...(await before.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+
+  // 3. Mismatched .fig read-back also removes the written .fig.
+  {
+    const { before, mem, store } = await setupOne()
+    mem.corruptNextRead = true
+    await store.move()
+    expect([...mem.entries.keys()]).toEqual([])
+    expect([...(await before.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+
+  // 4. before.remove fails after .json was written: files stay intact and load.
+  {
+    const { before, mem, store } = await setupOne()
+    before.remove = async () => { throw new Error('IndexedDB busy') }
+    await store.move()
+    expect([...mem.entries.keys()].sort()).toEqual(['doc.1.100.fig', 'doc.1.100.json', 'doc.1.100.png'])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+    expect(await store.readPreview('doc', 1)).toEqual(new Uint8Array([9, 8]))
+  }
+})
+
+test('move clears old leftovers under the design lock after re-checking that the file still belongs to no version', async () => {
+  const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(10 * DAY_MS)
+  onTestFinished(() => nowSpy.mockRestore())
+
+  const before = createBrowserStore(createStubIndexedDB().idb)
+  const mem = createMemoryFiles()
+  mem.entries.set('orphan.1.50.fig', { bytes: new Uint8Array([9]), changed: 0 })
+  mem.entries.set('saved.1.100.fig', { bytes: new Uint8Array([1, 2, 3]), changed: 0 })
+
+  const scannedFirst = defer()
+  const baseList = mem.files.list
+  let lists = 0
+  mem.files.list = async () => {
+    const out = await baseList()
+    if (++lists === 1) scannedFirst.resolve()
+    return out
+  }
+
+  const heldOnRemove = new Map<string, string[]>()
+  const baseRemove = mem.files.remove
+  mem.files.remove = async name => {
+    const held = (await navigator.locks.query()).held?.map(l => l.name ?? '') ?? []
+    heldOnRemove.set(name, held)
+    return baseRemove(name)
+  }
+
+  const store = createFileStore(mem.files, before)
+  let moving!: Promise<void>
+  await navigator.locks.request('hubnx-design:design:saved', async () => {
+    moving = store.move()
+    await scannedFirst.promise
+    await vi.waitFor(() => expect(mem.entries.has('orphan.1.50.fig')).toBe(false), { timeout: 10_000 })
+    // Must wait for the design lock instead of removing saved.1.100.fig while it is held.
+    expect(mem.entries.has('saved.1.100.fig')).toBe(true)
+    await vi.waitFor(
+      async () => expect((await navigator.locks.query()).pending).toContainEqual(expect.objectContaining({ name: 'hubnx-design:design:saved' })),
+      { timeout: 10_000 },
+    )
+    mem.entries.set('saved.1.100.json', {
+      bytes: new TextEncoder().encode(JSON.stringify({ name: 'Saved', job: null })),
+      changed: 10 * DAY_MS,
+    })
+  })
+  await moving
+
+  expect(heldOnRemove.get('orphan.1.50.fig')).toContain('hubnx-design:design:orphan')
+  expect(mem.entries.has('saved.1.100.fig')).toBe(true)
+  expect((await store.load('saved'))?.meta).toEqual({ id: 'saved', name: 'Saved', job: null, updatedAt: 100, revision: 1 })
+  expect([...(await store.load('saved'))!.bytes]).toEqual([1, 2, 3])
+})
+
+test('readPreview re-scans files when the first scan missed a design that moved out of before in the meantime', async () => {
+  const before = createBrowserStore(createStubIndexedDB().idb)
+  await before.save({ id: 'doc', name: 'Doc', job: 'flyer', bytes: new Uint8Array([1, 2]), expectedRevision: 0, updatedAt: 100 })
+  await before.savePreview('doc', 1, new Uint8Array([7, 8, 9]))
+  expect(await before.readPreview('doc', 1)).toEqual(new Uint8Array([7, 8, 9]))
+
+  const mem = createMemoryFiles()
+  const store = createFileStore(mem.files, before)
+
+  const baseReadPreview = before.readPreview.bind(before)
+  let movedInGap = false
+  before.readPreview = async (id, revision, signal) => {
+    if (!movedInGap) {
+      movedInGap = true
+      await store.move()
+    }
+    return baseReadPreview(id, revision, signal)
+  }
+
+  expect(await store.readPreview('doc', 1)).toEqual(new Uint8Array([7, 8, 9]))
+  expect(await before.list()).toEqual([])
+
+  // If a newer revision was saved in the gap, a stale revision preview request still returns null.
+  await before.save({ id: 'doc2', name: 'Doc 2', job: null, bytes: new Uint8Array([3]), expectedRevision: 0, updatedAt: 100 })
+  await before.savePreview('doc2', 1, new Uint8Array([5, 5]))
+  let savedInGap = false
+  before.readPreview = async (id, revision, signal) => {
+    if (!savedInGap) {
+      savedInGap = true
+      await store.save({ id: 'doc2', name: 'Doc 2 v2', job: null, bytes: new Uint8Array([4]), expectedRevision: 1, updatedAt: 200 })
+      await store.savePreview('doc2', 2, new Uint8Array([6, 6]))
+    }
+    return baseReadPreview(id, revision, signal)
+  }
+  expect(await store.readPreview('doc2', 1)).toBeNull()
+})
