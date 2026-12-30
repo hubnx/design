@@ -10,7 +10,7 @@ import { JOBS } from './jobs.ts'
 import { listTemplates, thumbnailUrl } from './templates/catalogue.ts'
 
 let pages: Record<string, string>
-const information = ['about', 'privacy', 'terms', 'licenses', 'feedback']
+const information = ['about', 'app', 'privacy', 'terms', 'licenses', 'feedback']
 
 beforeAll(async () => {
   pages = await transformedPages()
@@ -78,7 +78,7 @@ test('start Tab order runs from home through the jobs and blank size to the foot
     }] },
   })
   expect(order).toEqual(['/', 'Design jobs', ...JOBS.map(job => job.path), 'w', 'h', 'Create design', 'Open',
-    ...otherApps('design').map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
+    '/app/', ...otherApps('design').map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
   expect(pages.start.match(/aria-live="polite"/g)).toHaveLength(1)
   expect(pages.start!.split('</form>')[0]).not.toContain('role="alert"')
 })

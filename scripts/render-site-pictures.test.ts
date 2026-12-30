@@ -23,8 +23,8 @@ test('the icon files are what the script draws from favicon.svg, full squares wi
   }
 })
 
-test('the start page and every job have a picture to share, small enough for WhatsApp to show', () => {
-  for (const path of ['/', ...JOBS.map((job) => job.path)]) {
+test('the start page, the app’s page and every job have a picture to share, small enough for WhatsApp to show', () => {
+  for (const path of ['/', '/app/', ...JOBS.map((job) => job.path)]) {
     const bytes = readFileSync('public' + sharePictureUrl(path))
     expect(jpegSize(bytes), path).toEqual(SHARE_SIZE)
     expect(bytes.length, path).toBeLessThan(300_000)

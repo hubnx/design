@@ -11,6 +11,7 @@ const icons: HtmlTagDescriptor[] = [
 
 const footer = `<nav aria-label="About hubnx Design">
   <a href="/about/">About</a>
+  <a href="/app/">Phone app</a>
   <a href="/privacy/">Privacy</a>
   <a href="/terms/">Terms</a>
   <a href="/licenses/">Licenses</a>

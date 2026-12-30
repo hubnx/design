@@ -120,6 +120,7 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
 .start .button-secondary:active { box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink); }
 
 .start :is(.open-section, #recent-designs, .more-apps) { margin-top: var(--space-12); }
+.start .app-line { margin: var(--space-12) 0 0; font-size: var(--text-heading-panel); }
 .start :is(.open-section, #recent-designs) h2 { margin-bottom: var(--space-4); }
 .start .drop-zone {
   display: flex;

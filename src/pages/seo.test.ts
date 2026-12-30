@@ -4,6 +4,7 @@ import { platformSizes, type PlatformSize } from '@hubnx/web-parts/platform-size
 import { expect, test } from 'vitest'
 import { JOBS, type Job } from '../jobs.ts'
 import { listTemplates } from '../templates/catalogue.ts'
+import { appContent } from './app-content.ts'
 import { jobContent } from './job-content.ts'
 import { startContent } from './start-content.ts'
 
@@ -15,6 +16,7 @@ function render(job: Job, templates = listTemplates(job.slug)) {
 
 test.each([
   { slug: 'start', path: '/', page: () => startContent(readFileSync('index.html', 'utf8'), listTemplates) },
+  { slug: 'app', path: '/app/', page: () => appContent(readFileSync('app/index.html', 'utf8')) },
   ...JOBS.map(job => ({ slug: job.slug, path: job.path, page: () => render(job) })),
 ])('$slug shares its own canonical URL, title, description and picture', ({ slug, path, page }) => {
   const head = page().match(/<head>(.*?)<\/head>/s)![1]!
@@ -128,7 +130,7 @@ root = ET.parse('public/sitemap.xml').getroot()
 print(json.dumps([root.tag, [[url.tag, loc.tag, loc.text] for url in root for loc in url]]))
 `], { encoding: 'utf8' })
   const ns = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
-  const paths = ['/', ...JOBS.map(job => job.path), '/about/', '/privacy/', '/terms/', '/licenses/']
+  const paths = ['/', ...JOBS.map(job => job.path), '/app/', '/about/', '/privacy/', '/terms/', '/licenses/']
   expect(JSON.parse(xml)).toEqual([`${ns}urlset`, paths.map(path => [`${ns}url`, `${ns}loc`, site + path])])
   expect(xml).not.toContain('/editor/')
 })

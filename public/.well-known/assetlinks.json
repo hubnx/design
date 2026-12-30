@@ -1,0 +1,19 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.hubnx.design",
+      "sha256_cert_fingerprints": [
+        "65:08:C2:B1:3C:33:51:BF:02:24:B4:79:A8:65:E4:CC:C6:D3:8D:5E:37:C8:F4:C2:BB:6A:08:5C:28:30:F3:E1",
+        "6B:A7:15:5D:61:0E:9F:9C:48:B5:02:8B:AD:01:F4:C1:E9:C1:2F:6D:B2:7C:02:1F:DA:D6:84:70:6E:E7:9D:EB",
+        "33:03:28:70:80:9C:4D:B1:4C:A1:A2:88:DD:62:48:DA:59:F2:7C:7B:47:BF:8B:0C:F6:12:64:E4:F0:A8:F5:35"
+      ]
+    },
+    "relation_extensions": {
+      "delegate_permission/common.handle_all_urls": {
+        "dynamic_app_link_components": [{"/": "/app*", "exclude": true}, {"/": "/feedback*", "exclude": true}, {"/": "*"}]
+      }
+    }
+  }
+]

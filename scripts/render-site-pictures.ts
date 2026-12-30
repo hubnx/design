@@ -21,10 +21,12 @@ if (import.meta.main) {
   mkdirSync('public/share', { recursive: true })
   const thumbnail = (id: string) => readFileSync('public' + thumbnailUrl(id))
   const line = 'In your browser. No account, no watermark.'
-  writeFileSync('public' + sharePictureUrl('/'), await renderSharePicture({
-    icon, title: 'Free design app', line, columns: 4, ratio: 4 / 3,
-    pictures: JOBS.map(({ slug }) => thumbnail(`${slug}/${OPENS_WITH[slug][0]}`)),
-  }))
+  for (const [path, words] of [['/', line], ['/app/', 'On your phone, without internet. No account, no watermark.']] as const) {
+    writeFileSync('public' + sharePictureUrl(path), await renderSharePicture({
+      icon, title: 'Free design app', line: words, columns: 4, ratio: 4 / 3,
+      pictures: JOBS.map(({ slug }) => thumbnail(`${slug}/${OPENS_WITH[slug][0]}`)),
+    }))
+  }
   for (const job of JOBS) {
     const ratio = job.defaultWidth / job.defaultHeight
     // Two rows of three wide ones, or one row of four.

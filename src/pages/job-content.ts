@@ -2,6 +2,7 @@ import { escapeHtml } from '@hubnx/web-parts/html'
 import { makerName, type Job } from '../jobs.ts'
 import type { listTemplates } from '../templates/catalogue.ts'
 import { thumbnailUrl } from '../templates/paths.ts'
+import { appLine } from './app-content.ts'
 import { pageHead, sizesSection } from './seo.ts'
 
 export type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadTree'>
@@ -96,5 +97,6 @@ export function jobContent(html: string, job: Job, templates: Template[]) {
           <li>${finish}</li>
         </ol>
       </section>
-      ${sizesSection(job)}`)
+      ${sizesSection(job)}
+      ${appLine()}`)
 }

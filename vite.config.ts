@@ -9,6 +9,7 @@ import { defineConfig, runnerImport, type Plugin, type ViteDevServer } from 'vit
 import { licensesPage } from '@hubnx/web-parts/licenses'
 import { canvasTextLabel } from './src/engine/canvas-text.ts'
 import { JOBS, getJob } from './src/jobs.ts'
+import { appContent } from './src/pages/app-content.ts'
 import { jobContent } from './src/pages/job-content.ts'
 import { siteHtml } from './src/pages/site.ts'
 import { startContent } from './src/pages/start-content.ts'
@@ -196,6 +197,7 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'pre',
         async handler(html, { path, server }) {
+          if (path === '/app/index.html') return appContent(html)
           const job = getJob(path.slice(1).replace(/\/(?:index\.html)?$/, ''))
           if (!job && path !== '/index.html') return html
           catalogue ??= loadCatalogue()
@@ -257,6 +259,7 @@ export default defineConfig({
         start: page('./index.html'),
         editor: page('./editor/index.html'),
         about: page('./about/index.html'),
+        app: page('./app/index.html'),
         feedback: page('./feedback/index.html'),
         privacy: page('./privacy/index.html'),
         terms: page('./terms/index.html'),

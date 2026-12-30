@@ -22,6 +22,8 @@ export function phonePage(path: string, html: string): string {
   html = html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`)
     .replace(/<link rel="canonical"[^>]*>|<meta (?:property|name)="(?:og|twitter):[^>]*>/g, '')
     .replace(/<script type="application\/ld\+json">.*?<\/script>/gs, '')
+  // Apple refuses an app that names another phone's store.
+  html = html.replace(/<p class="app-line">.*?<\/p>|<a href="\/app\/">Phone app<\/a>/gs, '')
   if (path === '/privacy/index.html') html = html.replace(/<main\b.*?<\/main>/s, () => privacy)
   if (path === '/index.html') html = html.replace(/<section class="more-apps">.*?<\/section>/s, '')
   const about = path === '/about/index.html'

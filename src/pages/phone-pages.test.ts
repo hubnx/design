@@ -30,12 +30,12 @@ test('the shell accepts the settings, and the icon is a 1024 px RGB square', () 
   expect(app.background).toEqual({ light: backgrounds[0][1], dark: backgrounds[1][1] })
 })
 
-test('every site page except feedback starts with the app’s policy and names no other server', () => {
+test('every site page except feedback and the app’s own starts with the app’s policy and names no other server', () => {
   const inputs = Object.entries(site.build!.rolldownOptions!.input as Record<string, string>)
-  expect(Object.keys(pages).sort()).toEqual(inputs.filter(([key]) => key !== 'feedback').map(([, file]) => relative('.', file)).sort())
+  expect(Object.keys(pages).sort()).toEqual(inputs.filter(([key]) => !['feedback', 'app'].includes(key)).map(([, file]) => relative('.', file)).sort())
   for (const [file, html] of Object.entries(pages)) {
     expect(html.split('<head>')[1]?.trimStart().split('>')[0], file).toBe(`<meta http-equiv="Content-Security-Policy" content="${policy}"`)
-    expect(html, file).not.toMatch(/(?:src|href)="(?:https?:)?\/\/|href="\/feedback\/|rel="canonical"|"(?:og|twitter):|application\/ld\+json/)
+    expect(html, file).not.toMatch(/(?:src|href)="(?:https?:)?\/\/|href="\/(?:feedback|app)\/|app-line|rel="canonical"|"(?:og|twitter):|application\/ld\+json/)
   }
 })
 
