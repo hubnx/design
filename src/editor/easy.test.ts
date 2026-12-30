@@ -80,3 +80,24 @@ test('on a phone the way home stays, and the file has a line of its own that no 
   expect(phone).toMatch(/\.title-field \{ order: 5; [^}]*min-width: var\(--space-0\);/)
   expect(phone).toContain('.file-controls > :is(.inline-error, .notice-group) { order: 6; flex-basis: 100%; }')
 })
+
+test('letters twice as large, as an Android phone can make them, widen the rail and break no word of Appearance', () => {
+  // Every length in rem stays as it was there, so a width held to one would cut the words.
+  const held: string[] = []
+  sheet.walkRules(rule => {
+    if (!rule.selectors.some(selector => selector === '.easy-rail' || selector === '.rail-tool')) return
+    rule.walkDecls('width', ({ value }) => { held.push(`${rule.selector}: ${value}`) })
+  })
+  expect(held).toEqual(['.easy-rail: max-content', '.easy-rail: 100%', '.easy-rail: max-content'])
+  expect(css).toContain('.rail-tool { flex: 1 1 var(--width-rail); min-width: min-content;')
+  expect(css).toMatch(/#editor-appearance label \{[^}]*overflow-wrap: break-word;/)
+  // What makes room for words is measured in lines, which grow with them.
+  expect(css).toContain('@container (width < 2.85lh) { .save-status > span')
+  expect(css).toContain('@container (width >= 2.85lh) { .save-status .icon-row { display: none; } }')
+  expect(css).toMatch(/\.file-controls > button \{ max-width: calc\([^;]* - 1\.6lh - /)
+  expect(css).toContain('.easy-panel { order: 2; width: min(var(--width-dock), max(33vw, min(10lh, 45vw)));')
+  // What has no room beside something else goes to the next line, whole.
+  const styles = (name: string) => readFileSync(new URL(`./${name}.vue`, import.meta.url), 'utf8').split('<style scoped>')[1]!
+  expect(styles('PictureAdjustments')).toMatch(/\.easy-field \{ flex-wrap: wrap; [^}]*overflow-wrap: break-word;/)
+  expect(styles('LayersPanel')).toMatch(/@media \(max-width: 899px\)[^{]*\{\s*\.layer-name span \{ white-space: normal;/)
+})

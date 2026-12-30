@@ -140,6 +140,10 @@ ul { margin: 0; padding: 0; list-style: none; }
   text-align: start;
 }
 .layer-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A phone has no tooltip for a name that ends in "…": there it goes on in the next line. */
+@media (max-width: 899px), (max-height: 499px) and (orientation: landscape) {
+  .layer-name span { white-space: normal; overflow-wrap: anywhere; hyphens: auto; }
+}
 .panel-hint { font-weight: var(--weight-regular); }
 .inline-error { padding-inline: var(--space-4); }
 .empty { margin: auto; padding: var(--space-4); text-align: center; }

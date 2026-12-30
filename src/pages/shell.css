@@ -39,7 +39,7 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
   overflow-wrap: anywhere;
 }
 .design-card span { text-decoration: underline; }
-.design-card:has(img) { padding: var(--space-3); }
+.design-card:has(img) { padding: var(--space-3); container-type: inline-size; }
 .design-card img {
   width: 100%;
   height: auto;
@@ -47,6 +47,8 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
   object-fit: contain;
   background: var(--surface-2);
 }
+/* A template's name: where its longest word has no room, as with an Android phone's larger letters, it takes a hyphen instead of breaking anywhere. */
+@container (width < 13.5ch) { .design-card span { hyphens: auto; } }
 .design-card small {
   margin-top: auto;
   color: var(--muted);

@@ -100,7 +100,8 @@ async function edit(action: (signal: AbortSignal) => unknown) {
 <style scoped>
 .search { display: grid; gap: var(--space-1); font-weight: var(--weight-medium); }
 .search input { box-sizing: border-box; width: 100%; min-width: 0; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
+/* Two beside each other, or one where larger letters need the room. */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(50% - var(--space-1), 4lh), 1fr)); gap: var(--space-1); }
 .chip { min-height: var(--height-compact); border-radius: var(--radius-pill); }
 .family, .chip { padding-inline: var(--space-1); font-size: var(--text-dense); }
 .family { overflow-wrap: anywhere; }

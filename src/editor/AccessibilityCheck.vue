@@ -177,7 +177,10 @@ dialog {
 }
 dialog::backdrop { background: #0006; }
 header, .row, p, .check { display: flex; align-items: center; gap: var(--space-2); }
-header { justify-content: space-between; }
+/* Larger letters send Close to a line of its own before any word breaks. */
+header { flex-wrap: wrap; overflow-wrap: break-word; }
+header h2 { flex: 1 1 0; min-width: min-content; }
+header button { margin-inline-start: auto; }
 h2, h3, ul { margin: 0; padding: 0; list-style: none; }
 h2, h3 { font-weight: var(--weight-semibold); line-height: var(--line-height-heading); }
 h2 { font-size: var(--text-heading-dialog); }
