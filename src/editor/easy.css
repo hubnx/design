@@ -28,12 +28,12 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .choice-segment:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
 .choice-segment:active { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--focus-ring-width) var(--ink); }
 .choice-segment.selected { color: var(--accent); background: var(--selected); box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
-/* Its place, after Save as file, is kept from the start, so the first change never makes the bar taller. What that place has no room for is only read aloud. */
+/* Its place, after Save as file, is kept from the start, so the first change never makes the bar taller. What that place has no room for is only read aloud: measured in lines, which grow with an Android phone's larger letters as no rem does. */
 .save-status { order: 1; container-type: inline-size; display: inline-flex; flex: none; align-items: center; gap: var(--space-1); width: var(--width-save-mark); color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
 .save-status.saved .icon-row { color: var(--ok); }
 @media (min-width: 1400px) { .save-status { width: var(--width-save-words); } }
-@container (width < 9.4rem) { .save-status .where { position: absolute; width: var(--stroke-width); height: var(--stroke-width); overflow: hidden; clip-path: inset(50%); } }
-@container (width < 3.2rem) { .save-status > span { position: absolute; width: var(--stroke-width); height: var(--stroke-width); overflow: hidden; clip-path: inset(50%); } }
+@container (width < 8.4lh) { .save-status .where { position: absolute; width: var(--stroke-width); height: var(--stroke-width); overflow: hidden; clip-path: inset(50%); } }
+@container (width < 2.85lh) { .save-status > span { position: absolute; width: var(--stroke-width); height: var(--stroke-width); overflow: hidden; clip-path: inset(50%); } }
 @container (width < 1rem) { .save-status .icon-row { display: none; } }
 .save-notice { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius); background: var(--warn-ground); color: var(--warn); font-size: var(--text-caption); }
 
@@ -85,9 +85,9 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 .safe-zones ~ .canvas-keys { top: var(--space-3); bottom: auto; }
 .canvas-stage canvas:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 
-/* Easy rail, left dock and selection bar (§4–§6) */
-.easy-rail { display: flex; flex-direction: column; width: var(--width-rail); background: var(--surface); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; }
-.rail-tool { flex-direction: column; gap: var(--space-1); width: var(--width-rail); min-height: var(--height-topbar); padding: var(--space-1); border-radius: var(--radius-dock); }
+/* Easy rail, left dock and selection bar (§4–§6). An Android phone's own setting makes letters up to twice as large and leaves every length as it was, so the rail grows with its words. */
+.easy-rail { display: flex; flex-direction: column; width: max-content; min-width: var(--width-rail); background: var(--surface); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; }
+.rail-tool { flex-direction: column; gap: var(--space-1); min-width: var(--width-rail); min-height: var(--height-topbar); padding: var(--space-1); border-radius: var(--radius-dock); }
 .rail-tool.active { color: var(--accent); background: var(--selected); box-shadow: inset calc(-1 * var(--focus-ring-width)) var(--space-0) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
 .rail-caption { font-size: var(--text-caption); font-weight: var(--weight-regular); }
 .easy-panel { display: flex; flex-direction: column; width: var(--width-dock); min-height: var(--space-0); background: var(--surface); border-right: var(--stroke-width) solid var(--line); }
@@ -122,7 +122,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
 #editor-appearance fieldset:first-child { flex-basis: calc(3 * var(--width-rail)); }
 #editor-appearance fieldset:first-child label { flex-basis: var(--width-rail); }
 #editor-appearance .appearance-panel > div { flex: 0 1 var(--width-size-field); align-self: flex-end; }
-#editor-appearance label { position: relative; min-height: var(--touch-min); }
+#editor-appearance label { position: relative; min-height: var(--touch-min); overflow-wrap: break-word; }
 #editor-appearance input[type=radio] { inset: 0; width: 100%; height: 100%; }
 #editor-appearance [role=status]:not(:empty) { display: block; margin-top: var(--space-2); }
 #editor-appearance:not([hidden]) ~ .editor-main[data-band="phone"] :is(.easy-selection-bar, .easy-panel, .easy-rail) { display: none; }
@@ -159,9 +159,9 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .file-controls > button, .appearance-button { order: 5; }
   /* Leave a touch target each for the title and Appearance. Let long file actions wrap between them. */
   .toolbar-file .file-controls > button {
-    min-width: var(--touch-min);
+    min-width: min-content;
     max-width: calc((100% - 2 * var(--touch-min) - 3 * var(--space-1)) / 2);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .file-controls > :is(.inline-error, .notice-group) { order: 6; flex-basis: 100%; }
   .editor-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "canvas" "bar" "left"; }
@@ -170,7 +170,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   #left-panel { flex-direction: column; }
   .easy-panel { order: 1; width: 100%; max-height: calc(var(--visible-height, 100dvh) / 3); border-right: var(--space-0); border-top: var(--stroke-width) solid var(--line); }
   .easy-rail { order: 2; flex-direction: row; width: 100%; border-right: var(--space-0); border-top: var(--stroke-width) solid var(--line); overflow-x: auto; overflow-y: hidden; }
-  .rail-tool { flex: 1 0 var(--width-rail); min-height: var(--touch-min); }
+  .rail-tool { flex: 1 1 var(--width-rail); min-width: min-content; min-height: var(--touch-min); }
   .rail-tool.active { box-shadow: inset var(--space-0) var(--focus-ring-width) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
   .icon-rail { width: var(--icon-bar); height: var(--icon-bar); }
 }
@@ -180,6 +180,8 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
   .toolbar-actions { display: contents; }
   .toolbar-actions > button { order: 3; }
   .toolbar-actions > .audit { order: 5; }
+  /* Three buttons and the gaps stand beside them, and Open. Its word and theirs may be twice as large, which a width in rem never shows. */
+  .toolbar-file .file-controls > button { max-width: calc(100% - 3 * var(--touch-min) - 4 * var(--space-1) - 1.6lh - var(--space-4)); }
 }
 
 /* Sideways phone (height <500 and landscape): rail and settings sit left of the canvas (§6). */
@@ -188,7 +190,7 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
     /* One line, in the wide order: the height is what is short. */
     .topbar::after { content: none; }
     .topbar :is(.toolbar-history, .save-status, .toolbar-actions, .title-field, .file-controls > button, .appearance-button) { order: 0; }
-    .save-status { flex: none; width: calc(var(--width-save-mark) - var(--space-2)); padding-inline: var(--space-0); }
+    .save-status { flex: none; width: max(var(--width-save-mark) - var(--space-2), 2.88lh); padding-inline: var(--space-0); }
     .save-status .icon-row { display: none; }
     /* So are the large phones, wider than 899: the title gives way. */
     .topbar { gap: var(--space-1); padding-inline: var(--space-2); }
@@ -200,9 +202,10 @@ body { margin: var(--space-0); color: var(--ink); background: var(--page); font:
     .editor-main { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "left canvas" "left bar"; }
     #right-panel { display: none; }
     #left-panel { flex-direction: row; }
-    .easy-rail { order: 1; flex-direction: column; width: var(--width-rail); border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; overflow-x: hidden; }
-    .easy-panel { order: 2; width: min(var(--width-dock), 33vw); max-height: none; border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); }
-    .rail-tool { flex: none; width: var(--width-rail); min-height: var(--touch-min); }
+    .easy-rail { order: 1; flex-direction: column; width: max-content; border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); overflow-y: auto; overflow-x: hidden; }
+    /* A third of the screen, and up to nearly half as an Android phone's letters grow: by ten times what they add to a line. */
+    .easy-panel { order: 2; width: min(var(--width-dock), 45vw, 33vw + 10 * (1lh - var(--text-control) * var(--line-height-ui))); max-height: none; border-top: var(--space-0); border-right: var(--stroke-width) solid var(--line); }
+    .rail-tool { flex: none; min-width: var(--width-rail); min-height: var(--touch-min); }
     .rail-tool.active { box-shadow: inset calc(-1 * var(--focus-ring-width)) var(--space-0) var(--space-0) var(--space-0) var(--accent), inset var(--space-0) var(--space-0) var(--space-0) var(--selected-outline-width) var(--accent); }
     .easy-selection-bar { padding-block: var(--space-1); min-height: var(--touch-min); border-bottom: var(--space-0); border-top: var(--stroke-width) solid var(--line); }
   }

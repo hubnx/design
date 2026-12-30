@@ -129,10 +129,11 @@ function track(field: Field) {
 :global(#adjust-reason) { max-width: var(--width-dock); white-space: normal; }
 :global(#adjust-picture), .adjustment { overflow-wrap: anywhere; }
 .adjustment { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
-.easy-field { justify-content: space-between; font-size: var(--text-dense); }
+/* Larger letters send the number to a line of its own before a name breaks inside a word. */
+.easy-field { flex-wrap: wrap; justify-content: space-between; overflow-wrap: break-word; font-size: var(--text-dense); }
 input { min-width: var(--touch-min); height: var(--touch-min); scroll-margin: var(--space-1); }
 input[type="number"] {
-  flex: none; width: var(--width-rail); padding-inline: var(--space-1); font: inherit;
+  flex: none; width: var(--width-rail); margin-inline-start: auto; padding-inline: var(--space-1); font: inherit;
   font-variant-numeric: var(--font-numeric); text-align: right;
 }
 input[aria-invalid="true"] { border-color: var(--wrong); }

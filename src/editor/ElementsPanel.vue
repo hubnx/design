@@ -188,13 +188,14 @@ onUnmounted(() => { mounted = false; dragItem = null; stopDrop?.() })
 .elements-section { display: flex; flex-direction: column; gap: var(--space-2); }
 .elements-section h3 { margin: var(--space-0); color: var(--muted); font-size: var(--text-dense); font-weight: var(--weight-semibold); }
 .elements-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
-.frames-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+/* Three beside each other, or two where larger letters need the room. */
+.frames-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(100% / 3 - var(--space-2), 2.4lh), 1fr)); gap: var(--space-2); }
 .element-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); min-height: var(--touch-min); padding: var(--space-2); border: var(--space-0); border-radius: var(--radius); background: var(--surface-2); color: var(--ink); cursor: pointer; font: var(--weight-regular) var(--text-caption)/var(--line-height-ui) var(--font-ui); }
 .element-tile:enabled:hover { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--stroke-width) var(--muted); }
 .element-tile:enabled:active { box-shadow: inset var(--space-0) var(--space-0) var(--space-0) var(--focus-ring-width) var(--ink); }
 .element-tile:disabled { color: var(--muted); background: var(--surface-2); box-shadow: none; cursor: not-allowed; }
 .shape-glyph, .element-glyph :deep(svg) { width: var(--icon-bar); height: var(--icon-bar); display: block; flex: 0 0 auto; }
-.frame-tile { justify-content: space-between; text-align: center; }
+.frame-tile { justify-content: space-between; padding-inline: var(--space-1); text-align: center; }
 .frame-label, .elements-empty { overflow-wrap: anywhere; }
 @media (max-width: 899px), (max-height: 499px) and (orientation: landscape), (pointer: coarse) {
   .elements-search { min-height: var(--touch-min); font-size: var(--text-phone-input); }
