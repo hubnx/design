@@ -55,7 +55,9 @@ const wholeTimestamp = (value: number | undefined) =>
   Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(value !== undefined && Number.isFinite(value) ? value : Date.now())))
 const blobOf = (bytes: Uint8Array, type: string) =>
   new Blob([bytes.buffer instanceof ArrayBuffer ? bytes as Uint8Array<ArrayBuffer> : bytes.slice()], { type })
-const jsonBlob = ({ name, job }: Pick<DesignMeta, 'name' | 'job'>) => new Blob([JSON.stringify({ name, job })], { type: 'application/json' })
+const jsonBytes = ({ name, job }: Pick<DesignMeta, 'name' | 'job'>) => new TextEncoder().encode(JSON.stringify({ name, job }))
+const jsonBlob = (meta: Pick<DesignMeta, 'name' | 'job'>) => blobOf(jsonBytes(meta), 'application/json')
+const bytesOf = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer())
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i])
 
 export function createFileStore(files: Files, before: ReturnType<typeof createBrowserStore>): BrowserStore & { move(): Promise<void> } {
@@ -73,12 +75,29 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
     return { id: version.id, name: parsed.name, job: parsed.job as DesignMeta['job'], updatedAt: version.updatedAt, revision: version.revision }
   }
 
+  async function matchesVersion(version: ParsedFile, expectedJson: Uint8Array, expectedFig: Uint8Array) {
+    try {
+      const json = await files.read(`${version.stem}.json`)
+      if (!json || !sameBytes(expectedJson, await bytesOf(json))) return false
+      const fig = await files.read(`${version.stem}.fig`)
+      return !!fig && sameBytes(expectedFig, await bytesOf(fig))
+    } catch { return false }
+  }
+
   async function runMove() {
+    const stale = (list: ParsedFile[], current: Map<string, ParsedFile>, now: number) =>
+      list.filter(f => current.get(f.id)?.stem !== f.stem && now - f.changed > DAY_MS)
     try {
       const { parsed, latest } = await scan()
-      const now = Date.now()
-      for (const file of parsed.filter(f => latest.get(f.id)?.stem !== f.stem && now - f.changed > DAY_MS).sort(jsonFirst)) {
-        try { await files.remove(file.name) } catch (error) { console.error('design.storage.cleanup_failed', error) }
+      for (const id of new Set(stale(parsed, latest, Date.now()).map(f => f.id))) {
+        try {
+          await withLock(id, async () => {
+            const fresh = await scan()
+            for (const file of stale(fresh.parsed, fresh.latest, Date.now()).filter(f => f.id === id).sort(jsonFirst)) {
+              try { await files.remove(file.name) } catch (error) { console.error('design.storage.cleanup_failed', error) }
+            }
+          })
+        } catch (error) { console.error('design.storage.cleanup_failed', error) }
       }
     } catch (error) { console.error('design.storage.cleanup_failed', error) }
 
@@ -93,14 +112,28 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
           if (!stored) return
           const { meta, bytes } = stored
           const existing = (await scan()).latest.get(row.id)
-          if (existing && existing.revision >= meta.revision) { await before.remove(meta.id, meta.revision); return }
+          const expectedJson = jsonBytes(meta)
+          if (existing && (existing.revision > meta.revision
+            || (existing.revision === meta.revision && await matchesVersion(existing, expectedJson, bytes)))) {
+            await before.remove(meta.id, meta.revision)
+            return
+          }
           const stem = `${meta.id}.${meta.revision}.${wholeTimestamp(meta.updatedAt)}`
-          await files.write(`${stem}.fig`, blobOf(bytes, 'application/octet-stream'))
-          const readBack = await files.read(`${stem}.fig`)
-          if (!readBack || !sameBytes(bytes, new Uint8Array(await readBack.arrayBuffer()))) throw new Error('Moved design did not match.')
-          const preview = await before.readPreview(meta.id, meta.revision)
-          if (preview) await files.write(`${stem}.png`, blobOf(preview, 'image/png'))
-          await files.write(`${stem}.json`, jsonBlob(meta))
+          const toReclaim = [`${stem}.fig`]
+          try {
+            await files.write(`${stem}.fig`, blobOf(bytes, 'application/octet-stream'))
+            const readBack = await files.read(`${stem}.fig`)
+            if (!readBack || !sameBytes(bytes, await bytesOf(readBack))) throw new Error('Moved design did not match.')
+            try {
+              const preview = await before.readPreview(meta.id, meta.revision)
+              if (preview) { toReclaim.unshift(`${stem}.png`); await files.write(`${stem}.png`, blobOf(preview, 'image/png')) }
+            } catch (error) { console.error('design.storage.preview_move_failed', error) }
+            await files.write(`${stem}.json`, blobOf(expectedJson, 'application/json'))
+          } catch (error) {
+            for (const name of toReclaim) try { await files.remove(name) } catch (err) { console.error('design.storage.cleanup_failed', err) }
+            throw error
+          }
+          if (existing && existing.revision === meta.revision && existing.stem !== stem) await files.remove(existing.name)
           await before.remove(meta.id, meta.revision)
         })
       } catch (error) { console.error('design.storage.move_failed', error) }
@@ -182,13 +215,20 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
     readPreview(id, revision, signal) {
       return inTime(async stop => {
         if (!VALID_ID.test(id)) return null
-        const current = (await scan()).latest.get(id)
+        let current = (await scan()).latest.get(id)
         stop.throwIfAborted()
-        if (!current) return before.readPreview(id, revision, stop)
+        if (!current) {
+          const legacy = await before.readPreview(id, revision, stop)
+          if (legacy) return legacy
+          stop.throwIfAborted()
+          current = (await scan()).latest.get(id)
+          stop.throwIfAborted()
+          if (!current) return null
+        }
         if (current.revision !== revision) return null
         const blob = await files.read(`${current.stem}.png`)
         stop.throwIfAborted()
-        return blob ? new Uint8Array(await blob.arrayBuffer()) : null
+        return blob ? await bytesOf(blob) : null
       }, signal)
     },
     savePreview(id, revision, png) {
