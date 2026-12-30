@@ -24,6 +24,11 @@ const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 const disabled = computed(() => props.storage.state.phase !== 'ready')
 // A design that wasn't found, or a template that didn't load, leaves a person's own file to open.
 const cannotOpen = computed(() => !props.canvasReady || props.storage.state.phase === 'loading')
+// The bar shows the second half only where it has room for it.
+const saveWords = computed(() => {
+  const { status } = props.storage.state
+  return status === 'saved' ? ['Saved', ` ${here}`] : status === 'unsaved' ? ['Unsaved', ' changes'] : [saveLabels[status], '']
+})
 const alerts = computed(() => {
   const { saveError, openError, exportErrors } = props.storage.state
   const alerts: { key: string | number; message: string; label: string; act: () => void; dismiss?: () => void }[] = []
@@ -79,10 +84,10 @@ onUnmounted(() => {
     <input class="title-field" data-private type="text" aria-label="Design title" :disabled="disabled" :value="storage.state.title"
       @input="storage.setTitle(($event.target as HTMLInputElement).value)" @blur="storage.commitTitle()"
       @keydown.enter="($event.target as HTMLInputElement).blur()">
-    <span v-if="storage.state.phase === 'loading'" class="save-status" role="status">Opening…</span>
-    <span v-else-if="saveLabels[storage.state.status]" class="save-status" :class="{ saved: storage.state.status === 'saved' }">
+    <span v-if="storage.state.phase === 'loading'" class="save-status" role="status"><span>Opening…</span></span>
+    <span v-else class="save-status" :class="{ saved: storage.state.status === 'saved' }" :title="saveWords.join('') || undefined">
       <svg v-if="storage.state.status === 'saved'" class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
-      <span>{{ storage.state.status === 'saved' ? `Saved ${here}` : saveLabels[storage.state.status] }}</span>
+      <span>{{ saveWords[0] }}<span class="where">{{ saveWords[1] }}</span></span>
     </span>
     <span v-for="alert in alerts" :key="alert.key" class="inline-error">
       <svg class="icon-row" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 8v4m0 4h.01" /></svg>
