@@ -4,6 +4,8 @@ import { isPhoneViewport } from './viewport.ts'
 
 // OpenPencil's private isPastPointerDragThreshold starts a drag at 3 screen pixels.
 const DRAG_THRESHOLD = 3
+// Nor does it export how long its click counter waits for the next press of a run. A touch carries no count of its own.
+const RUN_DELAY = 500
 
 type Pending = { x: number; y: number; prior: string | null; adds: boolean } & ({ kind: 'mouse' } | { kind: 'touch'; id: number })
 
@@ -38,6 +40,7 @@ const findTouch = (list: ArrayLike<Touch>, id: number) => Array.from(list).find(
  * Handles completed, unmodified Easy selection clicks and taps on the canvas stage.
  * Captures prior selection before the engine's canvas listeners act, then completes after them
  * so nested text is selected directly (and edited on desktop click or second phone tap).
+ * A press that opens a text leaves all of its words picked, as they are there to be replaced.
  */
 export function installEasyInput(
   stage: EventTarget & { querySelector?: (selector: string) => Element | null; getBoundingClientRect?: () => DOMRect },
@@ -50,6 +53,10 @@ export function installEasyInput(
   // Capture runs before a control can stop the event. Let it keep focus and the tap that generates its click.
   const onControl = ({ target }: Event) => target && target !== stage && target !== getCanvas()
   let pending: Pending | null = null
+  // The typing that a press began, with all of its words picked.
+  let opened: object | null = null
+  let pressedAt = 0
+  let editedBefore: string | null | undefined
   const cancel = () => { pending = null }
   const picksPlace = () => enabled() && editor.state.activeTool === 'TEXT'
   const canInspect = () => enabled() && editor.state.activeTool === 'SELECT' && canTransform(editor)
@@ -74,7 +81,32 @@ export function installEasyInput(
     if (!hit || (hit.type !== 'TEXT' && !picturePaint(editor.graph, hit))) return
     if (isLocked(editor, hit.id)) return
     editor.select([hit.id])
-    if (hit.type === 'TEXT' && (!isPhone() || prior === hit.id)) options.editText(hit.id)
+    if (hit.type !== 'TEXT' || isPhone() && prior !== hit.id) return
+    options.editText(hit.id)
+    opened = editor.textEditor?.state ?? null
+  }
+
+  /** Whether this press belongs to the run that opened the text. The engine would pick the word under it, and what is typed would land among the old words. */
+  function repeatsOpening(event: MouseEvent | TouchEvent) {
+    const now = performance.now()
+    const inRun = event.detail ? event.detail > 1 : now - pressedAt < RUN_DELAY
+    pressedAt = now
+    const press = 'touches' in event ? event.touches[0]! : event
+    const point = inRun && opened && opened === editor.textEditor?.state && enabled() ? canvasPoint(press.clientX, press.clientY) : undefined
+    if (point && editor.hitTestAtPoint(point.x, point.y, true)?.id === editor.state.editingTextId) return true
+    opened = null
+    return false
+  }
+
+  /** After the engine: while one text is edited, a press on the next opens it with the cursor where the press fell. */
+  function pickOpened() {
+    const id = editor.state.editingTextId
+    if (editedBefore === undefined || !id || id === editedBefore || !enabled()) return
+    if (editedBefore) {
+      editor.textEditor?.selectAll()
+      editor.textSelectionChanged()
+    }
+    opened = editor.textEditor?.state ?? null
   }
 
   function guardSelection(event: MouseEvent | TouchEvent) {
@@ -100,9 +132,12 @@ export function installEasyInput(
   // Capture runs before overlay buttons. Cancelling touchstart here would suppress their click.
   const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button')
   const onMouseDown = (event: Event) => {
+    editedBefore = undefined
     if (onControl(event)) return
     const e = event as MouseEvent
     if (pending?.kind === 'mouse') pending = null
+    if (repeatsOpening(e)) return take(e)
+    editedBefore = editor.state.editingTextId
     // The middle button pans. Every other button can start a transform.
     if (onButton(e) || e.button === 1 || guardSelection(e) || pending) return
     const adds = picksPlace()
@@ -123,9 +158,12 @@ export function installEasyInput(
     else if (e.button === 0 && !modified(e) && !isDrag(g.x, g.y, e.clientX, e.clientY)) complete(e.clientX, e.clientY, g)
   }
   const onTouchStart = (event: Event) => {
+    editedBefore = undefined
     if (onControl(event)) return
     const e = event as TouchEvent
     pending = null
+    if (e.touches.length === 1 && repeatsOpening(e)) return take(e)
+    editedBefore = editor.state.editingTextId
     if (onButton(e) || e.touches.length !== 1 || guardSelection(e)) return
     const t = e.touches[0]!
     const adds = picksPlace()
@@ -150,6 +188,7 @@ export function installEasyInput(
 
   // Capture on start so prior selection is read before the engine mutates it; bubble on end to run after.
   const bindings: Array<[EventTarget, string, EventListener, boolean]> = [
+    [stage, 'mousedown', pickOpened, false], [stage, 'touchstart', pickOpened, false],
     [stage, 'mousedown', onMouseDown, true], [stage, 'mousemove', onMouseMove, false], [stage, 'mouseup', onMouseUp, false],
     [stage, 'touchstart', onTouchStart, true], [stage, 'touchmove', onTouchMove, false], [stage, 'touchend', onTouchEnd, false],
     [stage, 'touchcancel', cancel, false], [stage, 'pointercancel', cancel, false], [stage, 'contextmenu', cancel, false],

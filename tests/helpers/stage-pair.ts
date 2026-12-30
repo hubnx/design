@@ -33,11 +33,13 @@ export function createStagePair(rect: { left: number; top: number; width: number
     dispatchEvent: () => true,
   }
 
-  function fire(type: string, init: Record<string, unknown> = {}) {
+  /** `onControl`: the event falls on a control that lies over the canvas. */
+  function fire(type: string, init: Record<string, unknown> = {}, onControl = false) {
     const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), init)
+    if (onControl) Object.defineProperty(event, 'target', { value: {} })
     for (const entry of [...(stageListeners.get(type) ?? [])]) if (entry.capture) entry.fn(event)
     if (event.cancelBubble) return event
-    for (const entry of [...(canvasListeners.get(type) ?? [])]) entry.fn(event)
+    if (!onControl) for (const entry of [...(canvasListeners.get(type) ?? [])]) entry.fn(event)
     for (const entry of [...(stageListeners.get(type) ?? [])]) if (!entry.capture) entry.fn(event)
     return event
   }
