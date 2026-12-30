@@ -38,7 +38,9 @@ export async function inTime<T>(work: (late: AbortSignal) => Promise<T>, signal?
   try { return await Promise.race([work(stop), limit]) } finally { clearTimeout(timer); stop.onabort = null }
 }
 
-export function createBrowserStore(idb: IDBFactory | undefined = globalThis.indexedDB): BrowserStore {
+export function createBrowserStore(idb: IDBFactory | undefined = globalThis.indexedDB): BrowserStore & {
+  remove(id: string, revision: number): Promise<void>
+} {
   let dbPromise: Promise<IDBDatabase> | null = null
 
   function openDb(): Promise<IDBDatabase> {
@@ -137,6 +139,16 @@ export function createBrowserStore(idb: IDBFactory | undefined = globalThis.inde
         const read = tx.objectStore('meta').get(id)
         read.onsuccess = () => {
           if (read.result?.revision === revision) tx.objectStore('previews').put({ revision, png }, id)
+        }
+        return () => undefined
+      })
+    },
+    remove(id, revision) {
+      return recentTransaction(['meta', 'bytes', 'previews'], 'readwrite', undefined, tx => {
+        const read = tx.objectStore('meta').get(id)
+        read.onsuccess = () => {
+          if (read.result?.revision !== revision) return
+          for (const store of ['meta', 'bytes', 'previews']) tx.objectStore(store).delete(id)
         }
         return () => undefined
       })
