@@ -261,6 +261,8 @@ export default defineConfig({
         privacy: page('./privacy/index.html'),
         terms: page('./terms/index.html'),
         licenses: page('./licenses/index.html'),
+        // What the site shows for an address without a page.
+        notFound: page('./404.html'),
         ...Object.fromEntries(JOBS.map(({ slug, path }) => [slug, page(`.${path}index.html`)])),
       },
     },
