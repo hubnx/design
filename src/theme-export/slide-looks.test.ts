@@ -34,7 +34,6 @@ test.each(slideLooks)('$name uses colours and at most two families from $templat
 })
 
 test.each(slideLooks)('$name has at least 4.5:1 contrast on all six pairs', ({ scheme }) => {
-  // Use the 32a checker's WCAG calculation now that it is on main.
   for (const [foreground, background] of [
     ['text', 'background'], ['text', 'surface'], ['muted', 'background'],
     ['muted', 'surface'], ['on-accent', 'accent'], ['accent', 'background'],

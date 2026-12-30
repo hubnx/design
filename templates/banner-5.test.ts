@@ -1,4 +1,4 @@
-// Rule: every Banner template (part 11, set 5) parses as JSX at its target size, uses auto layout and allowed
+// Rule: every Banner template below parses as JSX at its target size, uses auto layout and allowed
 // OFL fonts from docs/templates.md, keeps real copy, uses gradient picture slots, meets AA contrast, and never
 // marks a fact layer (or any ancestor of one) as optional with `?`.
 import { readFileSync } from 'node:fs'

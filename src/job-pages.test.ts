@@ -139,7 +139,16 @@ test('only styles load at runtime and a non-job path leaves even matching placeh
   expect(pages.about).not.toContain('/src/pages/job.css')
 })
 
-test('dev server regenerates template previews when a template is edited or added', async ({ onTestFinished }) => {
+/** Saves a template and waits until its preview is drawn. On a busy computer the server's watcher can start after the first
+ *  save, which it then never hears of (12-29: 50 s were not enough): so it is saved again. Only for the first change. */
+async function firstEdit(file: string, source: string, drawn: () => void) {
+  for (const last of [false, false, true]) {
+    writeFileSync(file, source)
+    try { return await vi.waitFor(drawn, { timeout: 20_000 }) } catch (error) { if (last) throw error }
+  }
+}
+
+test('dev server regenerates template previews when a template is edited or added', { timeout: 180_000 }, async ({ onTestFinished }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'design-dev-thumbs-')))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const flyerDir = join(root, 'templates/flyer')
@@ -163,16 +172,14 @@ test('dev server regenerates template previews when a template is edited or adde
   })
   onTestFinished(() => server.close())
   await server.listen()
-  await vi.waitFor(() => expect(server.watcher.getWatched()[flyerDir]).toContain('one.jsx'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(server.watcher.getWatched()[flyerDir]).toContain('one.jsx'), { timeout: 20_000 })
 
-  writeFileSync(existing, '<Frame name="One edited" w={100} h={100} />')
-  await vi.waitFor(() => expect(readFileSync(previewOne, 'utf8')).toContain('One edited'), { timeout: 10_000 })
-
+  await firstEdit(existing, '<Frame name="One edited" w={100} h={100} />', () => expect(readFileSync(previewOne, 'utf8')).toContain('One edited'))
   writeFileSync(added, '<Frame name="Two" w={100} h={100} />')
-  await vi.waitFor(() => expect(readFileSync(previewTwo, 'utf8')).toContain('Two'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(readFileSync(previewTwo, 'utf8')).toContain('Two'), { timeout: 50_000 })
 })
 
-test('dev server default thumbnail refresh works through Vite’s config runner without injecting a renderer', async ({ onTestFinished }) => {
+test('dev server default thumbnail refresh works through Vite’s config runner without injecting a renderer', { timeout: 180_000 }, async ({ onTestFinished }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'design-dev-default-thumbs-')))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const flyerDir = join(root, 'templates/flyer')
@@ -199,19 +206,15 @@ test('dev server default thumbnail refresh works through Vite’s config runner 
   })
   onTestFinished(() => server.close())
   await server.listen()
-  await vi.waitFor(() => expect(server.watcher.getWatched()[flyerDir]).toContain('one.jsx'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(server.watcher.getWatched()[flyerDir]).toContain('one.jsx'), { timeout: 20_000 })
 
   const manifest = join(root, 'node_modules/.cache/design-thumbnails/manifest.json')
-  writeFileSync(existing, '<Frame name="One edited" w={80} h={80} bg="#0000ff" />')
-  await vi.waitFor(() => {
-    expect(readFileSync(previewOne).equals(before)).toBe(false)
-  }, { timeout: 10_000 })
-
+  await firstEdit(existing, '<Frame name="One edited" w={80} h={80} bg="#0000ff" />', () => expect(readFileSync(previewOne).equals(before)).toBe(false))
   writeFileSync(added, '<Frame name="Two" w={80} h={80} bg="#00ff00" />')
   await vi.waitFor(() => {
     expect(existsSync(previewTwo)).toBe(true)
     expect(readFileSync(previewTwo).length).toBeGreaterThan(100)
     expect(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8'))['flyer/two']).toBeTruthy()
-  }, { timeout: 10_000 })
+  }, { timeout: 50_000 })
   expect(error).not.toHaveBeenCalled()
 })

@@ -24,7 +24,7 @@ Open [design.hubnx.com](https://design.hubnx.com/) and pick what you're making: 
 
 It isn't finished. You can't yet turn one design into every platform's size at once, it comes with eleven font families (you can add your own font files), and two people can't work on one design together.
 
-Your designs stay in your browser's storage, and a browser can clear that. Safari does it after 7 days without a visit. *Save as file* keeps a copy.
+Your designs stay in your browser's storage, and a browser can clear that. Safari may do it after 7 days without a visit. *Save as file* keeps a copy.
 
 ## What's missing for you?
 

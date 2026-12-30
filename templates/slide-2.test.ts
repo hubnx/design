@@ -1,4 +1,4 @@
-// Rule: Slide templates (part 14, 2 of 2) parse as 1920x1080 Design JSX with auto layout,
+// Rule: Slide templates below parse as 1920x1080 Design JSX with auto layout,
 // allowed OFL fonts from docs/templates.md, resize marks, gradient picture slots, real copy and AA contrast.
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'

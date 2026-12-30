@@ -1,4 +1,4 @@
-// Rule: the six templates of part 66 parse at their job's size with auto layout, resize marks, the listed fonts, readable
+// Rule: the six templates below parse at their job's size with auto layout, resize marks, the listed fonts, readable
 // text, nothing running out of its frame, and every fact a reader acts on outside any layer that may drop.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'

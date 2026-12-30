@@ -1,4 +1,4 @@
-// Rule: Instagram post templates (part 7, set 5) parse as 1080x1080 Design JSX with auto layout,
+// Rule: Instagram post templates below parse as 1080x1080 Design JSX with auto layout,
 // allowed OFL fonts, gradient picture slots, real copy, AA contrast and non-droppable fact layers.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'

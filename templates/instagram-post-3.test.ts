@@ -1,4 +1,4 @@
-// Rules for Instagram post templates (part 7, set 3): valid 1080×1080 JSX, auto layout, allowed OFL fonts,
+// Rules for Instagram post templates below: valid 1080×1080 JSX, auto layout, allowed OFL fonts,
 // gradient picture slots, real words, AA contrast, and actionable facts never marked optional or inside one.
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
