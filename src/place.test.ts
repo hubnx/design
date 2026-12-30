@@ -16,6 +16,8 @@ const ALLOWED: Readonly<Record<string, readonly RegExp[]>> = {
   'src/editor/EditorCanvas.vue': [/^Enter opens or edits a layer\. Tab goes to the next\. F6 goes to its settings\. Esc lets go\.$/],
   // Design mockup frame element name ("Browser window", beside "Phone" and "Photo print").
   'src/engine/elements.ts': [/^Browser window$/],
+  // The page that hands out the phone app: on the website only.
+  'src/pages/app-content.ts': [/^<p>There is no app for iPhone and iPad yet\. On those, <a href="\/">design in the browser<\/a>\.<\/p>$/],
   // Build-time website SEO descriptions outside the editor.
   'src/pages/job-content.ts': [/templates you can edit in your browser/],
   'src/pages/start-content.ts': [/Make posts, thumbnails, flyers, posters, banners, invitations, logos and slides in your browser\./],

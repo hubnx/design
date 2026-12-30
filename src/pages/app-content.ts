@@ -22,10 +22,10 @@ export function appContent(html: string, { google, apple }: Stores = STORES) {
       `Make posters, flyers, posts, invitations and logos on your ${device}, without internet. `
       + 'More than 200 templates, no account, no ads, no watermark.'))
     .replace('<!--app-stores-->', () => [
-      `<p>On a computer? Open <strong>design.hubnx.com/app/</strong> on your ${device}.</p>`,
+      `<p class="on-computer">On a computer? Open <strong>design.hubnx.com/app/</strong> on your ${device}.</p>`,
       apple && store('iPhone and iPad', apple, 'Download on the App Store', `For iOS or iPadOS ${parseInt(phone.oldest.ios)} and later.`),
       store('Android', google, 'Get it on Google Play', 'For Android 8 and later.'),
-      !apple && '<p>There is no app for iPhone and iPad yet. On those, open design.hubnx.com in the browser.</p>',
+      !apple && '<p>There is no app for iPhone and iPad yet. On those, <a href="/">design in the browser</a>.</p>',
     ].filter(Boolean).join('\n      '))
 }
 

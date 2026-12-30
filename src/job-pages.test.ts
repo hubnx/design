@@ -93,6 +93,7 @@ test.each(JOBS)('$slug links straight to its sized blank and every matching temp
   const main = html.match(/<main\b[^>]*>(.*?)<\/main>/s)![1]!
   expect(main).not.toMatch(/<script|<button|tabindex|aria-(?:selected|current|pressed)/)
   const links = [...main.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs)]
+  expect(links.pop()![1]).toBe('/app/') // the way to the phone app stands last, after the tool
   const launches = links.map(([, href]) => {
     expect(href).toMatch(/^\/editor\/\?/)
     return parseEditorLaunch(new URL(href!, 'https://design.hubnx.com').search)

@@ -108,6 +108,9 @@ header a, footer a, .information > a, .information :is(p, ol) a, .app-line a, su
 }
 
 .information h2 { margin-top: var(--space-6); font-size: var(--text-heading-panel); }
+/* On the phone app's page: nobody who holds the phone needs to be told to open it there. */
+.on-computer { display: none; }
+@media (hover: hover) and (pointer: fine) { .on-computer { display: revert; } }
 .information > p { margin: var(--space-4) 0 0; }
 
 .information .store-button {
