@@ -118,6 +118,8 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
             await before.remove(meta.id, meta.revision)
             return
           }
+          // That one isn't whole: until it is written anew, the design opens from where it was before.
+          if (existing?.revision === meta.revision) await files.remove(existing.name)
           const stem = `${meta.id}.${meta.revision}.${wholeTimestamp(meta.updatedAt)}`
           const toReclaim = [`${stem}.fig`]
           try {
@@ -133,7 +135,6 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
             for (const name of toReclaim) try { await files.remove(name) } catch (err) { console.error('design.storage.cleanup_failed', err) }
             throw error
           }
-          if (existing && existing.revision === meta.revision && existing.stem !== stem) await files.remove(existing.name)
           await before.remove(meta.id, meta.revision)
         })
       } catch (error) { console.error('design.storage.move_failed', error) }

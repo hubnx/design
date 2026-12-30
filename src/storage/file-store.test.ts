@@ -775,6 +775,24 @@ test('move removes an equal revision from before only when its .json and .fig ma
     expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
 
+  // Not read for a moment, and no room to write it anew: the design still opens, from before, and the next move brings it over.
+  {
+    const { before, mem, store } = await setupEqual()
+    mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
+    mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => { vi.restoreAllMocks() })
+    mem.failNextRead = new Error('Read error')
+    mem.failNextWrite = new Error('No room')
+    await store.move()
+    expect(await before.list()).toHaveLength(1)
+    expect((await store.list()).map(({ name }) => name)).toEqual(['Doc'])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+    await store.move()
+    expect(await before.list()).toEqual([])
+    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  }
+
   // 4. Both .json and .fig are whole and match: verifies both, writes nothing, removes before.
   {
     const { before, mem, store } = await setupEqual()
