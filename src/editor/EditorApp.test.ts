@@ -512,8 +512,9 @@ test('the logo leaves once the picture for Recent is stored too, and waits a sec
   })
   ready()
   await nextTick()
+  const rename = (value: string) => (findAll(root, node => node['aria-label'] === 'Design title')[0]!.onInput as (event: object) => void)({ target: { value } })
   const leave = (name: string) => {
-    ;(findAll(root, node => node['aria-label'] === 'Design title')[0]!.onInput as (event: object) => void)({ target: { value: name } })
+    rename(name)
     ;(findAll(root, node => node.class === 'brand')[0]!.onClick as (event: Event) => void)(Object.assign(new Event('click', { cancelable: true }), { metaKey: false }))
   }
   let stored!: () => void
@@ -522,9 +523,12 @@ test('the logo leaves once the picture for Recent is stored too, and waits a sec
   await vi.waitFor(() => expect(error()).toBe('Saved'), { timeout: 10_000 })
   await new Promise(done => setTimeout(done, 100))
   expect(assign).not.toHaveBeenCalled()
+  // An edit made during that wait goes along too.
+  rename('Fair, May')
   stored()
-  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 900 })
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 10_000 })
   const [design] = await createBrowserStore(stub.idb).list()
+  expect(design!.name).toBe('Fair, May')
   expect(await createBrowserStore(stub.idb).readPreview(design!.id, design!.revision)).toEqual(picture.png)
 
   // One that never comes to its end holds nobody back for long.

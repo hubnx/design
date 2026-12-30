@@ -140,16 +140,16 @@ async function goToStart(event: Event, via: 'logo' | 'back' = 'logo') {
   if (leaving) return
   leaving = true
   try {
-    // An edit made during one save is in the next. A path that can't be finished stays unsaved after each.
+    // An edit made meanwhile is in the next save. A path that can't be finished stays unsaved after each.
     let saves = 0
-    do await storage.saveNow()
-    while (is('unsaved', 'saving') && ++saves < 3)
-    if (unmounted) return
-    if (is('saved')) {
+    do {
+      await storage.saveNow()
       // The start page shows the design with its picture, which is stored after it. That is never worth a long wait.
-      await Promise.race([storage.previewSaved(), new Promise(done => setTimeout(done, 1000))])
-      if (!unmounted) window.location.assign('/')
-    } else stayed.value = via
+      if (is('saved')) await Promise.race([storage.previewSaved(), new Promise(done => setTimeout(done, 1000))])
+    } while (is('unsaved', 'saving') && ++saves < 3)
+    if (unmounted) return
+    if (is('saved')) window.location.assign('/')
+    else stayed.value = via
   } finally {
     leaving = false
   }
