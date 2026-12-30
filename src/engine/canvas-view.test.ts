@@ -56,7 +56,8 @@ test('on a phone a design shown whole leaves room at the top for its name', () =
 
 test("the phone app's check in the simulators reckons the same size for a design shown whole", () => {
   const [, sides, ends] = readFileSync('phone.check.js', 'utf8').match(/clientWidth - (\d+)\) \/ 816, \(stage\.clientHeight - (\d+)\) \/ 1056/)!
-  for (const room of [phone, { ...phone, height: 420 }]) {
+  const margin = Number(readFileSync('src/editor/EditorCanvas.vue', 'utf8').match(/margin: isPhoneViewport\(\) \? (\d+)/)![1])
+  for (const room of [{ ...phone, margin }, { ...phone, margin, height: 420 }]) {
     const fit = Math.min((room.width - Number(sides)) / 816, (room.height - Number(ends)) / 1056)
     expect(flyer(room).editor.state.zoom).toBeCloseTo(fit, 4)
   }

@@ -1,4 +1,4 @@
-// Rules for Instagram post templates (2 of 2): valid Design JSX, OFL fonts from docs/templates.md,
+// Rules for Instagram post templates below: valid Design JSX, OFL fonts from docs/templates.md,
 // auto layout with no loose x/y outside decoration, reflow/optional marks, real words, and WCAG contrast.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

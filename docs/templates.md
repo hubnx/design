@@ -14,7 +14,7 @@ A template is one small JSX file in [templates/](../templates/). Its file name i
 - **It's easy to read**: text stands out from its background by at least 4.5 to 1, or 3 to 1 from 24 px up, and nothing runs out of its frame.
 - **Fonts come from the table below.** We serve them from our own site, so no template asks another server for one.
 - **Pictures are ours or CC0.** A picture's place is a shape with a soft gradient, and [templates/pictures.json](../templates/pictures.json) names the photo that goes over it.
-  - The photos are JPEGs under 200 KB in `public/pictures/`, each credited in [licenses/pictures.json](../licenses/pictures.json) with its title, author, page and the day you read its licence. They're all from Wikimedia Commons, marked CC0 there. Its "(Unsplash)" photos are fine too: they date from before June 2017, when Unsplash gave its photos under CC0.
+  - The photos are JPEGs under 200 KB in `public/pictures/`, each credited in [licenses/pictures.json](../licenses/pictures.json) with its title, author, page, licence (`CC0-1.0`) and the day you read it there. They're all from Wikimedia Commons, marked CC0 there. Its "(Unsplash)" photos are fine too: they date from before June 2017, when Unsplash gave its photos under CC0.
   - The gradient has to look finished alone, for when a photo doesn't load.
   - A photo shows no face you could recognize, no brand and no sign you could read.
   - The words say what the photo shows, and never name an invented person as its photographer.

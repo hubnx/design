@@ -266,7 +266,7 @@ export default defineConfig({
     },
   },
   // A test worker whose vitest died ends itself (tests/helpers/orphan-watchdog.ts): first, always.
-  // Six workers, 60 s a test and a hook. Vitest's default is a worker per core: on a busy computer they starved, a different
+  // Six workers, 60 s a test and a hook. Vitest's default is about a worker per core: on a busy computer they starved, a different
   // test timed out each run, workers failed to start, and the suite took 165–347 s. Six workers ran all 301 tests of the
   // time in 32 s at the same load. The limit only catches a hang, since no test here measures speed.
   test: {
