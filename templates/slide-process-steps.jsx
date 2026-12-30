@@ -7,7 +7,7 @@
         <Ellipse name="Yellow" w={100} h={100} bg="#FFE15D" />
       </Frame>
       <Text name="Process" w="fill" size={110} font="Poppins" weight={700} lineHeight="112%" color="#F5F2E9">How to print a linocut</Text>
-      <Text name="Tagline?" w="fill" size={44} font="Titillium Web" weight={600} color="#FFE15D">One block, one colour, no press.</Text>
+      <Text name="Tagline?" w="fill" size={44} font="Titillium Web" weight={600} color="#FFE15D">One block, one color, no press.</Text>
     </Frame>
     <Frame name="Instructions" w="fill" h="fill" flex="col" gap={12}>
       <Frame name="Transfer" w="fill" h="fill" flex="row" items="center" gap={40}>

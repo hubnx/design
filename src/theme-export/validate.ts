@@ -93,7 +93,7 @@ function checkFonts(fonts: Fields, files: ThemeFiles, errors: string[]) {
       checkReference(label, `fonts/${family}-OFL.txt`, files, errors)
     }
     const description = `${label}: ${family || 'font'}`
-    if (family !== 'system' && !isLicence(licence)) errors.push(`${description} needs an SPDX licence identifier`)
+    if (family !== 'system' && !isLicence(licence)) errors.push(`${description} needs an SPDX license identifier`)
     if (lineHeight !== undefined && (typeof lineHeight !== 'number' || lineHeight < 0.8 || lineHeight > 2)) {
       errors.push(`${description} lineHeight must be between 0.8 and 2.0`)
     }
@@ -118,7 +118,7 @@ function checkSchemes(values: unknown = {}, errors: string[]) {
     const scheme = values[name]
     if (name === 'dark' && scheme === undefined) continue
     if (!isObject(scheme)) {
-      errors.push(`schemes.${name}: expected a colour scheme`)
+      errors.push(`schemes.${name}: expected a color scheme`)
       continue
     }
     const valid: Record<string, string> = {}

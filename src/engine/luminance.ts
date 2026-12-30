@@ -8,7 +8,7 @@ const P5_INDEX = Math.ceil((5 * TARGET_PIXELS) / 100) - 1
 const P95_INDEX = Math.ceil((95 * TARGET_PIXELS) / 100) - 1
 
 const UNREADABLE_MESSAGE = "Can't read this picture. Use a PNG, JPEG or WebP."
-const SVG_MESSAGE = "Can't measure an SVG picture here. SVG backgrounds are measured from their own colours."
+const SVG_MESSAGE = "Can't measure an SVG picture here. SVG backgrounds are measured from their own colors."
 
 // WCAG 2.x relative luminance linearisation for 8-bit sRGB channels.
 const SRGB_TO_LINEAR = Float64Array.from({ length: 256 }, (_, value) => {

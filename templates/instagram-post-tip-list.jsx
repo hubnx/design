@@ -16,7 +16,7 @@
         </Frame>
         <Frame name="Copy 1" w="fill" h="hug" flex="col" gap={4}>
           <Text name="Title 1" w="fill" size={28} font="Space Grotesk" weight={700} color="#14261C">Shoot beside a window</Text>
-          <Text name="Detail 1?" w="fill" size={22} font="DM Sans" weight={400} color="#374B40">Turn off ceiling lights so colours stay true.</Text>
+          <Text name="Detail 1?" w="fill" size={22} font="DM Sans" weight={400} color="#374B40">Turn off ceiling lights so colors stay true.</Text>
         </Frame>
       </Frame>
       <Frame name="Tip 2" w="fill" h="fill" flex="row" px={28} py={20} gap={24} rounded={20} bg="#FFFFFF" stroke="#DCD8CE" strokeWidth={2} items="center">

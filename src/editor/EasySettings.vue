@@ -6,7 +6,7 @@ import { focusCanvas } from './focus.ts'
 
 const props = defineProps<{
   settings: ReturnType<typeof easySelection>
-  mode: 'Selection' | 'Uploads' | 'Colours'
+  mode: 'Selection' | 'Uploads' | 'Colors'
   canvasReady: boolean
 }>()
 const editor = useEditor()
@@ -77,7 +77,7 @@ function resize(field: HTMLInputElement) {
 
 function chooseColour(field: HTMLInputElement) {
   const settings = props.settings!
-  void apply('colour', 'Couldn’t change the colour.', () => settings.setColour(field.value)).then(() => goOnTyping(field))
+  void apply('colour', 'Couldn’t change the color.', () => settings.setColour(field.value)).then(() => goOnTyping(field))
 }
 
 function choosePicture() {
@@ -114,10 +114,10 @@ function choosePicture() {
     </label>
   </template>
   <label v-if="mode !== 'Uploads' && settings?.colour" class="easy-field">
-    {{ settings.isText ? 'Text colour' : 'Fill colour' }}
+    {{ settings.isText ? 'Text color' : 'Fill color' }}
     <input type="color" :value="settings.colour" @change="chooseColour($event.target as HTMLInputElement)" />
   </label>
-  <p v-else-if="mode === 'Colours'" class="panel-hint">Select text or a shape with a solid fill.</p>
+  <p v-else-if="mode === 'Colors'" class="panel-hint">Select text or a shape with a solid fill.</p>
   <template v-if="mode === 'Uploads' || (mode === 'Selection' && settings?.canReplace)">
     <input ref="picker" hidden type="file" :accept="pictureTypes.join(',')" />
     <button type="button" class="button-secondary" :disabled="!canvasReady || !!pending"

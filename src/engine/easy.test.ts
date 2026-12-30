@@ -58,7 +58,7 @@ test('family, size and colour are separate named steps that reach every characte
   expect(text.styleRuns).toEqual([{ ...before.styleRuns[0], style: { fontWeight: 400, italic: true, fontSize: 12, fills: before.styleRuns[0]!.style.fills } }])
   select(text.id).setSize(32)
   select(text.id).setColour('#FE8062')
-  const labels = ['Font Poppins', 'Font size 32 px', 'Colour #FE8062']
+  const labels = ['Font Poppins', 'Font size 32 px', 'Color #FE8062']
   expect(editor.undo.stacks.undo.map(step => step.label)).toEqual(labels)
   const after = structuredClone(text)
   expect(after).toMatchObject({ fontFamily: 'Poppins', fontWeight: 700, italic: true, fontSize: 32 })

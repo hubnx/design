@@ -235,7 +235,7 @@ test('a panel that takes some of the canvas leaves a design shown whole, and a v
   editor.setZoomAroundPoint(4, 0, 0)
   const { panX, panY } = editor.state
   stage.clientHeight = 420
-  click(button('Colours'))
+  click(button('Colors'))
   await nextTick()
   expect(editor.state).toMatchObject({ zoom: 4, panX, panY })
 })
