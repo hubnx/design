@@ -110,9 +110,11 @@ const realNumbers = (line: string) => [
 
 // Makes, venues, clubs and streets that stood in a template once and are somebody's.
 const theirs = [
-  'Alaskan Way', 'Bell Harbor', 'Brooklyn Bridge', 'Brooklyn Grange', 'Cedar Park', 'Dale Street, Manchester', 'Grace Community Church',
-  'Kestrel ?Cycles', 'King Street, Bristol', 'Kyoto Botanical', 'Lake Park', 'Lyric Theatre', 'Mazda', 'Metro FC', 'Museum of Glass', 'MX-5',
-  'NW Flanders', 'Pier 6', 'Quay Gallery', 'Rex Cinema', 'Riverfront (?:Park|Plaza)', 'Sunday Dispatch', 'Waterfront Park', 'Waverly Place',
+  'Alaskan Way', 'Bell Harbor', 'Brooklyn Bridge', 'Brooklyn Grange', 'Cedar Park', 'Clay St(?:reet)?, (?:Oakland|Portland)', 'Dale Street, Manchester',
+  'Elm St, Concord', 'Grace Community Church', 'High St, Exeter', 'Kestrel ?Cycles', 'King St(?:reet)?, (?:Bristol|Leeds)', 'Kyoto Botanical', 'Lake Park',
+  'Linden Street, Providence', 'Lyric Theatre', 'Mazda', 'Metro FC', 'Mill Lane, York', 'Museum of Glass', 'MX-5', 'North St, Bristol', 'NW 11th',
+  'NW Flanders', 'Oak Ridge Dr, Austin', 'Olive Lane, Mesa', 'Pier 6', 'Pine St, Salem', 'Quay Gallery', 'Quay Street, Falmouth', 'Rex Cinema',
+  'Riverfront (?:Park|Plaza)', 'Sunday Dispatch', 'Union St(?:reet)?, (?:Providence|Troy)', 'Waterfront Park', 'Waverly Place', 'Wharf St, Portland',
 ]
 const realNames = (line: string) => [...line.matchAll(new RegExp(String.raw`\b(?:${theirs.join('|')})`, 'gi'))].map((match) => match[0])
 
