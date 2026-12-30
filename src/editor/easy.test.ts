@@ -70,7 +70,7 @@ test('the words on saving never decide how wide their place is, so they can’t 
   expect(places[0]).toMatchObject({ 'container-type': 'inline-size', flex: 'none', width: 'var(--width-save-mark)' })
   expect(places.map(({ flex }) => flex).filter(Boolean)).toEqual(['none', '1 1 0', 'none'])
   expect(places.map(({ width }) => width).filter(Boolean))
-    .toEqual(['var(--width-save-mark)', 'var(--width-save-words)', 'calc(var(--width-save-mark) - var(--space-2))'])
+    .toEqual(['var(--width-save-mark)', 'var(--width-save-words)', 'max(var(--width-save-mark) - var(--space-2), 2.88lh)'])
 })
 
 test('on a phone the way home stays, and the file has a line of its own that no message can make taller', () => {
@@ -93,9 +93,9 @@ test('letters twice as large, as an Android phone can make them, widen the rail 
   expect(css).toMatch(/#editor-appearance label \{[^}]*overflow-wrap: break-word;/)
   // What makes room for words is measured in lines, which grow with them.
   expect(css).toContain('@container (width < 2.85lh) { .save-status > span')
-  expect(css).toContain('@container (width >= 2.85lh) { .save-status .icon-row { display: none; } }')
   expect(css).toMatch(/\.file-controls > button \{ max-width: calc\([^;]* - 1\.6lh - /)
-  expect(css).toContain('.easy-panel { order: 2; width: min(var(--width-dock), max(33vw, min(10lh, 45vw)));')
+  expect(css).toContain('.easy-panel { order: 2; width: min(var(--width-dock), 45vw, 33vw + 10 * (1lh - var(--text-control) * var(--line-height-ui)));')
+  expect(css).toMatch(/\.toolbar-file \.file-controls > button \{\s*min-width: min-content;[^}]*overflow-wrap: break-word;/)
   // What has no room beside something else goes to the next line, whole.
   const styles = (name: string) => readFileSync(new URL(`./${name}.vue`, import.meta.url), 'utf8').split('<style scoped>')[1]!
   expect(styles('PictureAdjustments')).toMatch(/\.easy-field \{ flex-wrap: wrap; [^}]*overflow-wrap: break-word;/)
