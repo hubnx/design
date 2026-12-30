@@ -585,6 +585,11 @@ test('the empty Designer hosts stay hidden in Easy view', () => {
   expect(css).toContain('.editor-main[data-view="easy"] .designer-host { display: none; }')
 })
 
+test('a unit stays in one piece beside its number', () => {
+  // A number field takes all the room it can, and the spacing fields let words break anywhere.
+  expect(readFileSync(join(import.meta.dirname, 'designer.css'), 'utf8')).toMatch(/^\.field-unit \{[^}]*flex: none;/m)
+})
+
 test('changing page ends the open path and text edit on the page they were made on', async () => {
   const { editor, graph, page, button, click } = mountEditor(1280, 900, DESIGNER)
   const page2 = graph.addPage('Page 2')
