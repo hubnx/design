@@ -10,7 +10,7 @@ const changes: Record<string, [string, string][]> = {
       'A free design app. No account, and no watermark on anything you save.'],
     ['Drop or paste a file here', 'Choose a file from this device'],
     ['Your designs stay in this browser. It can clear them (Safari after 7 days without a visit), so keep a copy with Save as file.',
-      'Your designs stay on this device. It can clear them when it runs out of space, so keep a copy with Save as file.'],
+      'Your designs stay on this device, in this app. Deleting the app deletes them, so keep a copy with Save as file.'],
   ],
   '/about/index.html': [['you can try Design in your browser without creating an account.', 'you can try Design without creating an account.']],
   '/terms/index.html': [['These terms are about the app as we provide it and this website.', 'These terms are about the app as we provide it.']],

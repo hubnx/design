@@ -11,7 +11,8 @@ import { figFontNotice } from '../engine/user-fonts.ts'
 import type { Job } from '../jobs.ts'
 import { CANNOT_OPEN_FILE, FigTooLargeError, titleFromOpenFile } from '../open-formats.ts'
 import { conflictReason, here } from '../place.ts'
-import { createBrowserStore, UpgradeBlocked, type BrowserStore } from './browser-store.ts'
+import { UpgradeBlocked, type BrowserStore } from './browser-store.ts'
+import { createDesignStore, keepsFiles } from './design-store.ts'
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500
 export const AUTOSAVE_MAX_WAIT_MS = 10_000
@@ -25,7 +26,7 @@ export interface AutosaveState {
   exportErrors: { id: number; message: string }[]
   id: string | null; title: string; job: Job['slug'] | null
   status: SaveStatus; notice: string | null
-  /** Whether the browser promised to keep our storage. Null until the first save has asked. */
+  /** Whether what is saved here stays: the browser promised it, or it is the phone app's own files. Null until the first save has asked. */
   persistent: boolean | null
   /** How many files this editor has written. */
   filesSaved: number
@@ -57,7 +58,7 @@ function listen(target: unknown, event: string, handler: EventListener): () => v
 }
 
 export function createAutosaveController(editor: Editor, options: AutosaveOptions = {}) {
-  const store = options.store ?? createBrowserStore()
+  const store = options.store ?? createDesignStore()
   const createId = options.createId ?? (() => crypto.randomUUID())
   const initialTitle = cleanTitle(options.initialTitle ?? editor.state.documentName ?? 'Untitled')
   editor.state.documentName = initialTitle
@@ -80,6 +81,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const runningExports = new Set<FileExport>()
   const failedExports = new Map<number, FileExport>()
   let failures = 0
+  let previewing: Promise<void> = Promise.resolve()
   const replacedGraphs = new Map<Editor['graph'], () => void>()
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   let maxWaitTimer: ReturnType<typeof setTimeout> | null = null
@@ -140,6 +142,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   async function requestPersistence() {
     if (persistenceRequested) return
     persistenceRequested = true
+    if (keepsFiles) { state.persistent = true; return }
     let kept = false
     try {
       const storage = globalThis.navigator?.storage
@@ -209,7 +212,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       state.saveError = null
       void requestPersistence()
       if (isDirty()) { state.status = 'unsaved'; void enqueueSave() } else state.status = hasOpenPath(editor) ? 'unsaved' : 'saved'
-      void savePreview(state.id, revision, saved).catch(() => console.error('design.preview.save_failed'))
+      previewing = savePreview(state.id, revision, saved).catch(() => console.error('design.preview.save_failed'))
       return true
     } catch (error) {
       return saveFailed(error)
@@ -471,6 +474,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     return enqueueSave(true)
   }
   const flush = () => (!canSave() || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
+  /** Ends once the last save's picture for Recent is stored too, or couldn't be. */
+  const previewSaved = () => previewing
   const dismissNotice = () => { notices.design = null; notices.fonts = undefined }
   const settled = () => state.status === 'idle' || state.status === 'saved'
 
@@ -510,7 +515,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   ]
   const dispose = () => { disposed = true; clearTimers(); forgetExports(() => true); for (const stop of cleanups) stop() }
 
-  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, commitHiddenDrafts, setTitle, commitTitle, dismissNotice, dispose }
+  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, previewSaved, commitHiddenDrafts, setTitle, commitTitle, dismissNotice, dispose }
 }
 
 export type AutosaveController = ReturnType<typeof createAutosaveController>

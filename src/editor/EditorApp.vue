@@ -145,8 +145,11 @@ async function goToStart(event: Event, via: 'logo' | 'back' = 'logo') {
     do await storage.saveNow()
     while (is('unsaved', 'saving') && ++saves < 3)
     if (unmounted) return
-    if (is('saved')) window.location.assign('/')
-    else stayed.value = via
+    if (is('saved')) {
+      // The start page shows the design with its picture, which is stored after it. That is never worth a long wait.
+      await Promise.race([storage.previewSaved(), new Promise(done => setTimeout(done, 1000))])
+      if (!unmounted) window.location.assign('/')
+    } else stayed.value = via
   } finally {
     leaving = false
   }

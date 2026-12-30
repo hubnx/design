@@ -3,7 +3,8 @@ import { CANNOT_OPEN_FILE, classifyOpenFile, importSizeError, OPEN_FILE_ACCEPT }
 import { createPendingFileStore, FileNotRead } from '../pending-file.ts'
 import { startStageError } from '../place.ts'
 import { isPixelSize, MAX_PAGE_PIXELS } from '../size.ts'
-import { createBrowserStore, RECENT_PAGE_SIZE, UpgradeBlocked, type DesignMeta, type RecentKey } from '../storage/browser-store.ts'
+import { RECENT_PAGE_SIZE, UpgradeBlocked, type DesignMeta, type RecentKey } from '../storage/browser-store.ts'
+import { createDesignStore } from '../storage/design-store.ts'
 import { feedbackOpen } from './feedback.ts'
 import './shell.css'
 
@@ -155,7 +156,7 @@ window.addEventListener('paste', event => {
   void openInEditor(file)
 })
 
-const designs = createBrowserStore()
+const designs = createDesignStore()
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const recent = Object.assign(document.createElement('section'), { id: 'recent-designs' })
 // A report's picture leaves the designs out.
@@ -315,7 +316,7 @@ async function showRecent(page: RecentKey[]) {
 window.addEventListener('pagehide', () => request.abort())
 
 function refresh() {
-  void showRecent([])
+  void showRecent([]).then(() => designs.move?.())
   // A file whose editor never loaded goes after a day, also if no other file is ever opened.
   void pendingFiles.clean().catch(() => console.error('design.start.clean_failed'))
 }
