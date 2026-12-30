@@ -1,5 +1,6 @@
-import { describe, expect, test, vi } from 'vitest'
-import { createDesignEditor } from '../engine/index.ts'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
+import { effectScope, shallowRef } from 'vue'
+import { createDesignEditor, useCanvasInput } from '../engine/index.ts'
 import { installEasyInput } from './easy-input.ts'
 import { isPhoneViewport } from './viewport.ts'
 import { createStagePair } from '../../tests/helpers/stage-pair.ts'
@@ -305,4 +306,106 @@ test('a click or tap selects a nested gradient or photo directly without startin
   expect(selectSpy).toHaveBeenLastCalledWith([picture.id])
   expect(editSpy).not.toHaveBeenCalled()
   stop()
+})
+
+describe('beside the engine’s own canvas input', () => {
+  function type(isPhone: boolean, view = 'easy') {
+    const fixture = createNestedFixture()
+    const { editor } = fixture
+    const { stage, canvas, fire } = createStagePair({ left: 0, top: 0, width: 800, height: 600 })
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    vi.stubGlobal('window', new EventTarget())
+    // The engine turns a touch into a mouse event, which carries no count. Node has only the base Event.
+    vi.stubGlobal('MouseEvent', class extends Event {
+      constructor(type: string, { bubbles, ...init }: MouseEventInit) { super(type, { bubbles }); Object.assign(this, init) }
+    })
+    const [kit, renderer] = [{}, {
+      zoom: 1, fontGeneration: 0, buildParagraph: () => null, redrawNode() {}, invalidateNodePicture() {}, invalidateVectorPath() {},
+      tiledScene: { invalidateNode() {}, invalidateStructure() {} },
+    }] as unknown as Parameters<typeof editor.setCanvasKit>
+    editor.setCanvasKit(kit, renderer)
+    // Without CanvasKit no letter has a place: every press lands on the seventh.
+    const words = editor.textEditor!
+    vi.spyOn(words, 'setCursorAt').mockImplementation(() => words.setCaret(6))
+    vi.spyOn(words, 'selectWordAt').mockImplementation(() => words.selectWord(6))
+    const scope = effectScope()
+    const stop = installEasyInput(stage, editor, {
+      enabled: () => view === 'easy', isPhone: () => isPhone,
+      editText: id => { editor.startTextEditing(id); words.selectAll() },
+    })
+    onTestFinished(() => { stop(); scope.stop(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+    const noLabel = () => null
+    scope.run(() => useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
+    return {
+      ...fixture, fire,
+      picked: () => words.getSelectedText(),
+      click(clientY: number, detail: number) {
+        fire('mousedown', { button: 0, detail, clientX: 80, clientY })
+        fire('mouseup', { button: 0, detail, clientX: 80, clientY })
+      },
+      tap(clientY: number, after: number, clientX = 80) {
+        now += after
+        const touch = touchPoint(1, clientX, clientY)
+        fire('touchstart', { touches: [touch], changedTouches: [touch] })
+        fire('touchend', { touches: [], changedTouches: [touch] })
+      },
+    }
+  }
+
+  test('a double click opens a text with all of its words picked, the next text too; one in an open text picks a word', () => {
+    const { editor, title, subtitle, picked, click } = type(false)
+    click(45, 1)
+    expect(editor.state.editingTextId).toBe(title.id)
+    expect(picked()).toBe('Bake sale')
+    click(45, 2)
+    expect(picked()).toBe('Bake sale')
+    click(45, 1)
+    expect(picked()).toBe('')
+    click(45, 2)
+    expect(picked()).toBe('sale')
+    click(105, 1)
+    expect(editor.state.editingTextId).toBe(subtitle.id)
+    expect(picked()).toBe('Saturday 10am')
+    click(105, 2)
+    expect(picked()).toBe('Saturday 10am')
+    click(105, 1)
+    expect(picked()).toBe('')
+  })
+
+  test('on a phone two taps, some way apart, do the same, and a later tap places the cursor', () => {
+    const { editor, title, subtitle, picked, tap } = type(true)
+    tap(45, 1000)
+    expect(editor.state.editingTextId).toBeNull()
+    tap(50, 200, 92)
+    expect(editor.state.editingTextId).toBe(title.id)
+    expect(picked()).toBe('Bake sale')
+    tap(105, 1000)
+    expect(editor.state.editingTextId).toBe(subtitle.id)
+    expect(picked()).toBe('Saturday 10am')
+    tap(100, 200, 92)
+    expect(picked()).toBe('Saturday 10am')
+    tap(105, 600)
+    expect(picked()).toBe('')
+  })
+
+  test('a quick press on another text after opening one goes there, and two fingers still zoom', () => {
+    const { editor, subtitle, picked, tap, fire } = type(false)
+    tap(45, 1000)
+    tap(105, 200)
+    expect(editor.state.editingTextId).toBe(subtitle.id)
+    expect(picked()).toBe('Saturday 10am')
+    const [one, two] = [touchPoint(1, 80, 105), touchPoint(2, 160, 105)]
+    expect(fire('touchstart', { touches: [one, two], changedTouches: [one, two] }).cancelBubble).toBe(false)
+  })
+
+  test('the Designer view keeps the engine’s ways', () => {
+    const { editor, title, subtitle, picked, click } = type(false, 'designer')
+    editor.startTextEditing(title.id)
+    click(105, 1)
+    expect(editor.state.editingTextId).toBe(subtitle.id)
+    expect(picked()).toBe('')
+    click(105, 2)
+    expect(picked()).toBe('Saturday')
+  })
 })
