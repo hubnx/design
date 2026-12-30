@@ -9,9 +9,9 @@
   </picture>
 </a>
 
-Open [design.hubnx.com](https://design.hubnx.com/) and pick what you're making: a poster, a flyer, an Instagram post, a slide. Change the words in a template and download it. There's no watermark and nothing to install. For Android phones and tablets there is also [an app](https://design.hubnx.com/app/), which works without internet.
+Open [design.hubnx.com](https://design.hubnx.com/) and pick what you're making: a poster, a flyer, an Instagram post, a slide. Change the words in a template and download it. There's no watermark and nothing to install.
 
-[Open the web app](https://design.hubnx.com/) · [Phone app](https://design.hubnx.com/app/) · [Privacy](https://design.hubnx.com/privacy/) · [Licenses](https://design.hubnx.com/licenses/)
+[Open the app](https://design.hubnx.com/) · [Privacy](https://design.hubnx.com/privacy/) · [Licenses](https://design.hubnx.com/licenses/)
 
 ## What it does
 
