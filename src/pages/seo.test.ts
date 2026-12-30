@@ -115,6 +115,12 @@ test('robots allows the site, excludes the editor and points to the sitemap', ()
   ])
 })
 
+test('an address without a page gets a page of ours, kept out of search, that leads to the start page', () => {
+  const html = readFileSync('404.html', 'utf8')
+  expect(html).toContain('<meta name="robots" content="noindex" />')
+  expect(html).toContain('<a href="/">')
+})
+
 test('the sitemap lists every public page in order and excludes the editor', () => {
   const xml = execFileSync('python3', ['-I', '-c', `
 import json, xml.etree.ElementTree as ET
