@@ -1,1 +1,21 @@
-{"applinks": {"details": [{"appIDs": ["HK389YH5KK.com.hubnx.design"], "components": [{"/": "/app*", "exclude": true}, {"/": "/feedback*", "exclude": true}, {"/": "/*"}]}]}}
+{
+  "applinks": {
+    "details": [{
+      "appIDs": ["HK389YH5KK.com.hubnx.design"],
+      "components": [
+        { "/": "/editor/", "?": { "doc": "?*" }, "exclude": true, "comment": "a design kept in the browser is not in the app" },
+        { "/": "/editor/", "?": { "import": "?*" }, "exclude": true, "comment": "nor is a file on its way into the editor" },
+        { "/": "/editor/" },
+        { "/": "/" },
+        { "/": "/instagram-post/" },
+        { "/": "/youtube-thumbnail/" },
+        { "/": "/flyer/" },
+        { "/": "/poster/" },
+        { "/": "/banner/" },
+        { "/": "/invitation/" },
+        { "/": "/logo/" },
+        { "/": "/slide/" }
+      ]
+    }]
+  }
+}
