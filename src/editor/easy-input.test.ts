@@ -337,28 +337,30 @@ describe('beside the engine’s own canvas input', () => {
     onTestFinished(() => { stop(); scope.stop(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
     const noLabel = () => null
     scope.run(() => useCanvasInput(shallowRef(canvas as unknown as HTMLCanvasElement), editor, noLabel, noLabel, noLabel))
+    const press = (clientY: number, detail: number) => { fire('mousedown', { button: 0, detail, clientX: 80, clientY }) }
+    const release = (clientY: number, detail: number) => { fire('mouseup', { button: 0, detail, clientX: 80, clientY }) }
     return {
-      ...fixture, fire,
+      ...fixture, fire, words, press, release,
       picked: () => words.getSelectedText(),
-      click(clientY: number, detail: number) {
-        fire('mousedown', { button: 0, detail, clientX: 80, clientY })
-        fire('mouseup', { button: 0, detail, clientX: 80, clientY })
-      },
-      tap(clientY: number, after: number, clientX = 80) {
+      click(clientY: number, detail: number) { press(clientY, detail); release(clientY, detail) },
+      tap(clientY: number, after: number, { clientX = 80, hold = 80 } = {}) {
         now += after
         const touch = touchPoint(1, clientX, clientY)
         fire('touchstart', { touches: [touch], changedTouches: [touch] })
+        now += hold
         fire('touchend', { touches: [], changedTouches: [touch] })
       },
     }
   }
 
-  test('a double click opens a text with all of its words picked, the next text too; one in an open text picks a word', () => {
+  test('a double or triple click opens a text with all of its words picked, the next text too; in an open text it picks a word', () => {
     const { editor, title, subtitle, picked, click } = type(false)
     click(45, 1)
     expect(editor.state.editingTextId).toBe(title.id)
-    expect(picked()).toBe('Bake sale')
-    click(45, 2)
+    for (const detail of [2, 3]) {
+      expect(picked()).toBe('Bake sale')
+      click(45, detail)
+    }
     expect(picked()).toBe('Bake sale')
     click(45, 1)
     expect(picked()).toBe('')
@@ -373,30 +375,64 @@ describe('beside the engine’s own canvas input', () => {
     expect(picked()).toBe('')
   })
 
-  test('on a phone two taps, some way apart, do the same, and a later tap places the cursor', () => {
+  test('on a phone taps some way apart do the same, and a later one places the cursor', () => {
     const { editor, title, subtitle, picked, tap } = type(true)
     tap(45, 1000)
     expect(editor.state.editingTextId).toBeNull()
-    tap(50, 200, 92)
+    tap(50, 200, { clientX: 92 })
     expect(editor.state.editingTextId).toBe(title.id)
     expect(picked()).toBe('Bake sale')
     tap(105, 1000)
     expect(editor.state.editingTextId).toBe(subtitle.id)
+    for (const clientX of [92, 80]) {
+      expect(picked()).toBe('Saturday 10am')
+      tap(100, 100, { clientX })
+    }
     expect(picked()).toBe('Saturday 10am')
-    tap(100, 200, 92)
-    expect(picked()).toBe('Saturday 10am')
-    tap(105, 600)
+    tap(105, 450)
     expect(picked()).toBe('')
   })
 
-  test('a quick press on another text after opening one goes there, and two fingers still zoom', () => {
-    const { editor, subtitle, picked, tap, fire } = type(false)
+  test('the time of a run is counted from press to press, as the engine counts it', () => {
+    const { picked, tap } = type(true)
+    tap(45, 1000)
+    tap(45, 1000, { hold: 200 })
+    expect(picked()).toBe('Bake sale')
+    tap(45, 400)
+    expect(picked()).toBe('')
+  })
+
+  test('what is typed before the button comes up stays', () => {
+    const { subtitle, words, picked, click, press, release } = type(false)
+    click(45, 1)
+    press(105, 1)
+    expect(picked()).toBe('Saturday 10am')
+    words.insert('S', subtitle)
+    release(105, 1)
+    expect(picked()).toBe('')
+    expect(words.state!.text).toBe('S')
+  })
+
+  test('a text closed and opened again leaves the next press to the engine', () => {
+    const { editor, title, picked, click } = type(false)
+    click(45, 1)
+    editor.commitTextEdit()
+    editor.startTextEditing(title.id)
+    click(45, 2)
+    expect(picked()).toBe('sale')
+  })
+
+  test('a press on a control over the canvas picks nothing, a quick one on another text goes there, and two fingers still zoom', () => {
+    const { editor, subtitle, words, picked, tap, fire } = type(false)
     tap(45, 1000)
     tap(105, 200)
     expect(editor.state.editingTextId).toBe(subtitle.id)
     expect(picked()).toBe('Saturday 10am')
-    const [one, two] = [touchPoint(1, 80, 105), touchPoint(2, 160, 105)]
-    expect(fire('touchstart', { touches: [one, two], changedTouches: [one, two] }).cancelBubble).toBe(false)
+    words.setCaret(3)
+    fire('mousedown', { button: 0, detail: 1, clientX: 700, clientY: 580 }, true)
+    expect(picked()).toBe('')
+    const fingers = [touchPoint(1, 80, 105), touchPoint(2, 160, 105)]
+    expect(fire('touchstart', { touches: fingers, changedTouches: fingers }).cancelBubble).toBe(false)
   })
 
   test('the Designer view keeps the engine’s ways', () => {

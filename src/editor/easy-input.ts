@@ -53,7 +53,9 @@ export function installEasyInput(
   // Capture runs before a control can stop the event. Let it keep focus and the tap that generates its click.
   const onControl = ({ target }: Event) => target && target !== stage && target !== getCanvas()
   let pending: Pending | null = null
-  let opened: { id: string; at: number } | null = null
+  // The typing that a press began, with all of its words picked.
+  let opened: object | null = null
+  let pressedAt = 0
   let editedBefore: string | null | undefined
   const cancel = () => { pending = null }
   const picksPlace = () => enabled() && editor.state.activeTool === 'TEXT'
@@ -81,31 +83,30 @@ export function installEasyInput(
     editor.select([hit.id])
     if (hit.type !== 'TEXT' || isPhone() && prior !== hit.id) return
     options.editText(hit.id)
-    if (editor.state.editingTextId === hit.id) opened = { id: hit.id, at: performance.now() }
+    opened = editor.textEditor?.state ?? null
   }
 
-  /** The second press of the run that opened this text. The engine would pick the word under it, and what is typed would land among the old words. */
+  /** Whether this press belongs to the run that opened the text. The engine would pick the word under it, and what is typed would land among the old words. */
   function repeatsOpening(event: MouseEvent | TouchEvent) {
-    const first = opened
-    opened = null
-    if (!first || first.id !== editor.state.editingTextId || !enabled()) return false
-    if (event.detail ? event.detail !== 2 : performance.now() - first.at >= RUN_DELAY) return false
+    const now = performance.now()
+    const inRun = event.detail ? event.detail > 1 : now - pressedAt < RUN_DELAY
+    pressedAt = now
     const press = 'touches' in event ? event.touches[0]! : event
-    const point = canvasPoint(press.clientX, press.clientY)
-    return !!point && editor.hitTestAtPoint(point.x, point.y, true)?.id === first.id
+    const point = inRun && opened && opened === editor.textEditor?.state && enabled() ? canvasPoint(press.clientX, press.clientY) : undefined
+    if (point && editor.hitTestAtPoint(point.x, point.y, true)?.id === editor.state.editingTextId) return true
+    opened = null
+    return false
   }
 
-  /** On release: while one text is edited, the engine opens the next with the cursor where the press fell. */
+  /** After the engine: while one text is edited, a press on the next opens it with the cursor where the press fell. */
   function pickOpened() {
     const id = editor.state.editingTextId
-    const before = editedBefore
-    editedBefore = undefined
-    if (before === undefined || !id || id === before || !enabled()) return
-    if (before) {
+    if (editedBefore === undefined || !id || id === editedBefore || !enabled()) return
+    if (editedBefore) {
       editor.textEditor?.selectAll()
       editor.textSelectionChanged()
     }
-    opened = { id, at: performance.now() }
+    opened = editor.textEditor?.state ?? null
   }
 
   function guardSelection(event: MouseEvent | TouchEvent) {
@@ -131,6 +132,7 @@ export function installEasyInput(
   // Capture runs before overlay buttons. Cancelling touchstart here would suppress their click.
   const onButton = (event: Event) => (event.target as Element | null)?.closest?.('button')
   const onMouseDown = (event: Event) => {
+    editedBefore = undefined
     if (onControl(event)) return
     const e = event as MouseEvent
     if (pending?.kind === 'mouse') pending = null
@@ -148,7 +150,6 @@ export function installEasyInput(
     if (pending?.kind === 'mouse' && !pending.adds && isDrag(pending.x, pending.y, e.clientX, e.clientY)) pending = null
   }
   const onMouseUp = (event: Event) => {
-    pickOpened()
     if (pending?.kind !== 'mouse') return
     const g = pending; pending = null
     const e = event as MouseEvent
@@ -157,6 +158,7 @@ export function installEasyInput(
     else if (e.button === 0 && !modified(e) && !isDrag(g.x, g.y, e.clientX, e.clientY)) complete(e.clientX, e.clientY, g)
   }
   const onTouchStart = (event: Event) => {
+    editedBefore = undefined
     if (onControl(event)) return
     const e = event as TouchEvent
     pending = null
@@ -176,7 +178,6 @@ export function installEasyInput(
     if (!t || isDrag(pending.x, pending.y, t.clientX, t.clientY)) pending = null
   }
   const onTouchEnd = (event: Event) => {
-    pickOpened()
     if (pending?.kind !== 'touch') return
     const g = pending; pending = null
     const e = event as TouchEvent
@@ -187,6 +188,7 @@ export function installEasyInput(
 
   // Capture on start so prior selection is read before the engine mutates it; bubble on end to run after.
   const bindings: Array<[EventTarget, string, EventListener, boolean]> = [
+    [stage, 'mousedown', pickOpened, false], [stage, 'touchstart', pickOpened, false],
     [stage, 'mousedown', onMouseDown, true], [stage, 'mousemove', onMouseMove, false], [stage, 'mouseup', onMouseUp, false],
     [stage, 'touchstart', onTouchStart, true], [stage, 'touchmove', onTouchMove, false], [stage, 'touchend', onTouchEnd, false],
     [stage, 'touchcancel', cancel, false], [stage, 'pointercancel', cancel, false], [stage, 'contextmenu', cancel, false],
