@@ -513,9 +513,14 @@ test('the logo leaves once the picture for Recent is stored too, and waits a sec
   ready()
   await nextTick()
   const rename = (value: string) => (findAll(root, node => node['aria-label'] === 'Design title')[0]!.onInput as (event: object) => void)({ target: { value } })
+  const press = () => {
+    const event = Object.assign(new Event('click', { cancelable: true }), { metaKey: false })
+    ;(findAll(root, node => node.class === 'brand')[0]!.onClick as (event: Event) => void)(event)
+    return event.defaultPrevented
+  }
   const leave = (name: string) => {
     rename(name)
-    ;(findAll(root, node => node.class === 'brand')[0]!.onClick as (event: Event) => void)(Object.assign(new Event('click', { cancelable: true }), { metaKey: false }))
+    press()
   }
   let stored!: () => void
   picture.stored = new Promise(done => { stored = done })
@@ -530,6 +535,23 @@ test('the logo leaves once the picture for Recent is stored too, and waits a sec
   const [design] = await createBrowserStore(stub.idb).list()
   expect(design!.name).toBe('Fair, May')
   expect(await createBrowserStore(stub.idb).readPreview(design!.id, design!.revision)).toEqual(picture.png)
+  // With nothing left to store, the link goes by itself.
+  expect(press()).toBe(false)
+
+  // Saved by itself a moment ago: neither the first press nor a second one cuts its picture off, and nothing is saved anew.
+  assign.mockClear()
+  picture.stored = new Promise(done => { stored = done })
+  rename('Fair, June')
+  await vi.waitFor(async () => expect((await createBrowserStore(stub.idb).list())[0]!.name).toBe('Fair, June'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(error()).toBe('Saved'), { timeout: 10_000 })
+  expect([press(), press()]).toEqual([true, true])
+  await new Promise(done => setTimeout(done, 100))
+  expect(assign).not.toHaveBeenCalled()
+  stored()
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/'), { timeout: 10_000 })
+  const [autosaved] = await createBrowserStore(stub.idb).list()
+  expect(autosaved!.revision).toBe(design!.revision + 1)
+  expect(await createBrowserStore(stub.idb).readPreview(autosaved!.id, autosaved!.revision)).toEqual(picture.png)
 
   // One that never comes to its end holds nobody back for long.
   assign.mockClear()

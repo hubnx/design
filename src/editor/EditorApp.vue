@@ -135,7 +135,8 @@ watch(() => storage.state.status, status => { if (status === 'saved') stayed.val
 async function goToStart(event: Event, via: 'logo' | 'back' = 'logo') {
   const is = (...statuses: string[]) => statuses.includes(storage.state.status)
   const keys = event as Partial<MouseEvent>
-  if (keys.metaKey || keys.ctrlKey || keys.shiftKey || keys.altKey || stayed.value || is('idle', 'saved')) return
+  if (keys.metaKey || keys.ctrlKey || keys.shiftKey || keys.altKey || stayed.value) return
+  if (is('idle', 'saved') && !storage.pendingPreview()) return
   event.preventDefault()
   if (leaving) return
   leaving = true
@@ -143,9 +144,9 @@ async function goToStart(event: Event, via: 'logo' | 'back' = 'logo') {
     // An edit made meanwhile is in the next save. A path that can't be finished stays unsaved after each.
     let saves = 0
     do {
-      await storage.saveNow()
+      if (!is('saved')) await storage.saveNow()
       // The start page shows the design with its picture, which is stored after it. That is never worth a long wait.
-      if (is('saved')) await Promise.race([storage.previewSaved(), new Promise(done => setTimeout(done, 1000))])
+      if (is('saved')) await Promise.race([storage.pendingPreview(), new Promise(done => setTimeout(done, 1000))])
     } while (is('unsaved', 'saving') && ++saves < 3)
     if (unmounted) return
     if (is('saved')) window.location.assign('/')

@@ -461,6 +461,26 @@ test('designs of the phone app’s first version are brought over once Recent is
   await vi.waitFor(() => expect(move).toHaveBeenCalledOnce(), { timeout: 10_000 })
 })
 
+test.each(['a full device', 'Cancel'])('Retry after %s also brings over the designs of the phone app’s first version', async why => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  if (why === 'Cancel') stub.silentStore = 'meta'
+  else Object.defineProperty(stub, 'failNextRead', { get: () => new Error('Storage is full'), set() {}, configurable: true })
+  const answer = () => { stub.silentStore = undefined; Reflect.deleteProperty(stub, 'failNextRead') }
+  onTestFinished(answer)
+  comeBack()
+  if (why === 'Cancel') {
+    await vi.waitFor(() => expect(element('Cancel')).toBeDefined(), { timeout: 10_000 })
+    element('Cancel')!.click()
+  }
+  await vi.waitFor(() => expect(element('Retry')).toBeDefined(), { timeout: 10_000 })
+  await new Promise(done => setTimeout(done, 100))
+  answer()
+  move.mockClear()
+  element('Retry')!.click()
+  await vi.waitFor(() => expect(move).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  expect(element('Retry')).toBeUndefined()
+})
+
 test('a file that storage would hand over too late is still there for Retry', async () => {
   await files.put('key', new File(['1'], 'Poster.fig'))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

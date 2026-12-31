@@ -16,11 +16,21 @@
     })
   }
 
+  // An iPhone gives the main page alone the way to the phone, through which the app keeps designs. The page in the frame is lent it.
+  function lend() {
+    const { PluginHeaders, nativePromise, nativeCallback, convertFileSrc } = window.Capacitor ?? {}
+    if (PluginHeaders) frame.contentWindow.Capacitor ??= { PluginHeaders, nativePromise, nativeCallback, convertFileSrc }
+  }
+
   async function open(path, wait) {
     frame.src = path
     if (!frame.isConnected) document.body.append(frame)
-    await wait('The page did not open.', () => frame.contentWindow.location.pathname === path.split('?')[0]
-      && frame.contentDocument.readyState === 'complete')
+    // Over and over, since it has to be there before the new page's own scripts look for it.
+    const lending = setInterval(lend, 4)
+    try {
+      await wait('The page did not open.', () => frame.contentWindow.location.pathname === path.split('?')[0]
+        && frame.contentDocument.readyState === 'complete')
+    } finally { clearInterval(lending) }
     const edges = getComputedStyle(document.documentElement)
     for (const side of ['top', 'right', 'bottom', 'left']) {
       const name = '--edge-' + side

@@ -76,13 +76,12 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
     return { id: version.id, name: parsed.name, job: parsed.job as DesignMeta['job'], updatedAt: version.updatedAt, revision: version.revision }
   }
 
+  /** Fails when a file can't be read just now, which says nothing against it: only one that was read and differs is thrown away. */
   async function matchesVersion(version: ParsedFile, expectedJson: Uint8Array, expectedFig: Uint8Array) {
-    try {
-      const json = await files.read(`${version.stem}.json`)
-      if (!json || !sameBytes(expectedJson, json)) return false
-      const fig = await files.read(`${version.stem}.fig`)
-      return !!fig && sameBytes(expectedFig, fig)
-    } catch { return false }
+    const json = await files.read(`${version.stem}.json`)
+    if (!json || !sameBytes(expectedJson, json)) return false
+    const fig = await files.read(`${version.stem}.fig`)
+    return !!fig && sameBytes(expectedFig, fig)
   }
 
   async function runMove() {
@@ -172,7 +171,11 @@ export function createFileStore(files: Files, before: ReturnType<typeof createBr
         }
         const stem = `${meta.id}.${meta.revision}.${meta.updatedAt}`
         await files.write(`${stem}.fig`, input.bytes)
-        await files.write(`${stem}.json`, jsonBytes(meta))
+        try { await files.write(`${stem}.json`, jsonBytes(meta)) } catch (error) {
+          // The next try has a name of its own, and needs this one's room.
+          try { await files.remove(`${stem}.fig`) } catch (err) { console.error('design.storage.cleanup_failed', err) }
+          throw error
+        }
         // Remove older .json first so a partial cleanup never leaves a version whose .fig is gone.
         const older = parsed.filter(f => f.id === input.id && f.revision < meta.revision).sort(jsonFirst)
         try { for (const file of older) await files.remove(file.name) } catch { console.error('design.storage.cleanup_failed') }

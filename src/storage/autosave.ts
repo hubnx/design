@@ -81,7 +81,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const runningExports = new Set<FileExport>()
   const failedExports = new Map<number, FileExport>()
   let failures = 0
-  let previewing: Promise<void> = Promise.resolve()
+  let previewing: Promise<void> | null = null
   const replacedGraphs = new Map<Editor['graph'], () => void>()
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   let maxWaitTimer: ReturnType<typeof setTimeout> | null = null
@@ -212,7 +212,9 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
       state.saveError = null
       void requestPersistence()
       if (isDirty()) { state.status = 'unsaved'; void enqueueSave() } else state.status = hasOpenPath(editor) ? 'unsaved' : 'saved'
-      previewing = savePreview(state.id, revision, saved).catch(() => console.error('design.preview.save_failed'))
+      const storing: Promise<void> = savePreview(state.id, revision, saved)
+        .catch(() => console.error('design.preview.save_failed')).finally(() => { if (previewing === storing) previewing = null })
+      previewing = storing
       return true
     } catch (error) {
       return saveFailed(error)
@@ -474,8 +476,8 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
     return enqueueSave(true)
   }
   const flush = () => (!canSave() || !isDirty() ? queue : (clearTimers(), enqueueSave(false)))
-  /** Ends once the last save's picture for Recent is stored too, or couldn't be. */
-  const previewSaved = () => previewing
+  /** Set while the last save's picture for Recent is still being stored. Ends once it is, or couldn't be. */
+  const pendingPreview = () => previewing
   const dismissNotice = () => { notices.design = null; notices.fonts = undefined }
   const settled = () => state.status === 'idle' || state.status === 'saved'
 
@@ -515,7 +517,7 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   ]
   const dispose = () => { disposed = true; clearTimers(); forgetExports(() => true); for (const stop of cleanups) stop() }
 
-  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, previewSaved, commitHiddenDrafts, setTitle, commitTitle, dismissNotice, dispose }
+  return { state, markReady, markLoading, markFailed, restore, openFile, saveAsFile, retryExport, dismissExport, saveNow, flush, pendingPreview, commitHiddenDrafts, setTitle, commitTitle, dismissNotice, dispose }
 }
 
 export type AutosaveController = ReturnType<typeof createAutosaveController>

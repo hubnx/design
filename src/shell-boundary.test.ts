@@ -29,6 +29,8 @@ test('plain pages and their scripts stay free of Vue and OpenPencil', () => {
     'src/open-formats.ts',
     'src/pending-file.ts',
     'src/storage/browser-store.ts',
+    'src/storage/design-store.ts',
+    'src/storage/file-store.ts',
   ]) {
     expect(readFileSync(file, 'utf8'), file).not.toMatch(editorCode)
   }

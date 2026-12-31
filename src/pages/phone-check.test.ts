@@ -32,3 +32,27 @@ test('the typing step waits for a shorter frame even when the headline is visibl
   await window.phoneSteps.typing()
   expect(frame.clientHeight).toBe(260)
 })
+
+test('the page in the frame is lent the main page’s way to the phone, unless it has one', async () => {
+  const way = { PluginHeaders: [], nativePromise() {}, nativeCallback() {}, convertFileSrc() {} }
+  const own = {}
+  for (const Capacitor of [undefined, own]) {
+    let looks = 0
+    const page = { Capacitor, location: { pathname: '/instagram-post/' }, performance: { getEntriesByType: () => [] } }
+    const frame = {
+      style: {}, contentWindow: page,
+      contentDocument: {
+        get readyState() { return ++looks > 2 ? 'complete' : 'loading' },
+        documentElement: { style: { setProperty() {} } },
+        querySelectorAll: () => [{ complete: true, naturalWidth: 1 }],
+      },
+    }
+    const window = { Capacitor: { ...way, toNative() {} } } as unknown as { phoneSteps: Record<'gallery', () => Promise<void>> }
+    runInNewContext(readFileSync('phone.check.js', 'utf8'), {
+      window, performance, URL, location: { href: 'capacitor://localhost/' }, setTimeout, setInterval, clearInterval,
+      document: { createElement: () => frame, body: { append() {} } }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    })
+    await window.phoneSteps.gallery()
+    expect(page.Capacitor).toEqual(Capacitor ?? way)
+  }
+})

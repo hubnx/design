@@ -185,7 +185,7 @@ let nextKey: RecentKey
 const previous = button('Previous', () => showRecent(boundaries.slice(0, -1)))
 const next = button('Next', () => showRecent(boundaries.concat([nextKey])))
 const clear = button('Clear search', clearSearch)
-const retry = button('Retry', () => showRecent(requested))
+const retry = button('Retry', () => showThenMove(requested))
 const cancel = button('Cancel', () => {
   if (cancel.hidden) return
   notice('Loading canceled.')
@@ -315,9 +315,14 @@ async function showRecent(page: RecentKey[]) {
 
 window.addEventListener('pagehide', () => request.abort())
 
+/** What the phone app's first version kept is brought over after the list, which that would hold up, and not once the page is left. */
+async function showThenMove(page: RecentKey[]) {
+  await showRecent(page)
+  if (!request.signal.aborted) await designs.move?.()
+}
+
 function refresh() {
-  // After the list, which a move would hold up, and not once the page is left.
-  void showRecent([]).then(() => { if (!request.signal.aborted) return designs.move?.() })
+  void showThenMove([])
   // A file whose editor never loaded goes after a day, also if no other file is ever opened.
   void pendingFiles.clean().catch(() => console.error('design.start.clean_failed'))
 }

@@ -271,8 +271,13 @@ test('a full phone fails save on write error while keeping the former version lo
     if (++writes === 2) throw new Error('Disk full on json')
     return baseWrite(name, file)
   }
-  await expect(store.save({ id: 'doc-1', name: 'V2', job: 'flyer', bytes: new Uint8Array([3, 4]), expectedRevision: 1, updatedAt: 20 }))
-    .rejects.toThrow('Disk full on json')
+  const secondSave = () => store.save({ id: 'doc-1', name: 'V2', job: 'flyer', bytes: new Uint8Array([3, 4]), expectedRevision: 1, updatedAt: 20 })
+  await expect(secondSave()).rejects.toThrow('Disk full on json')
+  // Nothing of it stays, since Retry needs that room.
+  expect([...mem.entries.keys()].sort()).toEqual(['doc-1.1.10.fig', 'doc-1.1.10.json'])
+  writes = 0
+  mem.failNextRemove = new Error('Busy')
+  await expect(secondSave()).rejects.toThrow('Disk full on json')
   mem.files.write = baseWrite
   expect((await store.load('doc-1'))?.meta.name).toBe('V1')
   expect((await store.list()).map(r => r.name)).toEqual(['V1'])
@@ -749,7 +754,7 @@ test('move removes an equal revision from before only when its .json and .fig ma
     expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
 
-  // 3. Equal version's .fig differs or cannot be read: move rewrites it.
+  // 3. Equal version's .fig differs: move rewrites it.
   {
     const { before, mem, store } = await setupEqual()
     mem.entries.set('doc.1.100.fig', { bytes: new Uint8Array([9, 9, 9]), changed: 100 })
@@ -758,30 +763,38 @@ test('move removes an equal revision from before only when its .json and .fig ma
     expect(await before.list()).toEqual([])
     expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
-  {
+
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+
+  // Not read for a moment: both copies stay as they are, so the design opens also once the page's own storage is gone.
+  for (const unread of ['doc.1.100.json', 'doc.1.100.fig']) {
     const { before, mem, store } = await setupEqual()
     mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
     mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
     const baseRead = mem.files.read
     let failed = false
     mem.files.read = async name => {
-      if (name === 'doc.1.100.fig' && !failed) { failed = true; throw new Error('Read error') }
+      if (name === unread && !failed) { failed = true; throw new Error('Read error') }
       return baseRead(name)
     }
     await store.move()
+    expect(failed).toBe(true)
+    expect([mem.writes, mem.removes]).toEqual([[], []])
+    expect(await before.list()).toHaveLength(1)
+    const cleared = createFileStore(mem.files, createBrowserStore(createStubIndexedDB().idb))
+    expect((await cleared.list()).map(({ name }) => name)).toEqual(['Doc'])
+    expect([...(await cleared.load('doc'))!.bytes]).toEqual([1, 2, 3])
+    await store.move()
+    expect([mem.writes, mem.removes]).toEqual([['moved'], []])
     expect(await before.list()).toEqual([])
-    expect(mem.writes).toEqual(['doc.1.100.fig', 'doc.1.100.png', 'doc.1.100.json', 'moved'])
-    expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
 
-  // Not read for a moment, and no room to write it anew: the design still opens, from before, and the next move brings it over.
+  // Damaged, and no room to write it anew: the design still opens, from before, and the next move brings it over.
   {
     const { before, mem, store } = await setupEqual()
-    mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
+    mem.entries.set('doc.1.100.fig', { bytes: new Uint8Array([9, 9, 9]), changed: 100 })
     mem.entries.set('doc.1.100.json', { bytes: validJson.slice(), changed: 100 })
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => { vi.restoreAllMocks() })
-    mem.failNextRead = new Error('Read error')
     mem.failNextWrite = new Error('No room')
     await store.move()
     expect(await before.list()).toHaveLength(1)
