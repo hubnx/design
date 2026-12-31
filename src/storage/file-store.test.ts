@@ -210,7 +210,7 @@ test('two saves with the same expectedRevision at once produce one winner, one c
 
   vi.advanceTimersByTime(DAY_MS + 1)
   await store.move()
-  expect([...mem.entries.keys()].sort()).toEqual(['race.2.20.fig', 'race.2.20.json'])
+  expect([...mem.entries.keys()].sort()).toEqual(['moved', 'race.2.20.fig', 'race.2.20.json'])
   expect((await store.load('race'))?.meta.name).toBe('First')
 })
 
@@ -357,7 +357,7 @@ test('strange ids return null without touching storage, and foreign files are ne
   await store.move()
   expect(mem.reads).toEqual([])
   expect(mem.removes).toEqual([])
-  expect([...mem.entries.keys()].sort()).toEqual(foreignNames.sort())
+  expect([...mem.entries.keys()].sort()).toEqual([...foreignNames, 'moved'].sort())
 })
 
 test('load throws on missing .fig or unreadable .json, while list leaves out only the damaged row', async () => {
@@ -481,7 +481,7 @@ test('move runs once when called twice at once, skips a design that fails to rea
     mem.writes.length = 0
     await Promise.all([store.move(), store.move()])
     expect(await before.list()).toEqual([])
-    expect(mem.writes).toEqual(['mid.1.200.fig', 'mid.1.200.png', 'mid.1.200.json'])
+    expect(mem.writes).toEqual(['mid.1.200.fig', 'mid.1.200.png', 'mid.1.200.json', 'moved'])
     expect([...(await store.load('mid'))!.bytes]).toEqual([2, 2, 2])
   }
 })
@@ -526,14 +526,14 @@ test('list retries from the scan when autosave replaces a .json mid-read, and dr
   }
   expect((await singleStore.list({})).map(r => [r.id, r.name, r.revision])).toEqual([['only', 'V2', 2]])
 
-  // A .json that stays missing on every read retries 3 times (4 scans total), logs once, and leaves only that row out.
+  // A .json that stays missing on every read retries 3 times (4 scans, after one for whether all have moved), logs once, and leaves only that row out.
   let scans = 0
   const baseList = mem.files.list
   mem.files.list = async () => { scans++; return baseList() }
   mem.files.read = async name => name === 'mid.1.200.json' ? null : baseRead(name)
   log.mockClear()
   const afterExhausted = await store.list()
-  expect(scans).toBe(4)
+  expect(scans).toBe(5)
   expect(afterExhausted.map(r => r.id)).toEqual(['old'])
   expect(log).toHaveBeenCalledWith('design.storage.meta_read_failed')
 
@@ -543,7 +543,7 @@ test('list retries from the scan when autosave replaces a .json mid-read, and dr
   mem.entries.set('mid.1.200.json', { bytes: new TextEncoder().encode('{broken'), changed: 200 })
   log.mockClear()
   expect((await store.list()).map(r => r.id)).toEqual(['old'])
-  expect(scans).toBe(1)
+  expect(scans).toBe(2)
   expect(log).toHaveBeenCalledWith('design.storage.meta_read_failed')
 })
 
@@ -570,15 +570,14 @@ test('list reads before ahead of files so a design migrating concurrently is nev
   expect(await before.list()).toEqual([])
 
   // Case 2: migration commits and deletes from before between before.list() and files.list() (deduplicated).
+  mem.entries.delete('moved')
   await before.save({ id: 'migrating-2', name: 'Migrating 2', job: 'poster', bytes: new Uint8Array([3, 4]), expectedRevision: 0, updatedAt: 200 })
-  let triggered2 = false
-  mem.files.list = async () => {
-    if (!triggered2) {
-      triggered2 = true
-      mem.files.list = baseList
-      await store.move()
-    }
-    return baseList()
+  const baseRows = before.list
+  before.list = async page => {
+    const rows = await baseRows(page)
+    before.list = baseRows
+    await store.move()
+    return rows
   }
   expect((await store.list()).map(r => r.id)).toEqual(['migrating-2', 'migrating'])
 })
@@ -771,7 +770,7 @@ test('move removes an equal revision from before only when its .json and .fig ma
     }
     await store.move()
     expect(await before.list()).toEqual([])
-    expect(mem.writes).toEqual(['doc.1.100.fig', 'doc.1.100.png', 'doc.1.100.json'])
+    expect(mem.writes).toEqual(['doc.1.100.fig', 'doc.1.100.png', 'doc.1.100.json', 'moved'])
     expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
 
@@ -793,7 +792,7 @@ test('move removes an equal revision from before only when its .json and .fig ma
     expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
 
-  // 4. Both .json and .fig are whole and match: verifies both, writes nothing, removes before.
+  // 4. Both .json and .fig are whole and match: verifies both, writes neither, removes before.
   {
     const { before, mem, store } = await setupEqual()
     mem.entries.set('doc.1.100.fig', { bytes: seedBytes.slice(), changed: 100 })
@@ -802,7 +801,7 @@ test('move removes an equal revision from before only when its .json and .fig ma
     mem.writes.length = 0
     await store.move()
     expect(mem.reads).toEqual(['doc.1.100.json', 'doc.1.100.fig'])
-    expect(mem.writes).toEqual([])
+    expect(mem.writes).toEqual(['moved'])
     expect(await before.list()).toEqual([])
     expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
   }
@@ -814,7 +813,7 @@ test('move removes an equal revision from before only when its .json and .fig ma
     mem.entries.set('doc.2.200.json', { bytes: enc.encode(JSON.stringify({ name: 'Newer', job: 'poster' })), changed: 200 })
     mem.writes.length = 0
     await store.move()
-    expect(mem.writes).toEqual([])
+    expect(mem.writes).toEqual(['moved'])
     expect(await before.list()).toEqual([])
     expect((await store.load('doc'))?.meta).toEqual({ id: 'doc', name: 'Newer', job: 'poster', updatedAt: 200, revision: 2 })
     expect([...(await store.load('doc'))!.bytes]).toEqual([4, 5])
@@ -1004,6 +1003,7 @@ test('readPreview re-scans files when the first scan missed a design that moved 
   expect(await before.list()).toEqual([])
 
   // If a newer revision was saved in the gap, a stale revision preview request still returns null.
+  mem.entries.clear()
   await before.save({ id: 'doc2', name: 'Doc 2', job: null, bytes: new Uint8Array([3]), expectedRevision: 0, updatedAt: 100 })
   await before.savePreview('doc2', 1, new Uint8Array([5, 5]))
   let savedInGap = false
@@ -1016,4 +1016,38 @@ test('readPreview re-scans files when the first scan missed a design that moved 
     return baseReadPreview(id, revision, signal)
   }
   expect(await store.readPreview('doc2', 1)).toBeNull()
+  expect(savedInGap).toBe(true)
+})
+
+test('once nothing is left in the page’s own storage it isn’t asked again, since a full phone can’t even open it', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
+  const before = createBrowserStore(createStubIndexedDB().idb), mem = createMemoryFiles()
+  const design = { id: 'doc', name: 'Doc', job: 'flyer' as const, bytes: new Uint8Array([1, 2, 3]), expectedRevision: 0, updatedAt: 100 }
+  await before.save(design)
+  await before.savePreview('doc', 1, new Uint8Array([9, 8]))
+  const onFullPhone = () => createFileStore(mem.files, createBrowserStore({
+    open() { throw new DOMException('Encountered full disk while opening backing store', 'QuotaExceededError') },
+  } as unknown as IDBFactory))
+
+  // What hasn't moved is still there: the list fails, instead of leaving it out.
+  await onFullPhone().move()
+  mem.failNextWrite = new Error('No space left')
+  await createFileStore(mem.files, before).move()
+  expect([...mem.entries.keys()]).toEqual([])
+  await expect(onFullPhone().list()).rejects.toThrow('full disk')
+
+  await createFileStore(mem.files, before).move()
+  log.mockClear()
+  const store = onFullPhone()
+  await store.move()
+  expect([...(await store.load('doc'))!.bytes]).toEqual([1, 2, 3])
+  expect(await store.readPreview('doc', 1)).toEqual(new Uint8Array([9, 8]))
+  expect(await store.load('none')).toBeNull()
+  expect(await store.readPreview('none', 1)).toBeNull()
+  await store.savePreview('none', 1, new Uint8Array([7]))
+  expect((await store.save({ ...design, id: 'new', name: 'New', updatedAt: 200 })).status).toBe('saved')
+  expect((await store.list()).map(({ name }) => name)).toEqual(['New', 'Doc'])
+  expect((await store.list({ query: 'do' })).map(({ name }) => name)).toEqual(['Doc'])
+  expect(log).not.toHaveBeenCalled()
 })

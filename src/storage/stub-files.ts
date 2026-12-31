@@ -61,13 +61,12 @@ export function createMemoryFiles(entries = new Map<string, MemoryFileEntry>()):
         controls.corruptNextRead = false
         bytes[0] = (bytes[0] ?? 0) ^ 0xff
       }
-      return new Blob([bytes])
+      return bytes
     }),
-    write: (name, file) => call('write', async () => {
+    write: (name, bytes) => call('write', async () => {
       controls.writes.push(name)
       if (controls.failNextWrite) { const err = controls.failNextWrite; controls.failNextWrite = undefined; throw err }
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      entries.set(name, { bytes, changed: Date.now() })
+      entries.set(name, { bytes: bytes.slice(), changed: Date.now() })
     }),
     remove: name => call('remove', async () => {
       controls.removes.push(name)
