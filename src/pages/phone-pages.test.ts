@@ -50,7 +50,7 @@ test('only device wording is visible, including every gallery', () => {
   expect(read('index.html')).toContain('in your browser')
   expect(pages['index.html']).toContain('A free design app. No account, and no watermark on anything you save.')
   expect(pages['index.html']).toContain('Choose a file from this device')
-  expect(pages['index.html']).toContain('Your designs stay on this device. It can clear them when it runs out of space, so keep a copy with Save as file.')
+  expect(pages['index.html']).toContain('Your designs stay on this device, in this app. Deleting the app deletes them, so keep a copy with Save as file.')
   expect(pages['about/index.html']).toContain('you can try Design without creating an account.')
   expect(pages['terms/index.html']).toContain('These terms are about the app as we provide it.')
   expect(pages['banner/index.html']).toContain('Page header')
