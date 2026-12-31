@@ -111,9 +111,10 @@ test('only the last four of eight template images load lazily', () => {
   for (const image of images.slice(4)) expect(image).toContain('loading="lazy"')
 })
 
-test('robots allows the site, excludes the editor and points to the sitemap', () => {
+test('robots allows the site, excludes the editor and points to the sitemap and the file for agents', () => {
   expect(readFileSync('public/robots.txt', 'utf8').trim().split('\n')).toEqual([
     'User-agent: *', 'Allow: /', 'Disallow: /editor/', '', `Sitemap: ${site}/sitemap.xml`,
+    `Agentmap: ${site}/.well-known/ai-catalog.json`,
   ])
 })
 

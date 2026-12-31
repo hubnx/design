@@ -1,0 +1,51 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "hubnx Design",
+    "documentationUrl": "https://design.hubnx.com/"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:design.hubnx.com:design-app",
+      "displayName": "hubnx Design",
+      "type": "application/ld+json",
+      "description": "A free design app in the browser for posts, thumbnails, flyers, posters, banners, invitations, logos and slides, with more than 200 templates. It opens Figma files. No account, and no watermark on any download. Open it at https://design.hubnx.com/",
+      "tags": [
+        "design",
+        "templates",
+        "flyer",
+        "logo",
+        "Figma files"
+      ],
+      "representativeQueries": [
+        "make a flyer for free with no watermark",
+        "free poster maker I can use without signing up",
+        "design a logo in the browser for free",
+        "open a Figma file without a Figma account"
+      ],
+      "data": {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "hubnx Design",
+        "url": "https://design.hubnx.com/",
+        "description": "A free design app in the browser for posts, thumbnails, flyers, posters, banners, invitations, logos and slides, with more than 200 templates. It opens Figma files. No account, and no watermark on any download.",
+        "operatingSystem": "Web browser, Android",
+        "applicationCategory": "DesignApplication",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Hub Nexus",
+          "url": "https://www.hubnx.com"
+        },
+        "installUrl": [
+          "https://play.google.com/store/apps/details?id=com.hubnx.design"
+        ]
+      }
+    }
+  ]
+}

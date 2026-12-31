@@ -3,3 +3,4 @@ Allow: /
 Disallow: /editor/
 
 Sitemap: https://design.hubnx.com/sitemap.xml
+Agentmap: https://design.hubnx.com/.well-known/ai-catalog.json
