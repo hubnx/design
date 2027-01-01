@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--page-head-->
+    <link rel="stylesheet" href="/src/pages/shell.css" />
+  </head>
+  <body>
+    <main class="start information">
+      <h1>Open a .fig file in your browser</h1>
+      <p class="lede">No Figma account and no upload. The file opens, changes and is saved on your own device.</p>
+      <div class="drop-zone">
+        <div class="open-row">
+          <input type="file" hidden />
+          <button type="button" class="button-secondary">Open</button>
+          <p>Drop or paste a file here</p>
+          <p id="open-status" role="status"></p>
+        </div>
+        <p class="muted">.fig, SVG, PNG, JPG, WebP</p>
+        <div id="open-error" role="alert"></div>
+      </div>
+
+      <h2>How to open a .fig file</h2>
+      <ol>
+        <li>In Figma, choose <em>File</em>, then <em>Save local copy</em>. If someone sent you the file, you already have it.</li>
+        <li>Press <em>Open</em> above and choose it, or drop it anywhere on this page.</li>
+        <li>Change what you like. <em>Save as file</em> gives you a .fig again, and <em>Download</em> gives you SVG, PDF, PNG, JPG, WebP or .fig.</li>
+      </ol>
+      <h2>What to expect</h2>
+      <ul>
+        <li><strong>Pages, layers and components</strong> open in the editor. You can see and edit them in the Designer view.</li>
+        <li><strong>Fonts</strong> can change how long a line is. The editor names each font it doesn't have. Pick another, or add the font file.</li>
+        <li><strong>Size</strong> is limited to <!--import-limit--> MB per file. A page with very many pictures can be slow to draw.</li>
+        <li><strong>Comments and version history</strong> aren't in a .fig file, so they don't come along.</li>
+        <li>For Figma designs, use .fig files. FigJam boards and Figma Slides don't open here.</li>
+      </ul>
+      <p>We tried it with ten files made by other people, and all ten opened in our first test.
+        In a later test, nine of the ten opened, saved as .fig and exported to SVG and PDF.
+        We haven't compared them with Figma's own picture of each, so look yours over before you hand it on.
+        Something looks wrong? <a href="/feedback/">Send us feedback</a>.</p>
+      <h2>Where your file goes</h2>
+      <p>Nowhere. It stays on your device, in this browser. A browser can clear what it keeps
+        (Safari after 7 days without a visit), so keep a copy with <em>Save as file</em>.</p>
+      <p>No file at hand? <a href="/">Start from a template</a>.</p>
+      <p class="muted">Figma is a trademark of Figma, Inc. hubnx Design isn't made by or affiliated with Figma.</p>
+    </main>
+    <script type="module" src="/src/pages/open-file.ts"></script>
+  </body>
+</html>

@@ -1,7 +1,8 @@
 import { openOutboundLinksInNewTab } from '@hubnx/web-parts/external-links'
 import { moreFromHubNexus } from '@hubnx/web-parts/more-from-hub-nexus'
 import type { HtmlTagDescriptor, IndexHtmlTransformContext, IndexHtmlTransformResult } from 'vite'
-import { SITE_URL } from './seo.ts'
+import { MAX_IMPORT_BYTES } from '../open-formats.ts'
+import { SITE_URL, staticPageHead } from './seo.ts'
 
 // scripts/render-site-pictures.ts draws the second from the first.
 const icons: HtmlTagDescriptor[] = [
@@ -22,6 +23,8 @@ const footer = `<nav aria-label="About hubnx Design">
 export function siteHtml(html: string, { path }: IndexHtmlTransformContext): IndexHtmlTransformResult {
   if (path.startsWith('/editor/')) return icons
 
+  html = html.replace('<!--page-head-->', () => staticPageHead(path))
+    .replace('<!--import-limit-->', String(MAX_IMPORT_BYTES / 1024 ** 2))
   return {
     html: openOutboundLinksInNewTab(html.replace('<!--more-from-hub-nexus-->', () =>
       moreFromHubNexus({ self: 'design' })), SITE_URL),

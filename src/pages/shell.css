@@ -5,7 +5,7 @@ main:not(.start) { max-width: var(--measure-reading); margin: var(--space-16) au
 main:not(.start) > a { display: inline-block; padding: var(--space-3); color: inherit; }
 
 body:has(main.start) { margin: 0; }
-body:has(main.start) :is(header, footer) { max-width: var(--width-page-max); }
+body:has(main.start:not(.information)) :is(header, footer) { max-width: var(--width-page-max); }
 main.start {
   max-width: var(--width-page-max);
   margin: 0 auto;
@@ -119,7 +119,16 @@ main h1 { font-size: var(--text-heading-page); font-weight: var(--weight-semibol
 .start .button-secondary:hover { box-shadow: inset 0 0 0 var(--stroke-width) var(--muted); }
 .start .button-secondary:active { box-shadow: inset 0 0 0 var(--focus-ring-width) var(--ink); }
 
-.start :is(.open-section, #recent-designs, .more-apps) { margin-top: var(--space-12); }
+.start :is(.open-section, #recent-designs, .what-it-does, .more-apps) { margin-top: var(--space-12); }
+main.start.information, .start .what-it-does {
+  max-width: var(--measure-reading);
+  font-size: var(--text-reading);
+  line-height: var(--line-height-reading);
+}
+.start.information h2, .what-it-does h2:not(:first-child) { margin-top: var(--space-6); }
+.start.information button { min-height: var(--touch-min); }
+:is(.start.information, .what-it-does) :is(ul, ol) { padding-inline-start: var(--space-6); }
+:is(.start.information, .what-it-does) li + li { margin-top: var(--space-2); }
 .start .app-line { margin: var(--space-12) 0 0; font-size: var(--text-heading-panel); }
 .start :is(.open-section, #recent-designs) h2 { margin-bottom: var(--space-4); }
 .start .drop-zone {

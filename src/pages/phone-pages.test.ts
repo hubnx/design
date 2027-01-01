@@ -1,25 +1,21 @@
-import { existsSync, globSync, readFileSync } from 'node:fs'
-import { relative } from 'node:path'
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
 import { problemsIn } from '@hubnx/phone/settings'
-import { build } from 'vite'
-import { beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test } from 'vitest'
 import app from '../../phone.config.ts'
+import { builtPages } from '../../tests/helpers/site-pages.ts'
 import site from '../../vite.config.ts'
 import { phonePage, policy } from './phone-pages.ts'
 
 const read = (file: string) => readFileSync(file, 'utf8')
-const pages: Record<string, string> = {}
+let pages: Record<string, string>
+let outDir: string
 beforeAll(async () => {
-  const result = await build({
-    configFile: 'vite.phone.config.ts', configLoader: 'runner', logLevel: 'error',
-    build: { write: false, minify: false },
-  })
-  for (const bundle of [result].flat()) {
-    for (const file of bundle.output) {
-      if (file.type === 'asset' && file.fileName.endsWith('.html')) pages[file.fileName] = String(file.source)
-    }
-  }
+  outDir = mkdtempSync(join(tmpdir(), 'design-phone-'))
+  pages = await builtPages({ configFile: 'vite.phone.config.ts', build: { outDir, write: true } })
 })
+afterAll(() => rmSync(outDir, { recursive: true }))
 
 test('the shell accepts the settings, and the icon is a 1024 px RGB square', () => {
   expect(problemsIn(app)).toEqual([])
@@ -30,13 +26,29 @@ test('the shell accepts the settings, and the icon is a 1024 px RGB square', () 
   expect(app.background).toEqual({ light: backgrounds[0][1], dark: backgrounds[1][1] })
 })
 
-test('every site page except feedback and the app’s own starts with the app’s policy and names no other server', () => {
+test('every bundled page starts with the app’s policy and names no other server', () => {
   const inputs = Object.entries(site.build!.rolldownOptions!.input as Record<string, string>)
-  expect(Object.keys(pages).sort()).toEqual(inputs.filter(([key]) => !['feedback', 'app'].includes(key)).map(([, file]) => relative('.', file)).sort())
+  const webOnly = ['feedback', 'app', 'open-figma-file']
+  for (const key of webOnly) expect(inputs.map(([name]) => name)).toContain(key)
+  expect(Object.keys(pages).sort()).toEqual(inputs.filter(([key]) => !webOnly.includes(key)).map(([, file]) => relative('.', file)).sort())
   for (const [file, html] of Object.entries(pages)) {
     expect(html.split('<head>')[1]?.trimStart().split('>')[0], file).toBe(`<meta http-equiv="Content-Security-Policy" content="${policy}"`)
     expect(html, file).not.toMatch(/(?:src|href)="(?:https?:)?\/\/|href="\/(?:feedback|app)\/|app-line|rel="canonical"|"(?:og|twitter):|application\/ld\+json/)
   }
+})
+
+test('the phone retains the original information heads and leaves the new start section on the site', () => {
+  expect(read('index.html')).toContain('class="what-it-does"')
+  expect(pages['index.html']).not.toMatch(/what-it-does|What you can do here|open-figma-file/)
+  expect(pages['about/index.html']).toContain('<title>About hubnx Design</title>')
+  for (const slug of ['about', 'privacy', 'terms']) expect(pages[`${slug}/index.html`]).not.toContain('name="description"')
+  expect(pages['licenses/index.html']).toContain('name="description" content="The open-source code hubnx Design is built on, each with its license."')
+})
+
+test('copying public files into the phone build leaves out the site map with its web-only addresses', () => {
+  expect(read('public/sitemap.xml')).toContain('/open-figma-file/')
+  expect(existsSync(join(outDir, 'favicon.svg'))).toBe(true)
+  expect(existsSync(join(outDir, 'sitemap.xml'))).toBe(false)
 })
 
 // The public copy of this code comes without infra/.

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { relative } from 'node:path'
-import { createServer } from 'vite'
+import { build, createServer, type InlineConfig } from 'vite'
 import config from '../../vite.config.ts'
 
 // Use the DOM parser already shipped with the engine in Node.
@@ -10,6 +10,21 @@ export const { DOMParser, XMLSerializer, Node } = engine('@xmldom/xmldom')
 
 export function parsePage(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html')
+}
+
+export async function builtPages(options: InlineConfig) {
+  const pages: Record<string, string> = {}
+  const result = await build({
+    ...options, configLoader: 'runner', logLevel: 'error',
+    build: { write: false, minify: false, ...options.build },
+  })
+  for (const bundle of [result].flat()) {
+    if (!('output' in bundle)) throw new Error('Expected a build, got a watcher')
+    for (const file of bundle.output) {
+      if (file.type === 'asset' && file.fileName.endsWith('.html')) pages[file.fileName] = String(file.source)
+    }
+  }
+  return pages
 }
 
 // Let Vite insert the tags in document order, without opening a port or watching files.

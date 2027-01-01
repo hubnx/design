@@ -1,16 +1,55 @@
 import { escapeHtml } from '@hubnx/web-parts/html'
 import { platformSizes, type PlatformSize } from '@hubnx/web-parts/platform-sizes'
+import type { IndexHtmlTransformContext } from 'vite'
 import type { Job } from '../jobs.ts'
 import { platformNames } from '../platform-names.ts'
 import { sharePictureUrl } from '../templates/paths.ts'
 
-// vite.config.ts names the same address for the licences page.
 export const SITE_URL = 'https://design.hubnx.com'
 
+const pages: Record<string, [title: string, description: string]> = {
+  '/about/': ['About hubnx Design, a free design app',
+    'hubnx Design is a free design app in your browser, made by Hub Nexus. No account, no watermark, and your designs stay on your device.'],
+  '/privacy/': ['Privacy · hubnx Design',
+    'What hubnx Design keeps on your device, what its site receives, and what it never sees: your designs are never uploaded.'],
+  '/terms/': ['Terms · hubnx Design',
+    'What you may do with hubnx Design, with its templates and with the designs you make.'],
+  '/licenses/': ['Open-source licenses · hubnx Design',
+    'The open-source code hubnx Design is built on, each with its license.'],
+  '/open-figma-file/': ['Open a Figma file (.fig) free, no account · hubnx Design',
+    'Open and edit a .fig file in your browser, free. No Figma account, nothing uploaded. Save it as .fig, SVG, PDF, PNG, JPG or WebP.'],
+}
+
+export function staticPageHead(file: string) {
+  const path = file.replace(/index\.html$/, '')
+  const entry = pages[path]
+  return entry ? pageHead(path, ...entry, sharePictureUrl('/')) : ''
+}
+
+/** Check the generated head before the phone build removes the site's tags. */
+export function checkPageHead(html: string, { path }: IndexHtmlTransformContext) {
+  if (['/editor/index.html', '/feedback/index.html', '/404.html'].includes(path)) return
+  const head = html.match(/<head>(.*?)<\/head>/s)?.[1] ?? ''
+  if (!/<link rel="canonical" href="[^"]+">/.test(head) || !/<meta name="description" content="[^"]+">/.test(head)) {
+    throw new Error(`design.page_without_head: ${path}`)
+  }
+}
+
 /** What a search result and a shared link show of a page. */
-export function pageHead(path: string, title: string, description: string): string {
+export function pageHead(path: string, title: string, description: string, picture = sharePictureUrl(path)): string {
+  // A long final tip can stay in the page without cutting it off halfway in the search result.
+  const limit = 160
+  const end = description.lastIndexOf('. ', limit - 1)
+  if (description.length > limit && end >= 0) description = description.slice(0, end + 1)
   const url = escapeHtml(SITE_URL + path)
   const [name, words] = [title, description].map(escapeHtml)
+  const app = path === '/' ? {
+    '@context': 'https://schema.org', '@type': 'WebApplication', name: 'hubnx Design',
+    description, url: SITE_URL + path, image: SITE_URL + picture,
+    applicationCategory: 'DesignApplication', operatingSystem: 'Web browser, Android', isAccessibleForFree: true,
+    offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+    publisher: { '@type': 'Organization', name: 'Hub Nexus', url: 'https://www.hubnx.com' },
+  } : null
   return `<title>${name}</title>
     <meta name="description" content="${words}">
     <link rel="canonical" href="${url}">
@@ -19,10 +58,10 @@ export function pageHead(path: string, title: string, description: string): stri
     <meta property="og:title" content="${name}">
     <meta property="og:description" content="${words}">
     <meta property="og:url" content="${url}">
-    <meta property="og:image" content="${escapeHtml(SITE_URL + sharePictureUrl(path))}">
+    <meta property="og:image" content="${escapeHtml(SITE_URL + picture)}">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta name="twitter:card" content="summary_large_image">`
+    <meta name="twitter:card" content="summary_large_image">${app ? `\n    <script type="application/ld+json">${JSON.stringify(app)}</script>` : ''}`
 }
 
 type SizeTable = { heading: string, includes: (size: PlatformSize) => boolean }

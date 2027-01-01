@@ -25,9 +25,13 @@ export function phonePage(path: string, html: string): string {
   // Apple refuses an app that names another phone's store.
   html = html.replace(/<p class="app-line">.*?<\/p>|<a href="\/app\/">Phone app<\/a>/gs, '')
   if (path === '/privacy/index.html') html = html.replace(/<main\b.*?<\/main>/s, () => privacy)
-  if (path === '/index.html') html = html.replace(/<section class="more-apps">.*?<\/section>/s, '')
+  if (path === '/index.html') html = html.replace(/<section class="(?:what-it-does|more-apps)">.*?<\/section>/gs, '')
+  if (['/about/index.html', '/privacy/index.html', '/terms/index.html'].includes(path)) {
+    html = html.replace(/<meta name="description"[^>]*>/, '')
+  }
   const about = path === '/about/index.html'
-  if (about) html = html.replace(/<h2>More from Hub Nexus<\/h2>.*?<div class="more-from-hub-nexus">.*?<\/div>/s, '')
+  if (about) html = html.replace(/<title>.*?<\/title>/, '<title>About hubnx Design</title>')
+    .replace(/<h2>More from Hub Nexus<\/h2>.*?<div class="more-from-hub-nexus">.*?<\/div>/s, '')
   // Keep source addresses available to copy without opening an external page.
   if (path === '/licenses/index.html') html = html.replace(/<a href="(https?:[^"]+)"[^>]*>(.*?)<\/a>/gs,
     (_, url, label) => `${label.replace(NewTabNote, '')} (${url})`)

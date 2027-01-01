@@ -11,6 +11,7 @@ import { canvasTextLabel } from './src/engine/canvas-text.ts'
 import { JOBS, getJob } from './src/jobs.ts'
 import { appContent } from './src/pages/app-content.ts'
 import { jobContent } from './src/pages/job-content.ts'
+import { checkPageHead, SITE_URL } from './src/pages/seo.ts'
 import { siteHtml } from './src/pages/site.ts'
 import { startContent } from './src/pages/start-content.ts'
 import { templateTree } from './src/engine/template-tree.ts'
@@ -236,8 +237,13 @@ export default defineConfig({
         })
       },
     },
+    {
+      name: 'design-check-head',
+      apply: 'build',
+      transformIndexHtml: { order: 'post', handler: checkPageHead },
+    },
     licensesPage({
-      siteUrl: 'https://design.hubnx.com',
+      siteUrl: SITE_URL,
       // Notices for shipped packages that carry none: licenses/at-source/README.md says where each came from.
       atSource: noticesAtSource(),
       extras: [...fontNotices(), photoNotice(), elkNotice],
@@ -260,6 +266,7 @@ export default defineConfig({
         editor: page('./editor/index.html'),
         about: page('./about/index.html'),
         app: page('./app/index.html'),
+        'open-figma-file': page('./open-figma-file/index.html'),
         feedback: page('./feedback/index.html'),
         privacy: page('./privacy/index.html'),
         terms: page('./terms/index.html'),

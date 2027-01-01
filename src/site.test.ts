@@ -25,8 +25,8 @@ test('every page carries the icon, and every plain page links home before main a
       continue
     }
     expect(html).toContain('/src/pages/site.css')
-    // One more stands in the text for a wrong address, and for a phone that has no app yet.
-    expect(html.match(/href="\/"/g), name).toHaveLength(name === 'notFound' || html.includes('There is no app for') ? 2 : 1)
+    // A wrong address, a phone with no app yet and a visitor without a file each get a link back in the text.
+    expect(html.match(/href="\/"/g), name).toHaveLength(['notFound', 'open-figma-file'].includes(name) || html.includes('There is no app for') ? 2 : 1)
     expect(html).toMatch(/<header>\s*<a href="\/"><img src="\/favicon.svg" alt="" width="28" height="28">hubnx Design<\/a>\s*<\/header>\s*<main/)
     const footer = html.slice(html.indexOf('<footer>'))
     expect(html.indexOf('<footer>')).toBeGreaterThan(html.indexOf('</main>'))
@@ -79,7 +79,8 @@ test('start Tab order runs from home through the jobs and blank size to the foot
     }] },
   })
   expect(order).toEqual(['/', 'Design jobs', ...JOBS.map(job => job.path), 'w', 'h', 'Create design', 'Open',
-    '/app/', ...otherApps('design').map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
+    '/app/', '/open-figma-file/', '/feedback/', 'https://github.com/hubnx/design',
+    ...otherApps('design').map(app => app.address), ...information.map(slug => `/${slug}/`), 'Appearance'])
   expect(pages.start.match(/aria-live="polite"/g)).toHaveLength(1)
   expect(pages.start!.split('</form>')[0]).not.toContain('role="alert"')
 })
@@ -113,13 +114,12 @@ test('About asks what is missing and shows the complete shared list once, exclud
   expect(html).toMatch(/Canva.*Figma/)
   expect(html).toContain('<h2>More from Hub Nexus</h2>')
   expect(html).toContain('the next-generation productivity suite, free, with AI built in. hubnx Design is its design app.')
-  const siblings = otherApps('design')
-  for (const page of [html, pages.start!.slice(pages.start!.indexOf('<main'))]) {
-    const links = [...page.matchAll(/href="(https:[^"]+)" target="_blank" rel="noopener">/g)].map(match => match[1])
-    expect(links).toEqual(siblings.map(app => app.address))
-  }
+  const siblings = otherApps('design').map(app => app.address)
+  const outbound = (page: string) => [...page.matchAll(/href="(https:[^"]+)" target="_blank" rel="noopener">/g)].map(match => match[1])
+  expect(outbound(html)).toEqual(siblings)
+  expect(outbound(pages.start)).toEqual(['https://github.com/hubnx/design', ...siblings])
   expect(html).not.toContain('<strong>hubnx Design</strong>')
-  expect(html).not.toContain('https://design.hubnx.com')
+  expect(html.slice(html.indexOf('<body>'))).not.toContain('https://design.hubnx.com')
 })
 
 test('Licenses keeps a separate AGPL source link and the collector marker until build', () => {

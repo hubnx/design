@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { platformSizes, type PlatformSize } from '@hubnx/web-parts/platform-sizes'
-import { expect, test } from 'vitest'
+import { build } from 'vite'
+import { beforeAll, describe, expect, test } from 'vitest'
+import { builtPages, parsePage } from '../../tests/helpers/site-pages.ts'
+import config from '../../vite.config.ts'
 import { JOBS, type Job } from '../jobs.ts'
+import { MAX_IMPORT_BYTES } from '../open-formats.ts'
 import { listTemplates } from '../templates/catalogue.ts'
 import { appContent } from './app-content.ts'
 import { jobContent } from './job-content.ts'
@@ -124,6 +128,7 @@ test('an address without a page gets a page of ours, kept out of search, that le
   expect(html).toContain('<a href="/">')
 })
 
+const paths = ['/', ...JOBS.map(job => job.path), '/open-figma-file/', '/app/', '/about/', '/privacy/', '/terms/', '/licenses/']
 test('the sitemap lists every public page in order and excludes the editor', () => {
   const xml = execFileSync('python3', ['-I', '-c', `
 import json, xml.etree.ElementTree as ET
@@ -131,7 +136,80 @@ root = ET.parse('public/sitemap.xml').getroot()
 print(json.dumps([root.tag, [[url.tag, loc.tag, loc.text] for url in root for loc in url]]))
 `], { encoding: 'utf8' })
   const ns = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
-  const paths = ['/', ...JOBS.map(job => job.path), '/app/', '/about/', '/privacy/', '/terms/', '/licenses/']
   expect(JSON.parse(xml)).toEqual([`${ns}urlset`, paths.map(path => [`${ns}url`, `${ns}loc`, site + path])])
   expect(xml).not.toContain('/editor/')
+})
+
+describe('built site', () => {
+  let pages: Record<string, string>
+  beforeAll(async () => {
+    // Rebuilding the editor alongside the phone build can starve both.
+    const { editor, ...input } = config.build!.rolldownOptions!.input as Record<string, string>
+    pages = await builtPages({ ...config, configFile: false, build: { ...config.build, rolldownOptions: { input } } })
+  })
+
+  test.each(paths)('%s has one heading and a short, complete head matching the sitemap', path => {
+    const html = pages[path.slice(1) + 'index.html']
+    expect(html).toBeDefined()
+    const page = parsePage(html)
+    const head = page.getElementsByTagName('head')[0]
+    const values = (tag: string, key: string, value: string, attribute: string) =>
+      Array.from(head.getElementsByTagName(tag)).filter(node => node.getAttribute(key) === value).map(node => node.getAttribute(attribute))
+    expect(values('link', 'rel', 'canonical', 'href')).toEqual([site + path])
+    expect(page.getElementsByTagName('h1')).toHaveLength(1)
+    const titles = head.getElementsByTagName('title')
+    expect(titles).toHaveLength(1)
+    expect(titles[0].textContent).toMatch(/^.{1,60}$/)
+    expect(values('meta', 'name', 'description', 'content')).toEqual([expect.stringMatching(/^.{1,160}$/)])
+    const pictures = values('meta', 'property', 'og:image', 'content')
+    expect(pictures).toHaveLength(1)
+    const image = new URL(pictures[0]!)
+    expect(image.origin).toBe(site)
+    expect(existsSync('public' + image.pathname), image.pathname).toBe(true)
+    if (path !== '/app/' && !JOBS.some(job => job.path === path)) expect(image.pathname).toBe('/share/start.jpg')
+  })
+
+  test('the start page describes the free web app once, with its own words and no rating or reviews', () => {
+    const head = parsePage(pages['index.html']).getElementsByTagName('head')[0]
+    const data = Array.from(head.getElementsByTagName('script')).filter(tag => tag.getAttribute('type') === 'application/ld+json')
+    expect(data).toHaveLength(1)
+    const description = Array.from(head.getElementsByTagName('meta')).find(tag => tag.getAttribute('name') === 'description')
+    expect(JSON.parse(data[0].textContent!)).toEqual({
+      '@context': 'https://schema.org', '@type': 'WebApplication', name: 'hubnx Design',
+      description: description!.getAttribute('content'), url: site + '/', image: site + '/share/start.jpg',
+      applicationCategory: 'DesignApplication', operatingSystem: 'Web browser, Android', isAccessibleForFree: true,
+      offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+      publisher: { '@type': 'Organization', name: 'Hub Nexus', url: 'https://www.hubnx.com' },
+    })
+  })
+
+  test('the start section counts the listed templates and leads to the file tool before More apps', () => {
+    const section = pages['index.html'].match(/<section class="what-it-does">(.*?)<\/section>\s*<section class="more-apps">/s)![1]
+    expect(section).toContain(`one of ${listTemplates().length} templates`)
+    expect(section).toContain('<a href="/open-figma-file/">Open a Figma file</a>')
+    expect(section).toContain("What it can't do yet")
+  })
+
+  test('the file tool shows the import limit, with neither the size form nor Recent', () => {
+    const html = pages['open-figma-file/index.html']
+    expect(html).toContain(`limited to ${MAX_IMPORT_BYTES / 1024 ** 2} MB per file`)
+    expect(html).toContain('<h1>Open a .fig file in your browser</h1>')
+    expect(html).toContain('<a href="/">Start from a template</a>')
+    expect(html).not.toMatch(/<form|recent-designs|Blank size/)
+  })
+})
+
+test.each(['canonical', 'description'])('a page without a %s stops the site build and names the page', async missing => {
+  await expect(build({
+    configFile: 'vite.config.ts', configLoader: 'runner', logLevel: 'silent',
+    build: { write: false, rolldownOptions: { input: 'about/index.html' } },
+    plugins: [{
+      name: 'remove-head-tag',
+      transformIndexHtml(html) {
+        const tag = missing === 'canonical' ? /<link rel="canonical"[^>]*>/ : /<meta name="description"[^>]*>/
+        expect(html).toMatch(tag)
+        return html.replace(tag, '')
+      },
+    }],
+  })).rejects.toThrow('design.page_without_head: /about/index.html')
 })
