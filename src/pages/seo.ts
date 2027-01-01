@@ -23,12 +23,12 @@ const pages: Record<string, [title: string, description: string]> = {
 export function staticPageHead(file: string) {
   const path = file.replace(/index\.html$/, '')
   const entry = pages[path]
-  return entry ? pageHead(path, ...entry, sharePictureUrl('/')) : ''
+  return entry ? pageHead(path, ...entry, { url: sharePictureUrl('/'), width: 1200, height: 630 }) : ''
 }
 
-/** Check the generated head before the phone build removes the site's tags. */
+/** Check the generated head before the phone build removes the site's tags. The template shell gets its head later, one a template. */
 export function checkPageHead(html: string, { path }: IndexHtmlTransformContext) {
-  if (['/editor/index.html', '/feedback/index.html', '/404.html'].includes(path)) return
+  if (['/editor/index.html', '/feedback/index.html', '/404.html', '/template/index.html'].includes(path)) return
   const head = html.match(/<head>(.*?)<\/head>/s)?.[1] ?? ''
   if (!/<link rel="canonical" href="[^"]+">/.test(head) || !/<meta name="description" content="[^"]+">/.test(head)) {
     throw new Error(`design.page_without_head: ${path}`)
@@ -36,7 +36,10 @@ export function checkPageHead(html: string, { path }: IndexHtmlTransformContext)
 }
 
 /** What a search result and a shared link show of a page. */
-export function pageHead(path: string, title: string, description: string, picture = sharePictureUrl(path)): string {
+export function pageHead(
+  path: string, title: string, description: string,
+  picture = { url: sharePictureUrl(path), width: 1200, height: 630 },
+): string {
   // A long final tip can stay in the page without cutting it off halfway in the search result.
   const limit = 160
   const end = description.lastIndexOf('. ', limit - 1)
@@ -45,8 +48,8 @@ export function pageHead(path: string, title: string, description: string, pictu
   const [name, words] = [title, description].map(escapeHtml)
   const app = path === '/' ? {
     '@context': 'https://schema.org', '@type': 'WebApplication', name: 'hubnx Design',
-    description, url: SITE_URL + path, image: SITE_URL + picture,
-    applicationCategory: 'DesignApplication', operatingSystem: 'Web browser, Android', isAccessibleForFree: true,
+    description, url: SITE_URL + path, image: SITE_URL + picture.url,
+    applicationCategory: 'DesignApplication', operatingSystem: 'Web browser, iOS, iPadOS, Android', isAccessibleForFree: true,
     offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
     publisher: { '@type': 'Organization', name: 'Hub Nexus', url: 'https://www.hubnx.com' },
   } : null
@@ -58,9 +61,9 @@ export function pageHead(path: string, title: string, description: string, pictu
     <meta property="og:title" content="${name}">
     <meta property="og:description" content="${words}">
     <meta property="og:url" content="${url}">
-    <meta property="og:image" content="${escapeHtml(SITE_URL + picture)}">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
+    <meta property="og:image" content="${escapeHtml(SITE_URL + picture.url)}">
+    <meta property="og:image:width" content="${picture.width}">
+    <meta property="og:image:height" content="${picture.height}">
     <meta name="twitter:card" content="summary_large_image">${app ? `\n    <script type="application/ld+json">${JSON.stringify(app)}</script>` : ''}`
 }
 

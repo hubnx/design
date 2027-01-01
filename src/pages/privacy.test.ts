@@ -7,7 +7,7 @@ const read = (file: string) => readFileSync(file, 'utf8').replace(/\s+/g, ' ').t
 
 test('the web privacy page describes the count, its storage and retention, and links to the plain notice', () => {
   const html = read('privacy/index.html')
-  expect(html).toContain('Updated January 8, 2027.')
+  expect(html).toContain('Updated January 1, 2027.')
   expect(html).toContain([
     '<p>We count how many people finish a design, not who they are.',
     'The first time on a day that you download one, the page asks our server for one small file with only the word "download" in its name (<a href="/count.txt">more about it</a>).',

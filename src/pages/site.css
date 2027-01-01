@@ -113,7 +113,7 @@ header a, footer a, .information > a, .information :is(p, ol) a, .what-it-does a
 @media (hover: hover) and (pointer: fine) { .on-computer { display: revert; } }
 .information > p { margin: var(--space-4) 0 0; }
 
-.information .store-button {
+.information .store-button, .edit-template span {
   padding-inline: var(--space-4);
   background: var(--accent);
   color: var(--on-accent);

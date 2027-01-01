@@ -1,4 +1,4 @@
-import { JOBS, getJob, type Job } from '../jobs.ts'
+import { JOBS, getJob, jobLabel, type Job } from '../jobs.ts'
 
 const legacy = new Map<string, Job['slug']>([
   ['bake-sale-flyer', 'flyer'],
@@ -18,6 +18,13 @@ export function templatePath(file: string) {
   const slug = path.slice(job.length + 1)
   return { job, id: `${job}/${slug}` }
 }
+
+export function templateLabel({ title, job }: { title: string, job: Job['slug'] }) {
+  return ['flyer', 'instagram-post', 'youtube-thumbnail'].includes(job) ? `${title} ${jobLabel(getJob(job)!)}` : title
+}
+
+export const templateUrl = (id: string) => `/${id}/`
+export const templatePictureUrl = (id: string) => `/template-pictures/${id}.jpg`
 
 export const thumbnailUrl = (id: string) => `/thumbnails/${id}.webp`
 

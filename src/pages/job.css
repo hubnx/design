@@ -49,3 +49,32 @@
   .job .sizes :is(th, td) { padding-inline: 0 var(--space-2); }
   .job .sizes :is(th, td):nth-child(3) { padding-inline-end: 0; }
 }
+
+.by-name, .template section { margin-top: var(--space-12); }
+.by-name ul { list-style: none; padding: 0; columns: var(--width-dock); }
+.by-name li { break-inside: avoid; }
+.by-name a, .template nav a, .template .all, .edit-template span {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  max-width: 100%;
+}
+.by-name a, .template nav a, .template .all { color: var(--accent); }
+@media (width <= 600px) { .by-name ul { columns: 1; } }
+.template nav { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin-bottom: var(--space-4); }
+.template :is(p, ul, ol) { max-width: var(--measure-reading); font-size: var(--text-reading); line-height: var(--line-height-reading); }
+.template ul { padding-inline-start: var(--space-6); white-space: pre-line; }
+.edit-template { display: block; text-decoration: none; }
+.edit-template span { box-sizing: border-box; border-radius: var(--radius); }
+.edit-template img {
+  display: block;
+  max-width: 100%;
+  max-height: 85vh;
+  width: auto;
+  height: auto;
+  margin-top: var(--space-6);
+  box-shadow: 0 0 0 var(--stroke-width) var(--line);
+}
+@media (width >= 900px) {
+  .template .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

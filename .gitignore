@@ -4,3 +4,4 @@ dist-phone/
 local/
 .DS_Store
 public/thumbnails/
+public/template-pictures/

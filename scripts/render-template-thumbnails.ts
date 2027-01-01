@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, globSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { pictureUrl, templatePath, thumbnailUrl } from '../src/templates/paths.ts'
+import { pictureUrl, templatePath, templatePictureUrl, thumbnailUrl } from '../src/templates/paths.ts'
 import { writeFileAtomically } from './write-file-atomically.ts'
 
 async function render(source: string, pictures?: Record<string, string>) {
@@ -31,11 +31,10 @@ export async function renderThumbnails(root = process.cwd(), draw = render) {
   const cached: Record<string, string> = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : {}
   const hashes: Record<string, string> = {}
   const inputs = join(root, 'templates')
-  const outputs = join(root, 'public/thumbnails')
+  const outputs = join(root, 'public')
   const photos = join(inputs, 'pictures.json')
   const slots: Record<string, Record<string, string>> = existsSync(photos) ? JSON.parse(readFileSync(photos, 'utf8')) : {}
   const envHash = rendererHash(root)
-  const keep = new Set<string>()
   let rendered = 0
   for (const file of globSync('**/*.jsx', { cwd: inputs })) {
     let id: string
@@ -51,31 +50,32 @@ export async function renderThumbnails(root = process.cwd(), draw = render) {
     const hash = createHash('sha256').update(envHash).update('\0').update(source).update(JSON.stringify(pictures))
     for (const name of Object.values(pictures)) hash.update(readFileSync(join(root, 'public', pictureUrl(name))))
     const digest = hash.digest('hex')
-    const target = join(root, 'public', thumbnailUrl(id))
-    if (cached[id] === digest && existsSync(target)) {
+    const target = join(outputs, thumbnailUrl(id))
+    const large = join(outputs, templatePictureUrl(id))
+    if (cached[id] === digest && existsSync(target) && existsSync(large)) {
       hashes[id] = digest
-      keep.add(target)
       continue
     }
     try {
-      const bytes = await draw(source, pictures)
+      const { thumbnail, picture } = await draw(source, pictures)
       // An interrupted run must never leave old hashes pointing at new images.
       if (rendered === 0) rmSync(manifest, { force: true })
-      writeFileAtomically(target, bytes)
+      writeFileAtomically(target, thumbnail)
+      writeFileAtomically(large, picture)
     } catch (error) {
       console.warn('design.thumbnail.skipped', file, error instanceof Error ? error.message : String(error))
       continue
     }
     hashes[id] = digest
-    keep.add(target)
     rendered++
   }
-  for (const file of globSync('**/*.webp', { cwd: outputs })) {
+  const keep = new Set(Object.keys(hashes).flatMap(id => [join(outputs, thumbnailUrl(id)), join(outputs, templatePictureUrl(id))]))
+  for (const file of globSync(['thumbnails/**/*.webp', 'template-pictures/**/*.jpg'], { cwd: outputs })) {
     const path = join(outputs, file)
     if (!keep.has(path)) rmSync(path)
   }
   writeFileAtomically(manifest, JSON.stringify(hashes))
-  return { rendered, skipped: keep.size - rendered }
+  return { rendered, skipped: Object.keys(hashes).length - rendered }
 }
 
 if (import.meta.main) console.log('design.thumbnails', await renderThumbnails())

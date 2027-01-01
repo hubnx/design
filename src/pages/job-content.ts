@@ -1,13 +1,13 @@
 import { escapeHtml } from '@hubnx/web-parts/html'
 import { makerName, type Job } from '../jobs.ts'
 import type { listTemplates } from '../templates/catalogue.ts'
-import { thumbnailUrl } from '../templates/paths.ts'
+import { templateLabel, templateUrl, thumbnailUrl } from '../templates/paths.ts'
 import { appLine } from './app-content.ts'
 import { pageHead, sizesSection } from './seo.ts'
 
 export type Template = Omit<ReturnType<typeof listTemplates>[number], 'loadTree'>
 
-const steps: Record<Job['slug'], [string, string, string]> = {
+export const steps: Record<Job['slug'], [string, string, string]> = {
   'instagram-post': [
     'Pick a square layout with room for one message.',
     'Replace the headline with the news and leave the longer story for your caption.',
@@ -71,8 +71,10 @@ export function pictureCard(
   </a>`
 }
 
+export const editTemplateUrl = (id: string) => `/editor/?${new URLSearchParams({ template: id })}`
+
 const templateCard = (template: Template, index: number) =>
-  pictureCard(`/editor/?${new URLSearchParams({ template: template.id })}`, template, template, index)
+  pictureCard(editTemplateUrl(template.id), template, template, index)
 
 export function jobContent(html: string, job: Job, templates: Template[]) {
   const maker = makerName(job)
@@ -98,5 +100,9 @@ export function jobContent(html: string, job: Job, templates: Template[]) {
         </ol>
       </section>
       ${sizesSection(job)}
+      <section class="by-name">
+        <h2>${escapeHtml(job.title)} templates by name</h2>
+        <ul>${templates.map(t => `<li><a href="${templateUrl(t.id)}">${escapeHtml(templateLabel(t))}</a></li>`).join('')}</ul>
+      </section>
       ${appLine()}`)
 }

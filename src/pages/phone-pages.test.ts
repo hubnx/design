@@ -17,6 +17,15 @@ beforeAll(async () => {
 })
 afterAll(() => rmSync(outDir, { recursive: true }))
 
+test('the app keeps the gallery but leaves template pictures, page links and sitemap on the site', () => {
+  expect(read('public/robots.txt')).toContain('/templates.xml')
+  expect(read(join(outDir, 'robots.txt'))).not.toContain('/templates.xml')
+  expect(existsSync(join(outDir, 'templates.xml'))).toBe(false)
+  expect(existsSync(join(outDir, 'template-pictures'))).toBe(false)
+  expect(pages['flyer/index.html']).toContain('/editor/?template=flyer%2Flost-pet')
+  for (const html of Object.values(pages)) expect(html).not.toMatch(/by-name|templates by name|href="\/flyer\/lost-pet\/|template-pictures/)
+})
+
 test('the shell accepts the settings, and the icon is a 1024 px RGB square', () => {
   expect(problemsIn(app)).toEqual([])
   const png = readFileSync(app.icon)
@@ -28,7 +37,7 @@ test('the shell accepts the settings, and the icon is a 1024 px RGB square', () 
 
 test('every bundled page starts with the app’s policy and names no other server', () => {
   const inputs = Object.entries(site.build!.rolldownOptions!.input as Record<string, string>)
-  const webOnly = ['feedback', 'app', 'open-figma-file']
+  const webOnly = ['feedback', 'app', 'open-figma-file', 'template']
   for (const key of webOnly) expect(inputs.map(([name]) => name)).toContain(key)
   expect(Object.keys(pages).sort()).toEqual(inputs.filter(([key]) => !webOnly.includes(key)).map(([, file]) => relative('.', file)).sort())
   for (const [file, html] of Object.entries(pages)) {
@@ -45,10 +54,10 @@ test('the phone retains the original information heads and leaves the new start 
   expect(pages['licenses/index.html']).toContain('name="description" content="The open-source code hubnx Design is built on, each with its license."')
 })
 
-test('copying public files into the phone build leaves out the site map with its web-only addresses', () => {
+test('copying public files into the phone build leaves out the site map with its web-only addresses, and the count', () => {
   expect(read('public/sitemap.xml')).toContain('/open-figma-file/')
   expect(existsSync(join(outDir, 'favicon.svg'))).toBe(true)
-  expect(existsSync(join(outDir, 'sitemap.xml'))).toBe(false)
+  for (const name of ['sitemap.xml', 'count.txt', 'count']) expect(existsSync(join(outDir, name)), name).toBe(false)
 })
 
 // The public copy of this code comes without infra/.

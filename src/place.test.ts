@@ -20,8 +20,14 @@ const ALLOWED: Readonly<Record<string, readonly RegExp[]>> = {
   'src/pages/app-content.ts': [/^<p>There is no app for iPhone and iPad yet\. On those, <a href="\/">design in the browser<\/a>\.<\/p>$/],
   // Build-time website SEO descriptions outside the editor.
   'src/pages/job-content.ts': [/templates you can edit in your browser/],
-  'src/pages/seo.ts': [/^hubnx Design is a free design app in your browser,/, /^Open and edit a \.fig file in your browser,/, /^Web browser, Android$/],
+  'src/pages/seo.ts': [/^hubnx Design is a free design app in your browser,/, /^Open and edit a \.fig file in your browser,/, /^Web browser, iOS, iPadOS, Android$/],
   'src/pages/start-content.ts': [/Make posts, thumbnails, flyers, posters, banners, invitations, logos and slides in your browser\./],
+  // Template pages open the web editor. The phone build excludes their shell.
+  'src/pages/template-content.ts': [
+    /^, \. Change the words in your browser, then download it\. No account, no watermark\.$/,
+    /^Change the words, the colors and the pictures in your browser, then download it\. No account, no watermark\.$/,
+    /^Press Edit this template\. It opens in your browser, with nothing to install\.$/,
+  ],
   // Build-time website-to-phone HTML replacements that strip browser wording for the phone build.
   'src/pages/phone-pages.ts': [
     /^A free design app in your browser\. No account, and no watermark on any download\.$/,

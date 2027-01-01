@@ -94,6 +94,8 @@ test.each(JOBS)('$slug links straight to its sized blank and every matching temp
   expect(main).not.toMatch(/<script|<button|tabindex|aria-(?:selected|current|pressed)/)
   const links = [...main.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs)]
   expect(links.pop()![1]).toBe('/app/') // the way to the phone app stands last, after the tool
+  const templates = listTemplates(job.slug)
+  expect(links.splice(-templates.length).map(link => link[1])).toEqual(templates.map(t => `/${t.id}/`))
   const launches = links.map(([, href]) => {
     expect(href).toMatch(/^\/editor\/\?/)
     return parseEditorLaunch(new URL(href!, 'https://design.hubnx.com').search)
@@ -102,7 +104,6 @@ test.each(JOBS)('$slug links straight to its sized blank and every matching temp
   expect(links[0]![1]).toBe(`/editor/?job=${job.slug}`)
   expect(links[0]![2]).toContain('Start blank')
   expect(links[0]![2]).toContain(`${job.defaultWidth} × ${job.defaultHeight} px`)
-  const templates = listTemplates(job.slug)
   expect(launches.slice(1)).toEqual(templates.map(({ id }) => ({ kind: 'template', template: id })))
   expect(new Set(links.map(link => link[1])).size).toBe(links.length)
   expectPreviewHints(main, templates.length)
@@ -158,7 +159,7 @@ test('dev server regenerates template previews when a template is edited or adde
   const added = join(flyerDir, 'two.jsx')
   const previewOne = join(root, 'public/thumbnails/flyer/one.webp')
   const previewTwo = join(root, 'public/thumbnails/flyer/two.webp')
-  const draw = async (source: string) => Buffer.from(source)
+  const draw = async (source: string) => ({ thumbnail: Buffer.from(source), picture: Buffer.from(source) })
   writeFileSync(existing, '<Frame name="One" w={100} h={100} />')
   await renderThumbnails(root, draw)
   expect(readFileSync(previewOne, 'utf8')).toContain('One')

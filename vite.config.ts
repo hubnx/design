@@ -10,14 +10,16 @@ import { licensesPage } from '@hubnx/web-parts/licenses'
 import { canvasTextLabel } from './src/engine/canvas-text.ts'
 import { JOBS, getJob } from './src/jobs.ts'
 import { appContent } from './src/pages/app-content.ts'
-import { jobContent } from './src/pages/job-content.ts'
+import { jobContent, type Template } from './src/pages/job-content.ts'
 import { checkPageHead, SITE_URL } from './src/pages/seo.ts'
+import { templateContent, templateSitemap } from './src/pages/template-content.ts'
 import { siteHtml } from './src/pages/site.ts'
 import { startContent } from './src/pages/start-content.ts'
-import { templateTree } from './src/engine/template-tree.ts'
+import { imageSize } from './src/engine/template-source.ts'
+import { templateTree, type TemplateTree } from './src/engine/template-tree.ts'
 import { appearanceInitScript } from './src/styles/appearance.ts'
 import { parseTemplateMeta } from './src/templates/parse-meta.ts'
-import { templatePath } from './src/templates/paths.ts'
+import { templatePath, templatePictureUrl, templateUrl } from './src/templates/paths.ts'
 import { textToCodePlugin } from './scripts/text-to-code-plugin.ts'
 import { browserImportsPlugin } from './scripts/browser-imports-plugin.ts'
 import { editorPreloadPlugin } from './scripts/engine-preload-plugin.ts'
@@ -71,24 +73,31 @@ export const noticesAtSource = () => {
   return Object.fromEntries(files.map((name) => [name.slice(0, -4).replace('__', '/'), readFileSync(folder + name, 'utf8')]))
 }
 
+function sampleWords(node: TemplateTree): string[] {
+  if (node.type === 'text') return [node.children.join('').trim()]
+  return node.children.flatMap(child => typeof child === 'string' ? [] : sampleWords(child))
+}
+
 function readMetadata(root = page('.')) {
   const entries: Record<string, ReturnType<typeof parseTemplateMeta>> = {}
+  // Keep the sample copy in Node. Only entries go into the editor's virtual module.
+  const texts = new Map<string, string[]>()
   const files: string[] = []
   const warnings: string[] = []
   for (const file of globSync('templates/**/*.jsx', { cwd: root })) {
     const path = '/' + file.replaceAll('\\', '/')
     files.push(path)
     try {
-      templatePath(path.slice('/templates/'.length))
+      const { id } = templatePath(path.slice('/templates/'.length))
       const source = readFileSync(join(root, file), 'utf8')
       const meta = parseTemplateMeta(source)
-      templateTree(source)
+      texts.set(id, sampleWords(templateTree(source)))
       entries[path] = meta
     } catch (error) {
       warnings.push(`design.template.skipped: ${file}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
-  return { entries, files, warnings }
+  return { entries, texts, files, warnings }
 }
 
 const isTemplateFile = (root: string, file: string) => {
@@ -98,14 +107,15 @@ const isTemplateFile = (root: string, file: string) => {
 
 export function createTemplateMetadataPlugin(
   options: { root?: string; refreshThumbnails?: (root: string) => Promise<unknown> } = {},
-): Plugin {
+) {
   let root = options.root ?? page('.')
   let metadata: ReturnType<typeof readMetadata> | undefined
   let devServer: ViteDevServer | undefined
-  let refresh = Promise.resolve()
+  let refresh: Promise<unknown> = Promise.resolve()
   const refreshThumbnails = options.refreshThumbnails ?? runThumbnails
   return {
     name: 'design-template-metadata',
+    api: { texts: (id: string) => metadata!.texts.get(id)! },
     configResolved(config) {
       if (!options.root) root = config.root
     },
@@ -133,7 +143,7 @@ export function createTemplateMetadataPlugin(
         .catch((error) => { console.error('design.thumbnail.failed', file, error) })
       await refresh
     },
-  }
+  } satisfies Plugin
 }
 
 const templateMetadata = createTemplateMetadataPlugin()
@@ -165,6 +175,19 @@ function loadCatalogue() {
 }
 let catalogue: ReturnType<typeof loadCatalogue> | undefined
 
+async function galleries() {
+  catalogue ??= loadCatalogue()
+  const { listTemplates } = (await catalogue).module
+  return JOBS.map(job => listTemplates(job.slug))
+}
+
+const shell = 'template/index.html'
+function templatePage(html: string, gallery: Template[], template: Template) {
+  const size = imageSize(readFileSync(page('./public' + templatePictureUrl(template.id))))
+  if (!size) throw new Error(`design.template.picture_invalid: ${template.id}`)
+  return templateContent(html, template, gallery, templateMetadata.api.texts(template.id), size)
+}
+
 // The site's content policy allows only same-origin scripts. A classic script in the head
 // applies the saved settings before the first paint, even while the editor module loads.
 const appearanceScript = appearanceInitScript()
@@ -189,6 +212,39 @@ export default defineConfig({
     browserImportsPlugin(),
     {
       name: 'design-template-pages',
+      configureServer(server) {
+        server.middlewares.use(async (req, res, next) => {
+          const { pathname } = new URL(req.url!, 'http://localhost')
+          if (!getJob(pathname.split('/')[1]!) || !/^\/[^/]+\/[^/]+\/$/.test(pathname)) return next()
+          try {
+            for (const gallery of await galleries()) {
+              const template = gallery.find(t => templateUrl(t.id) === pathname)
+              if (!template) continue
+              const html = templatePage(readFileSync(page(shell), 'utf8'), gallery, template)
+              const content = await server.transformIndexHtml(pathname, html)
+              res.setHeader('Content-Type', 'text/html; charset=utf-8')
+              res.end(content)
+              return
+            }
+            next()
+          } catch (error) { next(error) }
+        })
+      },
+      generateBundle: {
+        order: 'post',
+        async handler(_, bundle) {
+          const entry = bundle[shell]
+          if (entry?.type !== 'asset') return // The phone app has no shell.
+          const groups = await galleries()
+          for (const gallery of groups) {
+            for (const template of gallery) {
+              this.emitFile({ type: 'asset', fileName: `${template.id}/index.html`, source: templatePage(String(entry.source), gallery, template) })
+            }
+          }
+          delete bundle[shell]
+          this.emitFile({ type: 'asset', fileName: 'templates.xml', source: templateSitemap(groups.flat()) })
+        },
+      },
       configResolved(config) {
         // Build runs thumbnails before Vite. Dev needs them before Vite indexes public/.
         if (config.command === 'serve' && this.meta.watchMode && !config.server.middlewareMode) {
@@ -263,6 +319,7 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         start: page('./index.html'),
+        template: page(shell),
         editor: page('./editor/index.html'),
         about: page('./about/index.html'),
         app: page('./app/index.html'),

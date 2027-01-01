@@ -1,3 +1,5 @@
+export const PIXELS_PER_INCH = 96
+
 /** The most pixels a page may have. The engine draws no larger picture (its MAX_RASTER_PIXELS), so a larger page couldn’t be downloaded. */
 export const MAX_PAGE_PIXELS = 8192 * 8192
 

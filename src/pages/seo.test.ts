@@ -118,7 +118,7 @@ test('only the last four of eight template images load lazily', () => {
 test('robots allows the site, excludes the editor and points to the sitemap and the file for agents', () => {
   expect(readFileSync('public/robots.txt', 'utf8').trim().split('\n')).toEqual([
     'User-agent: *', 'Allow: /', 'Disallow: /editor/', '', `Sitemap: ${site}/sitemap.xml`,
-    `Agentmap: ${site}/.well-known/ai-catalog.json`,
+    `Sitemap: ${site}/templates.xml`, `Agentmap: ${site}/.well-known/ai-catalog.json`,
   ])
 })
 
@@ -177,7 +177,7 @@ describe('built site', () => {
     expect(JSON.parse(data[0].textContent!)).toEqual({
       '@context': 'https://schema.org', '@type': 'WebApplication', name: 'hubnx Design',
       description: description!.getAttribute('content'), url: site + '/', image: site + '/share/start.jpg',
-      applicationCategory: 'DesignApplication', operatingSystem: 'Web browser, Android', isAccessibleForFree: true,
+      applicationCategory: 'DesignApplication', operatingSystem: 'Web browser, iOS, iPadOS, Android', isAccessibleForFree: true,
       offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
       publisher: { '@type': 'Organization', name: 'Hub Nexus', url: 'https://www.hubnx.com' },
     })

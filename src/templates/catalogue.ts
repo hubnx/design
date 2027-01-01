@@ -1,6 +1,6 @@
 import metadata from 'virtual:template-meta'
 import slots from '../../templates/pictures.json'
-import type { TemplateTree } from '../engine/index.ts'
+import type { TemplateTree } from '../engine/template-tree.ts'
 import type { Job } from '../jobs.ts'
 import { OPENS_WITH, UNLISTED } from './gallery.ts'
 import { templatePath } from './paths.ts'

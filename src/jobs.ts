@@ -15,8 +15,10 @@ export const JOBS = [
 
 export type Job = typeof JOBS[number]
 
+export const jobLabel = ({ title }: Pick<Job, 'title'>) =>
+  /^(Instagram|YouTube) /.test(title) ? title : title.toLowerCase()
+
 /** What people search for, and their page's heading. */
-export const makerName = ({ title }: Pick<Job, 'title'>) =>
-  `Free ${/^(Instagram|YouTube) /.test(title) ? title : title.toLowerCase()} maker`
+export const makerName = (job: Pick<Job, 'title'>) => `Free ${jobLabel(job)} maker`
 
 export const getJob = (slug: string) => JOBS.find((job) => job.slug === slug)
