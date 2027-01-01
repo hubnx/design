@@ -2,7 +2,6 @@ import { phone } from '@hubnx/phone'
 import { reactive, watch } from 'vue'
 import { buildDownloadFileName, notifyDownloaded } from '../download/download.ts'
 import { handOver } from '../download/hand-over.ts'
-import { finished } from '../download/job-count.ts'
 import {
   blankPageNotice, endEdits, hasOpenPath, keepOpenPath, keepOpenText, openFigBytes, readAsFig, serializeDocument, UnreadableFileError,
   type Editor, type OpenableFile,
@@ -484,7 +483,6 @@ export function createAutosaveController(editor: Editor, options: AutosaveOption
   const settled = () => state.status === 'idle' || state.status === 'saved'
 
   const cleanups = [
-    listen(globalThis.window, 'design:downloaded', finished),
     () => { editor.setCanvasKit = setCanvasKit },
     // An edit made before a design is ready is lost when the design arrives, or is never saved.
     watch(() => state.phase, phase => editor.setReadOnly(phase !== 'ready'), { immediate: true, flush: 'sync' }),

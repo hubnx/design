@@ -22,7 +22,7 @@ async function count() {
 
   // Two tabs can finish together. Only the read and write need the lock.
   const first = navigator.locks ? await navigator.locks.request(key, async () => mark()) : mark()
-  if (first) await fetch('/count.txt?download', {
+  if (first) await fetch('/count/download.txt', {
     method: 'HEAD', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
   })
 }

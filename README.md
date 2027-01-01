@@ -34,7 +34,7 @@ We want hubnx Design to be the best free design app for everyday jobs, and we wo
 
 - **It's built on [OpenPencil](https://github.com/open-pencil/open-pencil)**, the open-source engine that reads and writes Figma's files and draws with Skia. Only [src/engine/](src/engine/) may call it, and a test fails when another folder does.
 - **A template is a text file**, one small JSX file in [templates/](templates/). Tests check each one's words and fonts, and that nothing runs out of its frame.
-- **Your designs are never uploaded.** The one thing the app sends is a feedback report, when you press *Send*. The live site's content policy, which your browser shows among the page's response headers, names the only two servers a page may connect to: its own, and hubnx.com for those reports.
+- **Your designs are never uploaded.** Only two things are sent: a feedback report, when you press *Send*, and, in the web app, the first time you download a design on a day, a request for [one small file](https://design.hubnx.com/count.txt) by which we count how many people finish one. The live site's content policy, which your browser shows among the page's response headers, names the only two servers a page may connect to: its own, and hubnx.com for those reports.
 - It's TypeScript, with Vue in the editor alone. The other pages are plain HTML, so they open fast.
 
 ## Build it yourself

@@ -1,0 +1,1 @@
+hubnx Design asks for this file when you download a design, once a day at most. What our log keeps: https://design.hubnx.com/count.txt

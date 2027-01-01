@@ -7,7 +7,7 @@ import { createStubIndexedDB } from '../storage/stub-idb.ts'
 import { handOver } from './hand-over.ts'
 
 const key = 'hubnx-design:download-day'
-const request = ['/count.txt?download', {
+const request = ['/count/download.txt', {
   method: 'HEAD', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
 }]
 
@@ -18,18 +18,22 @@ function browser() {
   const saved = new Map<string, string>()
   const getItem = vi.fn((name: string) => saved.get(name) ?? null)
   const setItem = vi.fn((name: string, value: string) => saved.set(name, value))
-  const send = vi.fn(async () => new Response())
+  const send = vi.fn<typeof fetch>(async () => new Response())
   vi.stubGlobal('localStorage', { getItem, setItem })
   vi.stubGlobal('fetch', send)
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('navigator', {})
+  const click = vi.fn()
+  vi.stubGlobal('document', { createElement: () => ({ click, remove() {} }), body: { append() {} } })
+  return { saved, getItem, setItem, send, click }
+}
+
+function startAutosave() {
   const { editor } = createDesignEditor()
   const controller = createAutosaveController(editor, { store: createBrowserStore(createStubIndexedDB().idb) })
   controller.markReady()
   onTestFinished(() => { controller.dispose(); editor.dispose() })
-  const click = vi.fn()
-  vi.stubGlobal('document', { createElement: () => ({ click, remove() {} }), body: { append() {} } })
-  return { saved, getItem, setItem, send, controller, click }
+  return controller
 }
 
 afterEach(() => {
@@ -42,7 +46,7 @@ afterEach(() => {
 const picture = () => handOver('<svg/>', 'image/svg+xml', 'private-name.svg')
 const pdf = () => handOver('%PDF', 'application/pdf', 'another-name.pdf')
 
-test('the first download records the local date before sending only download, across formats until local midnight', async () => {
+test('without an editor the first download each local day counts across formats with no query string', async () => {
   const { saved, setItem, send, click } = browser()
   await picture()
   expect(saved).toEqual(new Map([[key, '2027-01-01']]))
@@ -54,7 +58,29 @@ test('the first download records the local date before sending only download, ac
   vi.setSystemTime(new Date('2027-01-02T08:00:00Z'))
   await pdf()
   expect(saved).toEqual(new Map([[key, '2027-01-02']]))
+  for (const [url] of send.mock.calls) expect(url).not.toContain('?')
   expect(send.mock.calls).toEqual([request, request])
+})
+
+test('with autosave running a download checks the day and counts just once', async () => {
+  const { getItem, send } = browser()
+  startAutosave()
+  await picture()
+  expect(getItem.mock.calls).toEqual([[key]])
+  expect(send.mock.calls).toEqual([request])
+})
+
+test('with Web Locks the first download counts and the next one does not', async () => {
+  const locks = navigator.locks
+  const { send } = browser()
+  vi.stubGlobal('navigator', { locks })
+  // The handoff returns before the count finishes. Queue behind it on the same lock.
+  await picture()
+  await locks.request(key, async () => {})
+  expect(send.mock.calls).toEqual([request])
+  await pdf()
+  await locks.request(key, async () => {})
+  expect(send).toHaveBeenCalledOnce()
 })
 
 test('a tab waits for another tab’s first handoff and reads the day it wrote', async () => {
@@ -124,7 +150,8 @@ with zipfile.ZipFile(sys.stdout.buffer, 'w') as archive:
 })
 
 test('only a closed Save as file counts, skipping a snapshot, a canceled picker and a failed write', async () => {
-  const { controller, saved, send } = browser()
+  const { saved, send } = browser()
+  const controller = startAutosave()
   await controller.saveNow()
   expect(controller.state.status).toBe('saved')
   const close = vi.fn(async () => {})

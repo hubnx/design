@@ -1,4 +1,5 @@
 import { isRaster, type DownloadFormat } from '../engine/index.ts'
+import { finished } from './job-count.ts'
 
 export const formats = {
   png: 'PNG', jpg: 'JPG', webp: 'WebP', svg: 'SVG', pdf: 'PDF (RGB)', fig: '.fig',
@@ -31,6 +32,7 @@ export function triggerBrowserDownload(data: Uint8Array | string, mimeType: stri
 }
 
 export function notifyDownloaded(fileName: string) {
+  finished()
   const format = fileName.split('.').pop()
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new CustomEvent('design:downloaded', { detail: { format } }))
