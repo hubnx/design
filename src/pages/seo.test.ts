@@ -143,8 +143,8 @@ print(json.dumps([root.tag, [[url.tag, loc.tag, loc.text] for url in root for lo
 describe('built site', () => {
   let pages: Record<string, string>
   beforeAll(async () => {
-    // Rebuilding the editor alongside the phone build can starve both.
-    const { editor, ...input } = config.build!.rolldownOptions!.input as Record<string, string>
+    // Rebuilding the editor alongside the phone build can starve both. src/template-pages.test.ts draws the templates' pictures and builds their pages.
+    const { editor, template, ...input } = config.build!.rolldownOptions!.input as Record<string, string>
     pages = await builtPages({ ...config, configFile: false, build: { ...config.build, rolldownOptions: { input } } })
   })
 
