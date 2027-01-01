@@ -238,7 +238,10 @@ export default defineConfig({
           const groups = await galleries()
           for (const gallery of groups) {
             for (const template of gallery) {
-              this.emitFile({ type: 'asset', fileName: `${template.id}/index.html`, source: templatePage(String(entry.source), gallery, template) })
+              const fileName = `${template.id}/index.html`
+              const html = templatePage(String(entry.source), gallery, template)
+              checkPageHead(html, { path: `/${fileName}` })
+              this.emitFile({ type: 'asset', fileName, source: html })
             }
           }
           delete bundle[shell]

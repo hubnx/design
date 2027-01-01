@@ -18,8 +18,6 @@ beforeAll(async () => {
 afterAll(() => rmSync(outDir, { recursive: true }))
 
 test('the app keeps the gallery but leaves template pictures, page links and sitemap on the site', () => {
-  expect(read('public/robots.txt')).toContain('/templates.xml')
-  expect(read(join(outDir, 'robots.txt'))).not.toContain('/templates.xml')
   expect(existsSync(join(outDir, 'templates.xml'))).toBe(false)
   expect(existsSync(join(outDir, 'template-pictures'))).toBe(false)
   expect(pages['flyer/index.html']).toContain('/editor/?template=flyer%2Flost-pet')
@@ -54,10 +52,16 @@ test('the phone retains the original information heads and leaves the new start 
   expect(pages['licenses/index.html']).toContain('name="description" content="The open-source code hubnx Design is built on, each with its license."')
 })
 
-test('copying public files into the phone build leaves out the site map with its web-only addresses, and the count', () => {
-  expect(read('public/sitemap.xml')).toContain('/open-figma-file/')
+test('the phone build leaves out what the site tells search engines, and the count with its request', () => {
   expect(existsSync(join(outDir, 'favicon.svg'))).toBe(true)
-  for (const name of ['sitemap.xml', 'count.txt', 'count']) expect(existsSync(join(outDir, name)), name).toBe(false)
+  for (const name of ['robots.txt', 'sitemap.xml', 'count.txt', 'count']) {
+    expect(existsSync(join('public', name)), name).toBe(true)
+    expect(existsSync(join(outDir, name)), name).toBe(false)
+  }
+  const code = globSync('assets/**/*.js', { cwd: outDir })
+  expect(code.length).toBeGreaterThan(10)
+  expect(read('src/download/job-count.ts')).toContain('/count/download.txt')
+  for (const file of code) expect(read(join(outDir, file)), file).not.toContain('/count/download.txt')
 })
 
 // The public copy of this code comes without infra/.

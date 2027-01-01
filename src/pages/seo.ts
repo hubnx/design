@@ -26,8 +26,8 @@ export function staticPageHead(file: string) {
   return entry ? pageHead(path, ...entry, { url: sharePictureUrl('/'), width: 1200, height: 630 }) : ''
 }
 
-/** Check the generated head before the phone build removes the site's tags. The template shell gets its head later, one a template. */
-export function checkPageHead(html: string, { path }: IndexHtmlTransformContext) {
+/** Check the generated head before the phone build removes the site's tags. The template shell gets its head later: each page made from it is checked then. */
+export function checkPageHead(html: string, { path }: Pick<IndexHtmlTransformContext, 'path'>) {
   if (['/editor/index.html', '/feedback/index.html', '/404.html', '/template/index.html'].includes(path)) return
   const head = html.match(/<head>(.*?)<\/head>/s)?.[1] ?? ''
   if (!/<link rel="canonical" href="[^"]+">/.test(head) || !/<meta name="description" content="[^"]+">/.test(head)) {
