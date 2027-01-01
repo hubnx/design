@@ -271,7 +271,9 @@ export default defineConfig({
     },
   },
   // A test worker whose vitest died ends itself (tests/helpers/orphan-watchdog.ts): first, always.
-  // Six workers, 60 s a test and a hook. Vitest's default is about a worker per core: on a busy computer they starved, a different
+  // Six workers, 60 s a test, and 240 s for what runs before a file's tests: phone-pages.test.ts builds the phone's pages there,
+  // over a minute beside other work (a release stopped on it, 2027-01-01).
+  // Vitest's default is about a worker per core: on a busy computer they starved, a different
   // test timed out each run, workers failed to start, and the suite took 165–347 s. Six workers ran all 301 tests of the
   // time in 32 s at the same load. The limit only catches a hang, since no test here measures speed.
   test: {
@@ -280,7 +282,7 @@ export default defineConfig({
     setupFiles: ['./tests/helpers/orphan-watchdog.ts'],
     maxWorkers: 6,
     testTimeout: 60_000,
-    hookTimeout: 60_000,
+    hookTimeout: 240_000,
     alias: { 'vitest-environment-vue-client': page('./tests/helpers/vue-client.ts') },
   },
 })
