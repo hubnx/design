@@ -6,7 +6,7 @@ type Stores = { google: string, apple?: string }
 /** The app's page in each store. An address goes in here the day that page opens, not before: nobody is sent to a page that isn't there. */
 const STORES: Stores = {
   google: 'https://play.google.com/store/apps/details?id=com.hubnx.design',
-  // apple: 'https://apps.apple.com/app/id6850945730',
+  apple: 'https://apps.apple.com/app/id6850945730',
 }
 
 const store = (phones: string, address: string, button: string, needs: string) => `<h2>${phones}</h2>

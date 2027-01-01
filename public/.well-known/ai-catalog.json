@@ -29,7 +29,7 @@
         "name": "hubnx Design",
         "url": "https://design.hubnx.com/",
         "description": "A free design app in the browser for posts, thumbnails, flyers, posters, banners, invitations, logos and slides, with more than 200 templates. It opens Figma files. No account, and no watermark on any download.",
-        "operatingSystem": "Web browser, Android",
+        "operatingSystem": "Web browser, iOS, iPadOS, Android",
         "applicationCategory": "DesignApplication",
         "isAccessibleForFree": true,
         "offers": {
@@ -43,6 +43,7 @@
           "url": "https://www.hubnx.com"
         },
         "installUrl": [
+          "https://apps.apple.com/app/id6850945730",
           "https://play.google.com/store/apps/details?id=com.hubnx.design"
         ]
       }
