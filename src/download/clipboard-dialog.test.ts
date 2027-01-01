@@ -5,13 +5,39 @@ import { nextTick } from 'vue'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { click, findAll, mountComponent, textContent } from '../../tests/helpers/mount-component.ts'
 import * as engine from '../engine/index.ts'
+import { createAutosaveController } from '../storage/autosave.ts'
 import DownloadDialog from './DownloadDialog.vue'
 import { downloadChoices } from './download.ts'
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+test('copying a PNG and a failed export leave the day for the first successful download', async () => {
+  const { button, check, editor, frame, submit, save, message } = mount()
+  const controller = createAutosaveController(editor)
+  onTestFinished(() => controller.dispose())
+  controller.markReady()
+  vi.useFakeTimers({ now: new Date('2027-01-01T12:00:00Z'), toFake: ['Date'] })
+  const send = vi.fn(async () => new Response())
+  vi.stubEnv('PROD', true).stubGlobal('fetch', send)
+  await check('selection')
+  await click(button('Copy as PNG'))
+  expect(message()).toMatch(/copied/i)
+  const child = editor.graph.getChildren(frame.id)[0]
+  const fills = child.fills
+  editor.graph.updateNode(child.id, { fills: [{ ...fills[0], type: 'IMAGE', imageHash: 'lost' }] })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await submit()
+  expect(message()).toMatch(/missing/)
+  expect(send).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+  editor.graph.updateNode(child.id, { fills })
+  await submit()
+  expect(send).toHaveBeenCalledOnce()
 })
 
 function mount() {
